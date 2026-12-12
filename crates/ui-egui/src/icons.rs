@@ -99,6 +99,9 @@ icon_names! {
     Accessory,
     Conduit,
     CableTray,
+    Duct,
+    DuctFitting,
+    Diffuser,
     Wire,
     Equipment,
     Device,
@@ -1010,6 +1013,28 @@ pub fn outlines(icon: Icon, compact: bool) -> Vec<Outline> {
             g.line(&[(6.0, 6.0), (6.0, 18.0)]);
             g.line(&[(12.0, 6.0), (12.0, 18.0)]);
             g.line(&[(18.0, 6.0), (18.0, 18.0)]);
+        }
+        Icon::Duct => {
+            // A rectangular duct in perspective: its open end, and its top and side running back.
+            g.closed(&[(3.0, 10.0), (11.0, 10.0), (11.0, 20.0), (3.0, 20.0)]);
+            g.line(&[(3.0, 10.0), (12.0, 4.0), (21.0, 4.0), (21.0, 14.0), (11.0, 20.0)]);
+            g.line(&[(11.0, 10.0), (21.0, 4.0)]);
+        }
+        Icon::DuctFitting => {
+            // A rectangular elbow in plan: heel and throat turning a quarter, a flange across each end.
+            g.line(&[(2.0, 4.0), (12.0, 4.0)]);
+            g.line(&[(20.0, 12.0), (20.0, 22.0)]);
+            g.arc((20.0, 4.0), 17.0, 180.0, 90.0);
+            g.arc((20.0, 4.0), 9.0, 180.0, 90.0);
+        }
+        Icon::Diffuser => {
+            // A square ceiling diffuser seen from below: its face, its core and the four ways the air leaves.
+            g.closed(&[(3.0, 3.0), (21.0, 3.0), (21.0, 21.0), (3.0, 21.0)]);
+            g.closed(&[(8.0, 8.0), (16.0, 8.0), (16.0, 16.0), (8.0, 16.0)]);
+            g.line(&[(3.0, 3.0), (8.0, 8.0)]);
+            g.line(&[(21.0, 3.0), (16.0, 8.0)]);
+            g.line(&[(21.0, 21.0), (16.0, 16.0)]);
+            g.line(&[(3.0, 21.0), (8.0, 16.0)]);
         }
         Icon::Wire => {
             // A smooth continuous wire, replacing the zigzag that read as a resistor.

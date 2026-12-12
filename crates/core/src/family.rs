@@ -72,6 +72,11 @@ pub enum Category {
     PipeFitting,
     /// A valve, a cleanout.
     PipeAccessory,
+    /// An HVAC air terminal: a supply diffuser, a return or exhaust grille, a register, a louvre. Not the lightning
+    /// protection rod, which is [`Category::AirTerminal`].
+    DuctTerminal,
+    /// A duct fitting: an elbow, a tee, a transition, what joins ducts.
+    DuctFitting,
     /// A distribution board.
     Equipment,
     /// A power outlet (tomada).
@@ -114,12 +119,14 @@ pub enum Space {
 impl Category {
     /// The categories a component may be of (a door's or a window's family is placed in a wall), in the order an import reads
     /// them.
-    pub const PLACED: [Category; 17] = [
+    pub const PLACED: [Category; 19] = [
         Category::Furniture,
         Category::Plumbing,
         Category::Drain,
         Category::PipeFitting,
         Category::PipeAccessory,
+        Category::DuctTerminal,
+        Category::DuctFitting,
         Category::Equipment,
         Category::Outlet,
         Category::Switch,
@@ -148,6 +155,7 @@ impl Category {
                 | Category::Rack
                 | Category::PipeFitting
                 | Category::PipeAccessory
+                | Category::DuctFitting
         )
     }
 
@@ -161,6 +169,8 @@ impl Category {
             Category::Drain => ("IFCWASTETERMINAL", ".FLOORTRAP.", None),
             Category::PipeFitting => ("IFCPIPEFITTING", OPEN, None),
             Category::PipeAccessory => ("IFCVALVE", OPEN, None),
+            Category::DuctTerminal => ("IFCAIRTERMINAL", OPEN, None),
+            Category::DuctFitting => ("IFCDUCTFITTING", OPEN, None),
             Category::Equipment => ("IFCELECTRICDISTRIBUTIONBOARD", ".DISTRIBUTIONBOARD.", None),
             Category::Outlet => ("IFCOUTLET", ".POWEROUTLET.", None),
             Category::Switch => ("IFCSWITCHINGDEVICE", ".TOGGLESWITCH.", None),
@@ -200,6 +210,13 @@ impl Category {
                 ("bend", ".BEND."),
                 ("tee", ".JUNCTION."),
                 ("cross", ".JUNCTION."),
+                ("transition", ".TRANSITION."),
+                ("coupling", ".CONNECTOR."),
+            ],
+            Category::DuctTerminal => &[("diffuser", ".DIFFUSER."), ("grille", ".GRILLE."), ("register", ".REGISTER."), ("louvre", ".LOUVRE.")],
+            Category::DuctFitting => &[
+                ("bend", ".BEND."),
+                ("tee", ".JUNCTION."),
                 ("transition", ".TRANSITION."),
                 ("coupling", ".CONNECTOR."),
             ],

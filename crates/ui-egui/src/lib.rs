@@ -420,6 +420,8 @@ enum Tab {
     Architecture,
     Structure,
     Plumbing,
+    /// HVAC: ducts, the fittings that join them and the air terminals at their ends.
+    Hvac,
     Electrical,
     Lightning,
     Data,
@@ -455,6 +457,7 @@ fn tab_key(tab: Tab) -> u64 {
         Tab::Context => 12,
         Tab::Collaborate => 13,
         Tab::PyAddins => 14,
+        Tab::Hvac => 15,
         Tab::Plugin(i) => 100 + i as u64,
     }
 }
@@ -1952,10 +1955,11 @@ const FAMILY_BAR: f32 = 42.0;
 const OPTIONS_CARD: f32 = 32.0;
 
 /// The ribbon's tabs, in order, with the icon the Tools palette's rail gives each (the contextual tab comes after them).
-const TABS: [(Tab, &str, Icon); 14] = [
+const TABS: [(Tab, &str, Icon); 15] = [
     (Tab::Architecture, msg!("Architecture"), Icon::Wall),
     (Tab::Structure, msg!("Structure"), Icon::Beam),
     (Tab::Plumbing, msg!("Plumbing"), Icon::Pipe),
+    (Tab::Hvac, msg!("HVAC"), Icon::Duct),
     (Tab::Electrical, msg!("Electrical"), Icon::Luminaire),
     (Tab::Lightning, msg!("Lightning Protection"), Icon::DownConductor),
     (Tab::Data, msg!("Data"), Icon::DataOutlet),
@@ -1972,10 +1976,11 @@ const TABS: [(Tab, &str, Icon); 14] = [
 /// The panels each built-in tab draws, for the preset editor: a panel's key is `tab:<tab>/<panel>` (`ТЗ-019`). `ribbon::panel`
 /// keeps what it draws, and these make the list complete before a tab is opened. A panel a tool, a script or a plugin adds still
 /// comes from the drawing; `Tab::Modify` lists the panels it always draws, the tool in hand adding the rest.
-const PANELS: [(Tab, &[&str]); 14] = [
+const PANELS: [(Tab, &[&str]); 15] = [
     (Tab::Architecture, &["Select", "Build", "Circulation", "Room & Area", "Opening", "Datum"]),
     (Tab::Structure, &["Select", "Structure", "Reinforcement", "Quantities", "Framing", "Foundation"]),
     (Tab::Plumbing, &["Select", "Plumbing & Piping"]),
+    (Tab::Hvac, &["Select", "HVAC"]),
     (Tab::Electrical, &["Select", "Electrical", "Symbols", "Conduit & Wire"]),
     (Tab::Lightning, &["Select", "Capture & Descent", "Earthing"]),
     (Tab::Data, &["Select", "Outlets & Equipment", "Cabling"]),
@@ -5575,6 +5580,7 @@ impl BimApp {
             Tab::Architecture => self.architecture_tab(ui),
             Tab::Structure => self.structure_tab(ui),
             Tab::Plumbing => self.plumbing_tab(ui),
+            Tab::Hvac => self.hvac_tab(ui),
             Tab::Electrical => self.electrical_tab(ui),
             Tab::Lightning => self.lightning_tab(ui),
             Tab::Data => self.data_tab(ui),

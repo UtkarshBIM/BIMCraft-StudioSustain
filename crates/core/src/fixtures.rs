@@ -16,6 +16,7 @@ pub fn library(language: Language) -> Vec<(String, Value)> {
     out.extend(electrical(language));
     out.extend(lightning(language));
     out.extend(telecom(language));
+    out.extend(hvac(language));
     out
 }
 
@@ -442,6 +443,92 @@ fn lightning(language: Language) -> Vec<(String, Value)> {
             }),
         ),
     ]
+}
+
+/// The quarter ring an elbow of a rectangular duct makes in plan, as multiples of its width: its centreline turns from along x
+/// (coming from -x) to along y (leaving toward +y) about the corner where the two ducts' axes meet, which is the family's origin,
+/// on a radius of one width (the throat half a width, the heel a width and a half).
+const ELBOW_RING: [(f64, f64); 14] = [
+                (-1.0, -0.5),
+                (-0.6118, -0.4489),
+                (-0.25, -0.299),
+                (0.0607, -0.0607),
+                (0.299, 0.25),
+                (0.4489, 0.6118),
+                (0.5, 1.0),
+                (-0.5, 1.0),
+                (-0.517, 0.8706),
+                (-0.567, 0.75),
+                (-0.6464, 0.6464),
+                (-0.75, 0.567),
+                (-0.8706, 0.517),
+                (-1.0, 0.5),
+];
+
+/// HVAC: air terminals (a square ceiling diffuser and a return grille) and a rectangular duct elbow. A terminal is flush with the
+/// ceiling's underside at the height its type says (`Mounting Height`), its neck going up into the void; an elbow is centred on its
+/// duct, so placing it at a duct's mid-height lines them up.
+fn hvac(language: Language) -> Vec<(String, Value)> {
+    let w = |s: &str| language.word(s).to_string();
+    let (width, depth, mounting, neck) = (w("Width"), w("Depth"), w(msg!("Mounting Height")), w(msg!("Neck Size")));
+    let (mat, metal) = (w("Material"), w("Metal"));
+    let up = |d: f64| f(format!("{mounting} + ({d})"));
+    // A size times `k`, the sign written ahead of it.
+    let half = |e: &str, k: f64| if k < 0.0 { f(format!("-({e}) * {}", -k)) } else { f(format!("({e}) * {k}")) };
+    // A multiple of a size: zero, the size, or the size times the number.
+    let times = |e: &str, k: f64| if k == 0.0 { json!(0) } else { half(e, k) };
+    let mut out = Vec::new();
+
+    // A square ceiling diffuser: its face plate under the ceiling, a smaller core in it, and its square neck above.
+    out.push((
+        w(msg!("Square Ceiling Diffuser")),
+        json!({
+            "category": "ductterminal",
+            "kind": "diffuser",
+            "parameters": [size(&width, 600.0), size(&neck, 300.0), size(&mounting, 3000.0), material(&mat, &metal)],
+            "types": {"600 x 600": {}, "450 x 450": {&width: 450, &neck: 250}, "300 x 300": {&width: 300, &neck: 150}},
+            "forms": [
+                block([half(&width, -0.5), half(&width, -0.5), half(&width, 0.5), half(&width, 0.5)], up(-15.0), f(mounting.clone()), &mat),
+                block([half(&width, -0.35), half(&width, -0.35), half(&width, 0.35), half(&width, 0.35)], up(-35.0), up(-15.0), &mat),
+                block([half(&neck, -0.5), half(&neck, -0.5), half(&neck, 0.5), half(&neck, 0.5)], f(mounting.clone()), up(200.0), &mat)
+            ]
+        }),
+    ));
+
+    // A return or exhaust grille: a rectangular face under the ceiling and its neck above, as wide and deep as the face less its
+    // border.
+    out.push((
+        w(msg!("Return Grille")),
+        json!({
+            "category": "ductterminal",
+            "kind": "grille",
+            "parameters": [size(&width, 600.0), size(&depth, 300.0), size(&mounting, 3000.0), material(&mat, &metal)],
+            "types": {"600 x 300": {}, "900 x 300": {&width: 900}, "1200 x 300": {&width: 1200}},
+            "forms": [
+                block([half(&width, -0.5), half(&depth, -0.5), half(&width, 0.5), half(&depth, 0.5)], up(-20.0), f(mounting.clone()), &mat),
+                block(
+                    [f(format!("-({width}) / 2 + 30")), f(format!("-({depth}) / 2 + 30")), f(format!("({width}) / 2 - 30")), f(format!("({depth}) / 2 - 30"))],
+                    f(mounting.clone()),
+                    up(150.0),
+                    &mat
+                )
+            ]
+        }),
+    ));
+
+    // A rectangular elbow, 90 degrees, turning in plan: the quarter ring from its duct's underside to its top.
+    let ring: Vec<Value> = ELBOW_RING.iter().map(|(x, y)| json!([times(&width, *x), times(&width, *y)])).collect();
+    out.push((
+        w(msg!("Rectangular Elbow 90")),
+        json!({
+            "category": "ductfitting",
+            "kind": "bend",
+            "parameters": [size(&width, 300.0), size(&depth, 200.0), material(&mat, &metal)],
+            "types": {"300 x 200": {}, "600 x 300": {&width: 600, &depth: 300}, "1000 x 400": {&width: 1000, &depth: 400}},
+            "forms": [{"profile": ring, "from": f(format!("-({depth}) / 2")), "to": f(format!("({depth}) / 2")), "material": mat}]
+        }),
+    ));
+    out
 }
 
 /// Data and voice (NBR 14565): outlets, a patch panel and a rack. A wall device stands as an electrical one does, its back on its

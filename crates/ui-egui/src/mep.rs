@@ -1,4 +1,4 @@
-//! The discipline tabs after Structure: Plumbing, and the Electrical, Lightning Protection and Data tabs to come. A run (a
+//! The discipline tabs after Structure: Plumbing, HVAC, and the Electrical, Lightning Protection and Data tabs to come. A run (a
 //! pipe, a conduit) is `Tool::Run` and a standing thing `Tool::Stand`, which the Structure tab built; what these tabs
 //! place besides is a fixture or a device, one tool (`Tool::Fixture`) that places the families of the kinds it names. A tab adds
 //! a ribbon panel and rows to the tables here, not a tool.
@@ -52,6 +52,24 @@ pub(crate) const FIXTURES: &[FixtureTool] = &[
         title: msg!("Place Pipe Accessory"),
         tip: msg!("Pipe Accessory (PA): a valve, where you click on a pipe's height; Space turns it"),
         icon: Icon::Accessory,
+    },
+    FixtureTool {
+        key: "ductterminal",
+        kinds: &[Category::DuctTerminal],
+        letters: "AR",
+        label: msg!("Air Terminal (HVAC)"),
+        title: msg!("Place Air Terminal"),
+        tip: msg!("Air Terminal (AR): a supply diffuser or a return grille, flush with the ceiling, where you click; Space turns it"),
+        icon: Icon::Diffuser,
+    },
+    FixtureTool {
+        key: "ductfitting",
+        kinds: &[Category::DuctFitting],
+        letters: "DF",
+        label: msg!("Duct Fitting"),
+        title: msg!("Place Duct Fitting"),
+        tip: msg!("Duct Fitting (DF): an elbow, where you click on a duct's height; Space turns it"),
+        icon: Icon::DuctFitting,
     },
     FixtureTool {
         key: "equipment",
@@ -299,6 +317,20 @@ impl BimApp {
                 Tool::Run("pipe", None),
             );
             self.buttons(ui, &[pipe, Self::fixture_button("plumbing"), Self::fixture_button("fitting"), Self::fixture_button("accessory")]);
+        });
+    }
+
+    /// The HVAC tab: Revit's HVAC panel, a duct, the fittings that join ducts and the air terminals at their ends.
+    pub(crate) fn hvac_tab(&mut self, ui: &mut Ui) {
+        self.tools(ui, "Select", &[(Icon::Modify, "Modify", "Modify (MD): select elements", Tool::Modify)]);
+        panel(ui, msg!("HVAC"), |ui| {
+            let duct = (
+                Icon::Duct,
+                "Duct",
+                msg!("Duct (DU): click its start and its end; a chain of clicks makes a duct for each step"),
+                Tool::Run("duct", None),
+            );
+            self.buttons(ui, &[duct, Self::fixture_button("ductfitting"), Self::fixture_button("ductterminal")]);
         });
     }
 }
