@@ -102,6 +102,7 @@ icon_names! {
     Duct,
     DuctFitting,
     Diffuser,
+    MechanicalEquipment,
     Wire,
     Equipment,
     Device,
@@ -1035,6 +1036,17 @@ pub fn outlines(icon: Icon, compact: bool) -> Vec<Outline> {
             g.line(&[(21.0, 3.0), (16.0, 8.0)]);
             g.line(&[(21.0, 21.0), (16.0, 16.0)]);
             g.line(&[(3.0, 21.0), (8.0, 16.0)]);
+        }
+        Icon::MechanicalEquipment => {
+            // An air handling unit seen from the front: its casing, the duct collar on top and its fan.
+            g.closed(&[(8.0, 3.0), (16.0, 3.0), (16.0, 6.0), (8.0, 6.0)]);
+            g.closed(&[(2.0, 6.0), (22.0, 6.0), (22.0, 21.0), (2.0, 21.0)]);
+            g.arc((12.0, 13.5), 5.0, 0.0, 360.0);
+            g.line(&[(12.0, 13.5), (12.0, 9.5)]);
+            if !compact {
+                g.line(&[(12.0, 13.5), (15.5, 15.5)]);
+                g.line(&[(12.0, 13.5), (8.5, 15.5)]);
+            }
         }
         Icon::Wire => {
             // A smooth continuous wire, replacing the zigzag that read as a resistor.

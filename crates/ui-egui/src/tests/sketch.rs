@@ -186,6 +186,9 @@ fn a_picked_lines_end_is_a_grip_that_takes_the_lines_joined_there_with_it() {
 #[test]
 fn arcs_and_picked_walls_close_loops_too() {
     let mut h = app(BOX);
+    // Wide enough for every tab and a contextual tab side by side: a narrower window scrolls the tabs, the first out of sight.
+    h.set_size(vec2(1600.0, 900.0));
+    h.run();
     press(&mut h, "Floor");
     click(&mut h, P2(1000.0, 1000.0));
     click(&mut h, P2(5000.0, 1000.0));

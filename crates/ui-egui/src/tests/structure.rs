@@ -129,6 +129,9 @@ fn the_beam_tool_shows_the_beam_a_click_would_make_and_how_long_it_is() {
 #[test]
 fn structural_columns_and_footings_go_where_clicked() {
     let mut h = app(BOX);
+    // Wide enough for every tab and a contextual tab side by side: a narrower window scrolls the tabs, the first out of sight.
+    h.set_size(vec2(1600.0, 900.0));
+    h.run();
     structural(&mut h, "Column");
     assert!(h.query_by_label("Modify | Place Structural Column").is_some());
     click(&mut h, P2(4000.0, 3000.0));

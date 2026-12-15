@@ -449,20 +449,20 @@ fn lightning(language: Language) -> Vec<(String, Value)> {
 /// (coming from -x) to along y (leaving toward +y) about the corner where the two ducts' axes meet, which is the family's origin,
 /// on a radius of one width (the throat half a width, the heel a width and a half).
 const ELBOW_RING: [(f64, f64); 14] = [
-                (-1.0, -0.5),
-                (-0.6118, -0.4489),
-                (-0.25, -0.299),
-                (0.0607, -0.0607),
-                (0.299, 0.25),
-                (0.4489, 0.6118),
-                (0.5, 1.0),
-                (-0.5, 1.0),
-                (-0.517, 0.8706),
-                (-0.567, 0.75),
-                (-0.6464, 0.6464),
-                (-0.75, 0.567),
-                (-0.8706, 0.517),
-                (-1.0, 0.5),
+    (-1.0, -0.5),
+    (-0.6118, -0.4489),
+    (-0.25, -0.299),
+    (0.0607, -0.0607),
+    (0.299, 0.25),
+    (0.4489, 0.6118),
+    (0.5, 1.0),
+    (-0.5, 1.0),
+    (-0.517, 0.8706),
+    (-0.567, 0.75),
+    (-0.6464, 0.6464),
+    (-0.75, 0.567),
+    (-0.8706, 0.517),
+    (-1.0, 0.5),
 ];
 
 /// HVAC: air terminals (a square ceiling diffuser and a return grille) and a rectangular duct elbow. A terminal is flush with the
@@ -526,6 +526,60 @@ fn hvac(language: Language) -> Vec<(String, Value)> {
             "parameters": [size(&width, 300.0), size(&depth, 200.0), material(&mat, &metal)],
             "types": {"300 x 200": {}, "600 x 300": {&width: 600, &depth: 300}, "1000 x 400": {&width: 1000, &depth: 400}},
             "forms": [{"profile": ring, "from": f(format!("-({depth}) / 2")), "to": f(format!("({depth}) / 2")), "material": mat}]
+        }),
+    ));
+    out.extend(mechanical(language));
+    out
+}
+
+/// Mechanical equipment: an air handling unit standing on the floor and a split unit on the wall. Each stands with its back on its
+/// x axis and its front toward -y; the split unit's bottom is at the height its type says (`Mounting Height`).
+fn mechanical(language: Language) -> Vec<(String, Value)> {
+    let w = |s: &str| language.word(s).to_string();
+    let (width, depth, height, mounting) = (w("Width"), w("Depth"), w("Height"), w(msg!("Mounting Height")));
+    let (mat, metal, plaster) = (w("Material"), w("Metal"), w(msg!("Plaster")));
+    let (half_w, minus_half_w) = (format!("{width} / 2"), format!("-({width}) / 2"));
+    let mut out = Vec::new();
+
+    // An air handling unit: its casing on a plinth, and the collar its supply duct leaves from on top.
+    out.push((
+        w(msg!("Air Handling Unit")),
+        json!({
+            "category": "mechanicalequipment",
+            "kind": "airhandler",
+            "parameters": [size(&width, 2000.0), size(&depth, 1000.0), size(&height, 1400.0), material(&mat, &metal)],
+            "types": {"2000 x 1000": {}, "3000 x 1200": {&width: 3000, &depth: 1200, &height: 1600}, "4000 x 1500": {&width: 4000, &depth: 1500, &height: 1900}},
+            "forms": [
+                block([f(format!("{minus_half_w} + 50")), f(format!("-({depth}) + 50")), f(format!("{half_w} - 50")), json!(-50)], json!(0), json!(100), &mat),
+                block([f(minus_half_w.clone()), f(format!("-({depth})")), f(half_w.clone()), json!(0)], json!(100), f(height.clone()), &mat),
+                block(
+                    [f(format!("-({width}) / 4")), f(format!("-({depth}) * 0.75")), f(format!("({width}) / 4")), f(format!("-({depth}) * 0.25"))],
+                    f(height.clone()),
+                    f(format!("{height} + 150")),
+                    &mat
+                )
+            ]
+        }),
+    ));
+
+    // A wall-mounted split unit: its casing on the wall, its louvre along the bottom of its front.
+    out.push((
+        w(msg!("Wall Split Unit")),
+        json!({
+            "category": "mechanicalequipment",
+            "kind": "splitsystem",
+            "parameters": [size(&width, 800.0), size(&depth, 200.0), size(&height, 300.0), size(&mounting, 2200.0), material(&mat, &plaster)],
+            "types": {"800 x 300": {}, "1000 x 320": {&width: 1000, &height: 320, &depth: 230}},
+            "room_calculation_point": room_point(f(format!("{mounting} + {height} / 2"))),
+            "forms": [
+                block([f(minus_half_w.clone()), f(format!("-({depth})")), f(half_w.clone()), json!(0)], f(format!("{mounting} + 40")), f(format!("{mounting} + {height}")), &mat),
+                block(
+                    [f(format!("{minus_half_w} + 40")), f(format!("-({depth}) * 0.8")), f(format!("{half_w} - 40")), json!(0)],
+                    f(mounting.clone()),
+                    f(format!("{mounting} + 40")),
+                    &mat
+                )
+            ]
         }),
     ));
     out

@@ -167,6 +167,16 @@ const FIXTURE_TOOLS: &[FixtureTool] = &[
         first: "Gate Valve",
     },
     FixtureTool {
+        tab: "HVAC",
+        button: "Mechanical Equipment",
+        key: "mechanical",
+        context: "Modify | Place Mechanical Equipment",
+        letters: "MU",
+        listed: "Wall Split Unit: 1000 x 320",
+        not_listed: "Square Ceiling Diffuser: 600 x 600",
+        first: "Air Handling Unit",
+    },
+    FixtureTool {
         tab: "Electrical",
         button: "Electrical Equipment",
         key: "equipment",
@@ -270,8 +280,9 @@ const FIXTURE_TOOLS: &[FixtureTool] = &[
 
 #[test]
 fn each_discipline_tab_has_its_tools_and_none_of_the_architecture_tabs() {
-    let tabs: [(&str, &[&str]); 4] = [
+    let tabs: [(&str, &[&str]); 5] = [
         ("Plumbing", &["Pipe", "Plumbing Fixture", "Pipe Fitting", "Pipe Accessory"]),
+        ("HVAC", &["Duct", "Duct Fitting", "Air Terminal (HVAC)", "Mechanical Equipment"]),
         ("Electrical", &["Electrical Equipment", "Device", "Lighting Fixture", "Conduit", "Cable Tray", "Wire"]),
         ("Lightning Protection", &["Air Terminal", "Down Conductor", "Earthing Electrode", "Inspection Box", "Earthing Conductor"]),
         ("Data", &["Data Outlet", "Voice Outlet", "Rack", "Patch Panel", "Cable Tray", "Cabling"]),
@@ -284,6 +295,13 @@ fn each_discipline_tab_has_its_tools_and_none_of_the_architecture_tabs() {
         }
         assert!(h.query_by_label("Door").is_none(), "{tab} has the Architecture tab's tools");
     }
+}
+
+#[test]
+fn the_hvac_tab_has_no_palette_button() {
+    let mut h = app(BOX);
+    press(&mut h, "HVAC");
+    assert!(h.query_by_label("HVAC Palette").is_none());
 }
 
 #[test]

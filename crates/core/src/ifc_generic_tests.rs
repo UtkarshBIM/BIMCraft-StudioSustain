@@ -101,7 +101,7 @@ impl F {
     }
 }
 
-/// A covering of stone cladding, a straight duct with an elbow at its end, a curtain wall of a glazed panel between two
+/// A covering of stone cladding, a straight duct with a fire damper at its end, a curtain wall of a glazed panel between two
 /// mullions, terrain under it all, a sun fin of a member type its object type names, and a floor covering with no body.
 fn building() -> String {
     let mut f = F::new();
@@ -110,8 +110,8 @@ fn building() -> String {
     f.typed("IFCCOVERINGTYPE", "Cladding:Stone", ".CLADDING.", &[cladding]);
     let duct = f.product("IFCDUCTSEGMENT", "Duct", "$", [0.0, 1000.0, 2500.0], Some([3000.0, 300.0, 200.0]), ".RIGIDSEGMENT.");
     f.contain(duct);
-    let elbow = f.product("IFCDUCTFITTING", "Elbow:90", "$", [3000.0, 1000.0, 2500.0], Some([300.0, 300.0, 200.0]), ".BEND.");
-    f.contain(elbow);
+    let damper = f.product("IFCDAMPER", "Damper:Fire", "$", [3000.0, 1000.0, 2500.0], Some([300.0, 300.0, 200.0]), ".FIREDAMPER.");
+    f.contain(damper);
     let wall = f.product("IFCCURTAINWALL", "Curtain Wall:Storefront", "$", [0.0, 3000.0, 0.0], None, ".NOTDEFINED.");
     f.contain(wall);
     let panel = f.product("IFCPLATE", "System Panel:Glazed:1", "$", [25.0, 3000.0, 0.0], Some([1000.0, 20.0, 2000.0]), ".CURTAIN_PANEL.");
@@ -174,7 +174,7 @@ fn what_has_no_element_comes_in_as_a_generic_component_of_its_class_and_goes_bac
     let classes = |c: &str, p: &str| json!({"class": c, "predefined": p});
     let want = BTreeMap::from([
         ("Cladding:Stone".to_string(), classes("IFCCOVERING", "CLADDING")),
-        ("Elbow:90".to_string(), classes("IFCDUCTFITTING", "BEND")),
+        ("Damper:Fire".to_string(), classes("IFCDAMPER", "FIREDAMPER")),
         ("System Panel:Glazed".to_string(), classes("IFCPLATE", "CURTAIN_PANEL")),
         ("Mullion:50 x 150".to_string(), classes("IFCMEMBER", "MULLION")),
         ("Terrain:Terrain".to_string(), classes("IFCGEOGRAPHICELEMENT", "TERRAIN")),
@@ -209,7 +209,7 @@ fn what_has_no_element_comes_in_as_a_generic_component_of_its_class_and_goes_bac
         .collect();
     for (class, predefined, n) in [
         ("IFCCOVERING", ".CLADDING.", 1),
-        ("IFCDUCTFITTING", ".BEND.", 1),
+        ("IFCDAMPER", ".FIREDAMPER.", 1),
         ("IFCPLATE", ".CURTAIN_PANEL.", 1),
         ("IFCMEMBER", ".MULLION.", 2),
         ("IFCMEMBER", ".USERDEFINED.", 1),

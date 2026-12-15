@@ -805,6 +805,7 @@ fn icon(category: &str) -> Icon {
         "duct" => Icon::Duct,
         "ductfitting" => Icon::DuctFitting,
         "ductterminal" => Icon::Diffuser,
+        "mechanicalequipment" => Icon::MechanicalEquipment,
         "conduit" => Icon::Conduit,
         "cabletray" => Icon::CableTray,
         "wire" | "circuit" => Icon::Wire,

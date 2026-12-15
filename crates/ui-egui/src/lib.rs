@@ -420,7 +420,7 @@ enum Tab {
     Architecture,
     Structure,
     Plumbing,
-    /// HVAC: ducts, the fittings that join them and the air terminals at their ends.
+    /// HVAC: ducts, the fittings that join them, the air terminals at their ends and the mechanical equipment.
     Hvac,
     Electrical,
     Lightning,
@@ -1980,7 +1980,7 @@ const PANELS: [(Tab, &[&str]); 15] = [
     (Tab::Architecture, &["Select", "Build", "Circulation", "Room & Area", "Opening", "Datum"]),
     (Tab::Structure, &["Select", "Structure", "Reinforcement", "Quantities", "Framing", "Foundation"]),
     (Tab::Plumbing, &["Select", "Plumbing & Piping"]),
-    (Tab::Hvac, &["Select", "HVAC"]),
+    (Tab::Hvac, &["Select", "HVAC", "Mechanical"]),
     (Tab::Electrical, &["Select", "Electrical", "Symbols", "Conduit & Wire"]),
     (Tab::Lightning, &["Select", "Capture & Descent", "Earthing"]),
     (Tab::Data, &["Select", "Outlets & Equipment", "Cabling"]),
@@ -5475,6 +5475,11 @@ impl BimApp {
                 let now = tab_key(self.tab);
                 let changed = ui.ctx().data(|d| d.get_temp::<u64>(seen)) != Some(now);
                 ui.ctx().data_mut(|d| d.insert_temp(seen, now));
+                // A contextual tab that has just come (a selection made, a tool picked) is brought into view too, picked or not.
+                let context = self.context();
+                let came_key = UiId::new("ribbon-context-seen");
+                let came = context.is_some() && ui.ctx().data(|d| d.get_temp::<Option<String>>(came_key)) != Some(context.clone());
+                ui.ctx().data_mut(|d| d.insert_temp(came_key, context));
                 let plugin_tabs: Vec<String> = self.plugin_tabs.iter().map(|p| self.plugin_tab_name(p)).collect();
                 ScrollArea::horizontal()
                     .id_salt("ribbon-tabs")
@@ -5501,7 +5506,7 @@ impl BimApp {
                             }
                             if let Some(name) = self.context() {
                                 let r = tab_button(ui, &name, self.tab == Tab::Context, true);
-                                if changed && self.tab == Tab::Context {
+                                if came || (changed && self.tab == Tab::Context) {
                                     r.scroll_to_me(None);
                                 }
                                 self.ribbon_tab(&r, Tab::Context);

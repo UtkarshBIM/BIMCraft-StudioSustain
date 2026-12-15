@@ -72,6 +72,17 @@ pub(crate) const FIXTURES: &[FixtureTool] = &[
         icon: Icon::DuctFitting,
     },
     FixtureTool {
+        key: "mechanical",
+        kinds: &[Category::MechanicalEquipment],
+        letters: "MU",
+        label: msg!("Mechanical Equipment"),
+        title: msg!("Place Mechanical Equipment"),
+        tip: msg!(
+            "Mechanical Equipment (MU): an air handling unit on the floor or a split unit on the wall, where you click; Space turns it"
+        ),
+        icon: Icon::MechanicalEquipment,
+    },
+    FixtureTool {
         key: "equipment",
         kinds: &[Category::Equipment],
         letters: "EE",
@@ -320,7 +331,8 @@ impl BimApp {
         });
     }
 
-    /// The HVAC tab: Revit's HVAC panel, a duct, the fittings that join ducts and the air terminals at their ends.
+    /// The HVAC tab: Revit's HVAC panel, a duct, the fittings that join ducts and the air terminals at their ends, and Revit's
+    /// Mechanical panel, the equipment that moves and treats the air.
     pub(crate) fn hvac_tab(&mut self, ui: &mut Ui) {
         self.tools(ui, "Select", &[(Icon::Modify, "Modify", "Modify (MD): select elements", Tool::Modify)]);
         panel(ui, msg!("HVAC"), |ui| {
@@ -331,6 +343,9 @@ impl BimApp {
                 Tool::Run("duct", None),
             );
             self.buttons(ui, &[duct, Self::fixture_button("ductfitting"), Self::fixture_button("ductterminal")]);
+        });
+        panel(ui, msg!("Mechanical"), |ui| {
+            self.buttons(ui, &[Self::fixture_button("mechanical")]);
         });
     }
 }

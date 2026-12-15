@@ -104,6 +104,7 @@ const CATEGORY_IDS: &[(&str, Category)] = &[
     ("-2008049", Category::PipeFitting),
     ("-2008055", Category::PipeAccessory),
     ("-2001040", Category::Equipment),
+    ("-2001140", Category::MechanicalEquipment),
     ("-2001060", Category::Outlet),
     ("-2001120", Category::Lighting),
     ("-2000151", Category::Generic),
