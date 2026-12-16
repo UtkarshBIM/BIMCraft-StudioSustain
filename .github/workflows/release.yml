@@ -117,8 +117,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { arch: x86_64, runner: ubuntu-22.04, deb: amd64 }
-          - { arch: aarch64, runner: ubuntu-22.04-arm, deb: arm64 }
+          - { arch: x86_64, runner: ubuntu-22.04, deb: amd64, jobs: 4 }
+          - { arch: aarch64, runner: ubuntu-22.04-arm, deb: arm64, jobs: 2 }
+    # The arm64 runner was shut down in the middle of the test build twice on 2026-12-16, with 44 GB of disk free: linking
+    # the test binaries four at a time ran it out of memory. Two at a time there, and no incremental build on either.
+    env:
+      CARGO_BUILD_JOBS: ${{ matrix.jobs }}
+      CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v4
 
