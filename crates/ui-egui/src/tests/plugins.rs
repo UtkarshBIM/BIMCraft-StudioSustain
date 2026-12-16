@@ -262,6 +262,9 @@ fn a_plugin_tab_is_on_the_ribbon_and_its_button_runs_the_plugin() {
     let dir = tempfile::tempdir().unwrap();
     folder(dir.path());
     let Some(mut h) = window_with_plugins(dir.path()) else { return };
+    // Wide enough for every tab and the plugin's, last in the row: a narrower window scrolls the tabs, the last out of sight.
+    h.set_size(vec2(1800.0, 900.0));
+    h.run();
     assert!(h.query_by_label("Areas").is_some(), "the plugin's tab is in the ribbon");
     press(&mut h, "Areas");
     let before = h.state().session.history().len();
