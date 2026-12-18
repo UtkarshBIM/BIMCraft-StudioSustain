@@ -50,7 +50,7 @@ fn agent(https_only: bool) -> Agent {
         .max_redirects(0)
         .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_recv_response(Some(Duration::from_secs(15)))
-        .user_agent(format!("BIMCraft/{} (+https://github.com/IPedrax/BIMCraft)", env!("CARGO_PKG_VERSION")))
+        .user_agent(format!("BIMCraft/{} (+https://github.com/UtkarshBIM/BIMCraft-StudioSustain)", env!("CARGO_PKG_VERSION")))
         .build()
         .into()
 }
@@ -68,7 +68,7 @@ impl Ureq {
             .max_redirects(0)
             .timeout_connect(Some(FEED_CONNECT))
             .timeout_global(Some(FEED_TOTAL))
-            .user_agent(format!("BIMCraft/{} (+https://github.com/IPedrax/BIMCraft)", env!("CARGO_PKG_VERSION")))
+            .user_agent(format!("BIMCraft/{} (+https://github.com/UtkarshBIM/BIMCraft-StudioSustain)", env!("CARGO_PKG_VERSION")))
             .build()
             .into();
         Ureq { agent, only: None, policy: Policy::Feed { allow_private } }

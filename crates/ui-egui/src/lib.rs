@@ -492,6 +492,9 @@ pub enum OsEvent {
 /// The schedules: the category `schedule` takes, and the view's name.
 pub(crate) const SCHEDULES: [(&str, &str); 7] = schedule::VIEWS;
 
+/// The app's name, as its window and the system say it: Studio Sustain's build of BIMCraft.
+pub const APP_NAME: &str = "BIMCraft Studio Sustain Build";
+
 /// Ribbon buttons that pick tools: icon, label, tooltip, tool.
 type Tools<'a> = &'a [(Icon, &'a str, &'a str, Tool)];
 
@@ -2788,7 +2791,7 @@ impl BimApp {
     pub(crate) fn window_title(&self, view: &str) -> String {
         let file = self.project_file_stem().map(|f| format!("{f} · ")).unwrap_or_default();
         let star = if self.dirty() { "*" } else { "" };
-        format!("{file}{}{star} · {view} · {}BIMCraft", self.session.model.name, self.cowork_title())
+        format!("{file}{}{star} · {view} · {}{}", self.session.model.name, self.cowork_title(), crate::APP_NAME)
     }
 
     /// What the window's own title bar says: the file, the project and the view, or the project and the view when the file's name
@@ -3041,7 +3044,7 @@ impl BimApp {
             ui.painter().text(
                 bar.left_center() + vec2(14.0, 0.0),
                 Align2::LEFT_CENTER,
-                "BIMCraft",
+                APP_NAME,
                 FontId::proportional(12.5),
                 pal().app_bar_muted,
             );

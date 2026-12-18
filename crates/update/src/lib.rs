@@ -35,10 +35,12 @@ pub use detect::Install;
 pub use updater::{Handover, Note, State, Updater, may_phone_home};
 
 /// The repository releases are read from and downloaded of.
-const REPO: &str = "IPedrax/BIMCraft";
+/// This build is Studio Sustain's, so it reads only its own releases: never the original project's, whose installer would put
+/// the original in its place.
+const REPO: &str = "UtkarshBIM/BIMCraft-StudioSustain";
 
 /// GitHub's latest published release: not a draft, not a pre-release.
-pub const LATEST_URL: &str = "https://api.github.com/repos/IPedrax/BIMCraft/releases/latest";
+pub const LATEST_URL: &str = "https://api.github.com/repos/UtkarshBIM/BIMCraft-StudioSustain/releases/latest";
 
 /// The most of a reply to [`LATEST_URL`] that is read: GitHub's is about 7 KB, release notes and all.
 pub const MAX_JSON: u64 = 1 << 20;

@@ -39,3 +39,11 @@ Moved from the root `CLAUDE.md`, word for word: the root keeps the rules and the
   too), the macOS app's `Contents/Resources` and the command line's zip, and `bimcraft.wxs` and `portable.ps1` do the same on
   Windows, under `fonts/ibm-plex-sans` and `fonts/ibm-plex-mono` beside `NOTICE`. A new package adds its copy to
   `every_package_ships_the_notice_and_the_licence_of_the_fonts` (`crates/ui-egui/src/tests/fonts.rs`). A new font goes in `NOTICE` too.
+- This is Studio Sustain's build, **BIMCraft Studio Sustain Build** (`APP_NAME` in `crates/ui-egui/src/lib.rs`, the window's title).
+  Its Windows installer has its own identity, so it installs beside the original BIMCraft and never upgrades it or is upgraded by it:
+  its own `UpgradeCode`, folder (`Program Files\BIMCraft Studio Sustain Build`), registry key and ProgIds (`BIMCraftStudioSustain.*`)
+  in `bimcraft.wxs`. The updater reads only `UtkarshBIM/BIMCraft-StudioSustain`'s releases (`REPO` in `crates/update/src/lib.rs`),
+  never the original project's, whose installer would put the original in its place. Its releases are tagged `studio-sustain-*`, not
+  `v*`, which would start the release workflow. Built by hand on Windows: the release binaries, then
+  `wix build packaging\windows\bimcraft.wxs -arch x64 -ext WixToolset.UI.wixext -d Version=<x.y.z> -d BinDir=target\x86_64-pc-windows-msvc\release`,
+  `portable.ps1`, and a `SHA256SUMS` of both.

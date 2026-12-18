@@ -17,7 +17,7 @@ $upgradePath = (Resolve-Path $Upgrade).Path
 $work = if ($env:RUNNER_TEMP) { $env:RUNNER_TEMP } else { $env:TEMP }
 # Not Program Files, and with a space in the name, as a folder somebody types would have.
 $dir = Join-Path $work 'BIMCraft elsewhere'
-$programFiles = Join-Path $env:ProgramFiles 'BIMCraft'
+$programFiles = Join-Path $env:ProgramFiles 'BIMCraft Studio Sustain Build'
 $log = Join-Path $work 'check-install.log'
 
 function Run-Msiexec([string]$what) {
@@ -70,7 +70,7 @@ try {
 
   Run-Msiexec "/x `"$upgradePath`""
   Expect (-not (Test-Path "$dir\bimcraft.exe")) 'the uninstall removed the program'
-  Expect (-not (Test-Path 'HKLM:\SOFTWARE\BIMCraft')) 'the uninstall removed the remembered folder'
+  Expect (-not (Test-Path 'HKLM:\SOFTWARE\BIMCraft Studio Sustain Build')) 'the uninstall removed the remembered folder'
   Write-Host "ok: installed to '$dir', kept it through an upgrade, removed it"
 } catch {
   Write-Host "msiexec log, last lines:"
