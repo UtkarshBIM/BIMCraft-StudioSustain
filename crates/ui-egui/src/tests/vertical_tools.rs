@@ -108,3 +108,52 @@ fn vertical_tools_screenshots_in_both_profiles_and_three_looks() {
         }
     }
 }
+
+/// Pipes drawn in a section: a riser down from the end of a pipe that runs away from the view, standing over that end and not on
+/// the section's plane; then a pipe across, on the plane, at the height clicked.
+#[test]
+fn a_section_draws_risers_from_a_pipes_end_and_pipes_across() {
+    let mut h = app(r#"section {"name":"Along", "start":[0,1000], "end":[8000,1000]}
+pipe {"points": [[2000, 3000], [2000, 6000]], "offset": 2700}"#);
+    let view = ids(&h, "section")[0];
+    h.state_mut().open_sheet(Sheet::Section(view));
+    h.run();
+    let pipe_end = {
+        let m = &h.state().session.model;
+        let plane = bimcraft_core::drawing_plane::DrawingPlane::of(m, view).unwrap();
+        let g = m.run_geom(m.elements.get(ids(&h, "pipe")[0]).unwrap()).unwrap();
+        let near = if (g.a[1] - 1000.0).abs() < (g.b[1] - 1000.0).abs() { g.a } else { g.b };
+        plane.project(near)
+    };
+    h.state_mut().set_tool(Tool::Run("pipe", None));
+    h.run();
+    click(&mut h, pipe_end);
+    click(&mut h, P2(pipe_end.0, pipe_end.1 - 2000.0));
+    key(&mut h, Key::Escape);
+    let pipes = ids(&h, "pipe");
+    assert_eq!(pipes.len(), 2, "{}", h.state().status.text);
+    let riser = h.state().session.model.elements.get(pipes[1]).and_then(|e| e.run()).cloned().unwrap();
+    assert_eq!((riser.start, riser.end), (P2(2000.0, 3000.0), P2(2000.0, 3000.0)), "it stands over the pipe's end");
+    assert!((riser.offset - 2700.0).abs() < 0.01 && riser.end_offset.is_some_and(|z| (z - 700.0).abs() < 0.01), "{riser:?}");
+    // Across the view, on its plane.
+    h.state_mut().set_tool(Tool::Run("pipe", None));
+    h.run();
+    click(&mut h, P2(pipe_end.0 + 3000.0, pipe_end.1 - 1200.0));
+    click(&mut h, P2(pipe_end.0 + 5000.0, pipe_end.1 - 1200.0));
+    let pipes = ids(&h, "pipe");
+    assert_eq!(pipes.len(), 3, "{}", h.state().status.text);
+    let across = h.state().session.model.elements.get(pipes[2]).and_then(|e| e.run()).cloned().unwrap();
+    assert!((across.start.1 - 1000.0).abs() < 0.01 && (across.end.1 - 1000.0).abs() < 0.01, "on the plane: {across:?}");
+    assert!((across.start.0 - across.end.0).abs() > 1999.0 && (across.offset - 1500.0).abs() < 0.01, "{across:?}");
+    assert_eq!(h.state().sheet, Sheet::Section(view));
+    // Split Element in the section: the riser at a height, the pipe across where it's clicked.
+    key(&mut h, Key::Escape);
+    h.state_mut().set_tool(Tool::Split);
+    h.run();
+    click(&mut h, P2(pipe_end.0, pipe_end.1 - 1000.0));
+    click(&mut h, P2(pipe_end.0 + 4000.0, pipe_end.1 - 1200.0));
+    assert_eq!(ids(&h, "pipe").len(), 5, "{}", h.state().status.text);
+    let m = &h.state().session.model;
+    let riser = m.elements.get(pipes[1]).and_then(|e| e.run()).cloned().unwrap();
+    assert!(riser.end_offset.is_some_and(|z| (z - 1700.0).abs() < 0.5), "cut at its middle: {riser:?}");
+}

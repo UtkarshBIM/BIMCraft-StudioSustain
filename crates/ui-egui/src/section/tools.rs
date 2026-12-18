@@ -14,6 +14,13 @@ impl BimApp {
     /// says; else on the background grid while it snaps; else on the nearest 10 mm.
     pub(crate) fn section_snap(&self, m: &Model, id: Id, view: View, hovered: Option<Id>, q: P2, from: &[P2]) -> P2 {
         let reach = bimcraft_core::snap::Reach { point: crate::canvas::SNAP / view.scale, line: f64::from(PICK) / view.scale };
+        // Drawing a run: the ends of the runs it may join (a riser from a pipe's end, a pipe on to a riser's), first.
+        if matches!(self.tool, Tool::Run(..))
+            && let Some(plane) = drawing_plane::DrawingPlane::of(m, id)
+            && let Some((at, _)) = run_end_near(m, plane, q, reach.point.max(reach.line))
+        {
+            return at;
+        }
         let found = drawing_plane::snap(m, id, hovered, q, reach, from, false, &self.snaps_now());
         if !matches!(found.kind, bimcraft_core::snap::Kind::Free) {
             return found.at;
@@ -50,6 +57,8 @@ impl BimApp {
                 | Tool::DetailView(_)
                 | Tool::Trim(_)
                 | Tool::TrimTo { .. }
+                | Tool::Run(..)
+                | Tool::Split
         ) || self.curtain_face_tool()
         {
             return false;
@@ -143,6 +152,37 @@ impl BimApp {
                 }
             }
             // A level where the click is: its line across the view at the cursor's height until then.
+            // Split Element: what is under the cursor, cut where it is clicked.
+            Tool::Split => {
+                if let (Some(_), Some(at)) = (hovered, cursor) {
+                    let c = screen(at);
+                    p.line_segment([c - egui::vec2(0.0, 9.0), c + egui::vec2(0.0, 9.0)], stroke);
+                    p.line_segment([c - egui::vec2(9.0, 0.0), c + egui::vec2(9.0, 0.0)], stroke);
+                }
+                if clicked.is_some()
+                    && let (Some(element), Some(at)) = (hovered, cursor)
+                {
+                    self.section_split(id, element, at);
+                }
+            }
+            // A pipe, a duct, a conduit, a tray: from the point clicked last to the cursor, its length beside it.
+            Tool::Run(_, start) => {
+                if let (Some(a), Some(b)) = (start, cursor) {
+                    p.line_segment([screen(a), screen(b)], egui::Stroke::new(3.0, stroke.color));
+                    p.text(
+                        screen(b) + egui::vec2(12.0, -12.0),
+                        egui::Align2::LEFT_BOTTOM,
+                        m.length(a.dist(b)),
+                        egui::FontId::proportional(13.0),
+                        stroke.color,
+                    );
+                }
+                if clicked.is_some()
+                    && let Some(at) = cursor
+                {
+                    self.vertical_point(id, at);
+                }
+            }
             Tool::Level => {
                 if let Some(at) = cursor {
                     let y = screen(at).y;
@@ -311,8 +351,79 @@ impl BimApp {
                 let z = drawing_plane::DrawingPlane::of(&self.session.model, view).map_or(at.1, |pl| pl.point(at)[2]);
                 self.run("level", json!({"elevation": z.round() + 0.0}));
             }
+            Tool::Run(category, None) => self.tool = Tool::Run(category, Some(at)),
+            Tool::Run(category, Some(a)) if a.dist(at) > 1.0 => self.section_run(view, category, a, at),
             Tool::DetailLine(_) => self.place_detail_line(view, at),
             _ => {}
+        }
+    }
+
+    /// Split Element in section or elevation `view`: `element` cut at `at`, a point of the drawing plane. A run is cut at the
+    /// point of its centre line drawn there (a riser at that height); anything else where the plane meets it.
+    fn section_split(&mut self, view: Id, element: Id, at: P2) {
+        let m = Arc::clone(&self.session.model);
+        let Some(plane) = drawing_plane::DrawingPlane::of(&m, view) else { return };
+        let point = match m.elements.get(element).and_then(|e| m.run_geom(e)) {
+            Some(g) => {
+                let (a, b) = (plane.project(g.a), plane.project(g.b));
+                let d = b - a;
+                let len2 = d.0 * d.0 + d.1 * d.1;
+                if len2 < 1.0 {
+                    self.status = Status {
+                        text: crate::lang::t("This run points straight at the view: split it in a plan or another section").into(),
+                        error: true,
+                    };
+                    return;
+                }
+                let t = (((at.0 - a.0) * d.0 + (at.1 - a.1) * d.1) / len2).clamp(0.0, 1.0);
+                [g.a[0] + (g.b[0] - g.a[0]) * t, g.a[1] + (g.b[1] - g.a[1]) * t, g.a[2] + (g.b[2] - g.a[2]) * t]
+            }
+            None => plane.point(at),
+        };
+        self.run("split", json!({"id": element, "at": [point[0], point[1]], "z": point[2]}));
+    }
+
+    /// A run of `category` drawn in section or elevation `view` from `a` to `b`, points of its drawing plane: at the true end of a
+    /// run either lands on, else on the plane through its start, square to the view, so a riser drawn from a pipe's end stands
+    /// over it wherever the pipe is. Its level is the highest at or under its lower end; then the tool goes on from `b`.
+    fn section_run(&mut self, view: Id, category: &'static str, a: P2, b: P2) {
+        let m = Arc::clone(&self.session.model);
+        let Some(plane) = drawing_plane::DrawingPlane::of(&m, view) else { return };
+        let pa = run_end_near(&m, plane, a, 0.5).map_or_else(|| plane.point(a), |(_, p)| p);
+        let pb = run_end_near(&m, plane, b, 0.5).map_or_else(
+            || {
+                let d = plane.vector(b - a);
+                [pa[0] + d[0], pa[1] + d[1], pa[2] + d[2]]
+            },
+            |(_, p)| p,
+        );
+        let round = |x: f64| (x * 1e3).round() / 1e3 + 0.0;
+        let start = P2(round(pa[0]), round(pa[1]));
+        let mut end = P2(round(pb[0]), round(pb[1]));
+        // Straight up or down: one point in plan, so it stands.
+        if start.dist(end) < 1.0 {
+            end = start;
+        }
+        let low = pa[2].min(pb[2]);
+        let mut levels = m.levels();
+        levels.sort_by(|x, y| x.1.elevation.total_cmp(&y.1.elevation));
+        let Some((level, elevation)) =
+            levels.iter().rev().find(|(_, l)| l.elevation <= low + 1e-6).or(levels.first()).map(|(id, l)| (*id, l.elevation))
+        else {
+            self.status = Status { text: crate::lang::t("Make a level first: a run stands on one").into(), error: true };
+            return;
+        };
+        let mut p = match self.run_params(&m, category, level, start, end) {
+            Ok(p) => p,
+            Err(e) => {
+                self.status = Status { text: e, error: true };
+                return;
+            }
+        };
+        p["offset"] = json!(round(pa[2] - elevation));
+        p["end_offset"] = json!(round(pb[2] - elevation));
+        if self.run(crate::structure::command(category), p).is_some() {
+            self.tool = Tool::Run(category, Some(b));
         }
     }
 
@@ -335,4 +446,34 @@ impl BimApp {
         self.vertical_point(view, at);
         self.clear_typed();
     }
+}
+
+/// The end of a run (its centre line's) nearest `q` in `plane`'s terms and within `reach` of it there, and where it is in the
+/// model; of two ends drawn at one point, the one nearer the plane.
+pub(crate) fn run_end_near(m: &Model, plane: drawing_plane::DrawingPlane, q: P2, reach: f64) -> Option<(P2, [f64; 3])> {
+    let normal = [
+        plane.right[1] * plane.up[2] - plane.right[2] * plane.up[1],
+        plane.right[2] * plane.up[0] - plane.right[0] * plane.up[2],
+        plane.right[0] * plane.up[1] - plane.right[1] * plane.up[0],
+    ];
+    let depth = |p: [f64; 3]| {
+        ((p[0] - plane.origin[0]) * normal[0] + (p[1] - plane.origin[1]) * normal[1] + (p[2] - plane.origin[2]) * normal[2]).abs()
+    };
+    let mut best: Option<(f64, f64, P2, [f64; 3])> = None;
+    for e in m.elements.values() {
+        let Some(g) = m.run_geom(e) else { continue };
+        for p in [g.a, g.b] {
+            let at = plane.project(p);
+            let d = at.dist(q);
+            if !d.is_finite() || d > reach {
+                continue;
+            }
+            // Nearer on screen first, to the tenth of a millimetre; then nearer the plane.
+            let key = ((d * 10.0).round(), depth(p));
+            if best.is_none_or(|(bd, bz, ..)| key.0 < bd || (key.0 == bd && key.1 < bz)) {
+                best = Some((key.0, key.1, at, p));
+            }
+        }
+    }
+    best.map(|(_, _, at, p)| (at, p))
 }

@@ -2976,7 +2976,7 @@ pub static ALL: &[Command] = &[
         ui_msg!("Split"),
         &["SL"],
         "{id, at: [x, y]} splits a wall, a run (beam, pipe, duct, conduit, cable tray, …) or a detail line in two at `at`: a wall's \
-         doors and windows go with their part; a sloped run's pieces meet at its height there; a floor takes `to` too and splits \
+         doors and windows go with their part; a sloped run's pieces meet at its height there, and an upright one (a riser) splits at `z`, a height in mm; a floor takes `to` too and splits \
          along the line from `at` to `to`, each opening going with its side; a \
          detail line of any shape splits where it passes nearest `at` (a spline by its control points exactly, one through \
          points into two through points within 0.05 mm of it), and a closed one (a circle, a whole ellipse, a closed \
@@ -27888,7 +27888,8 @@ fn split(s: &mut Session, p: &Value) -> R {
         && let Some(e) = m.elements.get(lid).filter(|e| e.run().is_some())
     {
         let (e, at) = (e.clone(), point_req(c, p, "at")?);
-        return split_run(s, lid, e, at);
+        let z = num(c, p, "z")?;
+        return split_run(s, lid, e, at, z);
     }
     if let Some(lid) = m.elements.id(id)
         && let Some(Element::Floor(f)) = m.elements.get(lid)
@@ -27956,14 +27957,14 @@ fn split(s: &mut Session, p: &Value) -> R {
 /// piece keeps its id, the second is new, each with its type, system, justification and values, a sloped one at the height it
 /// has there. A shape another program drew it in is dropped, as any edit drops it. An upright run (a riser) has no length in
 /// plan to split.
-fn split_run(s: &mut Session, id: Id, e: Element, at: P2) -> R {
+fn split_run(s: &mut Session, id: Id, e: Element, at: P2, z: Option<f64>) -> R {
     let c = "split";
     let Some(r) = e.run() else { return Err(bad(c, format!("{id} is not a run"))) };
     let (a, b) = (r.start, r.end);
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let len2 = dx * dx + dy * dy;
     if len2 < 1e-6 {
-        return Err(bad(c, format!("{} {id} stands upright: there's nothing along it in plan to split", e.category())));
+        return split_riser(s, id, e, z);
     }
     let t = ((at.0 - a.0) * dx + (at.1 - a.1) * dy) / len2;
     let len = len2.sqrt();
@@ -27987,6 +27988,35 @@ fn split_run(s: &mut Session, id: Id, e: Element, at: P2) -> R {
         if let Some(h) = height {
             g.offset = h;
         }
+        g.imported = None;
+    }
+    let m = s.model_mut();
+    m.elements.insert(id, first);
+    let new = m.insert(second);
+    Ok(json!({"ids": [id, new]}))
+}
+
+/// Upright run `id` (a riser) split in two at height `z` (mm, in the model): the lower piece keeps its id.
+fn split_riser(s: &mut Session, id: Id, e: Element, z: Option<f64>) -> R {
+    let c = "split";
+    let Some(r) = e.run() else { return Err(bad(c, format!("{id} is not a run"))) };
+    let z = z.ok_or_else(|| bad(c, format!("{} {id} stands upright: give `z`, the height to split it at", e.category())))?;
+    if !z.is_finite() || z.abs() > MAX_COORD {
+        return Err(bad(c, format!("`z` is a height in mm, not {z}")));
+    }
+    let base = s.model.elevation(r.level);
+    let (from, to) = (r.offset, r.end_offset.unwrap_or(r.offset));
+    let h = ((z - base) * 1e3).round() / 1e3;
+    if h <= from.min(to) + TOL || h >= from.max(to) - TOL {
+        return Err(bad(c, format!("split {} {id} between its ends", e.category())));
+    }
+    let (mut first, mut second) = (e.clone(), e);
+    if let Some(f) = first.run_mut() {
+        f.end_offset = Some(h);
+        f.imported = None;
+    }
+    if let Some(g) = second.run_mut() {
+        g.offset = h;
         g.imported = None;
     }
     let m = s.model_mut();

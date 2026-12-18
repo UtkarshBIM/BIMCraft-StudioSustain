@@ -330,6 +330,8 @@ impl BimApp {
                 | Tool::TrimTo { .. }
                 | Tool::Text
                 | Tool::Spot
+                | Tool::Split
+                | Tool::Run(..)
         );
         // The level line under the cursor, though a wall or a floor lies nearer: what Aligned to Picked Level takes.
         let pick_level =
