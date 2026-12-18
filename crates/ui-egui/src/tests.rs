@@ -2344,6 +2344,25 @@ fn split_element_cuts_the_wall_clicked() {
 }
 
 #[test]
+fn split_element_cuts_ducts_pipes_beams_and_floors_clicked() {
+    let mut h = app(r#"duct {"points": [[0, 0], [8000, 0]]}
+pipe {"points": [[0, 3000], [8000, 3000]]}
+beam {"points": [[0, 6000], [8000, 6000]]}
+floor {"boundary": [[0, 10000], [8000, 10000], [8000, 14000], [0, 14000]]}"#);
+    topmost(&mut h, "Modify");
+    press(&mut h, "Split Element");
+    for y in [0.0, 3000.0, 6000.0] {
+        click(&mut h, P2(4000.0, y));
+    }
+    // A floor: two points of the line it splits along.
+    click(&mut h, P2(4000.0, 10000.0));
+    click(&mut h, P2(4000.0, 14000.0));
+    for kind in ["duct", "pipe", "beam", "floor"] {
+        assert_eq!(ids(&h, kind).len(), 2, "{kind}: {:?}", h.state().status.text);
+    }
+}
+
+#[test]
 fn offset_copies_a_wall_to_the_cursors_side() {
     let mut h = app(r#"wall {"points": [[0, 0], [4000, 0]]}"#);
     topmost(&mut h, "Modify");

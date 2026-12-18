@@ -2862,10 +2862,12 @@ impl BimApp {
                 Tool::DetailLine(_) if shape == draw::Shape::Fillet => {
                     d.pick_all(q, PICK).into_iter().find(|id| matches!(model.elements.get(id), Some(Element::DetailLine(_))))
                 }
-                Tool::Split => d
-                    .pick_all(q, PICK)
-                    .into_iter()
-                    .find(|id| matches!(model.elements.get(id), Some(Element::Wall(_) | Element::DetailLine(_)))),
+                // A wall, a detail line or a run (beam, duct, pipe, tray, …) splits where it's clicked; a floor along a line.
+                Tool::Split => d.pick_all(q, PICK).into_iter().find(|id| match model.elements.get(id) {
+                    Some(Element::Wall(_) | Element::DetailLine(_) | Element::Floor(_)) => true,
+                    Some(e) => e.run().is_some(),
+                    None => false,
+                }),
                 Tool::Trim(_) | Tool::Offset => d
                     .pick_all(q, PICK)
                     .into_iter()
