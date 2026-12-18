@@ -547,7 +547,7 @@ pub struct Orbit {
     rooms: Option<(Arc<Model>, std::collections::BTreeMap<Id, RoomSolid>)>,
     /// The last point a drawing tool clicked here, in plan, and the plane it went on: a wall chain under way stays on it, and
     /// a run's end falls back to it where nothing is under the cursor.
-    plane: Option<(P2, CursorPlane)>,
+    pub(crate) plane: Option<(P2, CursorPlane)>,
     /// While the Wall tool places a point in the 3D view, the base offset its walls take there: the height of the face they
     /// stand on over their level, which `BimApp::wall_params` puts in.
     pub(crate) wall_base: Option<f64>,
@@ -953,13 +953,33 @@ impl BimApp {
 
 /// Whether `tool` draws in the 3D view on the face under the cursor.
 fn draws_on_faces(tool: &Tool) -> bool {
-    matches!(tool, Tool::Wall(_) | Tool::Run(..) | Tool::Column | Tool::Stand(_) | Tool::Component | Tool::Fixture(_))
+    matches!(
+        tool,
+        Tool::Wall(_)
+            | Tool::Run(..)
+            | Tool::Column
+            | Tool::Stand(_)
+            | Tool::Component
+            | Tool::Fixture(_)
+            | Tool::Grid(_)
+            | Tool::ReferencePlane(_)
+            | Tool::Stair(_)
+            | Tool::Ramp(_)
+            | Tool::Railing(_)
+            | Tool::ModelGroup
+    )
+}
+
+/// Whether the tool's points after its first go on the plane its first found: a wall chain's, a grid's, a stair's.
+fn holds_plane(tool: &Tool) -> bool {
+    matches!(tool, Tool::Wall(_) | Tool::Grid(_) | Tool::ReferencePlane(_) | Tool::Stair(_) | Tool::Ramp(_) | Tool::Railing(_))
 }
 
 /// The point the tool's next goes on from, in plan: a wall chain's last, a run's start.
 fn base_point(tool: &Tool) -> Option<P2> {
     match tool {
-        Tool::Wall(chain) => chain.last().copied(),
+        Tool::Wall(chain) | Tool::Stair(chain) | Tool::Ramp(chain) | Tool::Railing(chain) => chain.last().copied(),
+        Tool::Grid(start) | Tool::ReferencePlane(start) => *start,
         Tool::Run(_, start) => *start,
         _ => None,
     }
@@ -2094,6 +2114,20 @@ impl BimApp {
                 self.place_run_lifted(from.level, at, (from.offset, micron(plane.z - m.elevation(from.level))));
             }
             Tool::Column => self.place_column(plane.level, at, plane.offset),
+            Tool::Grid(_) | Tool::ReferencePlane(_) => self.place(plane.level, at),
+            Tool::ModelGroup => self.place_model_group(plane.level, at),
+            Tool::Stair(_) | Tool::Ramp(_) => self.stair_point(&m, plane.level, at),
+            // A stair or a ramp clicked first: one down each side; else the path's next point.
+            Tool::Railing(path) => {
+                if path.is_empty() && matches!(m.elements.get(plane.on), Some(Element::Stair(_) | Element::Ramp(_))) {
+                    let p = self.typed("railing", json!({"host": plane.on}));
+                    self.run("railing", p);
+                } else if let Tool::Railing(path) = &mut self.tool
+                    && path.last().is_none_or(|l| l.dist(at) > 1e-6)
+                {
+                    path.push(at);
+                }
+            }
             Tool::Stand(category) => self.place_stand_lifted(plane.level, at, category, plane.offset),
             Tool::Component | Tool::Fixture(_) => {
                 if self.placing_annotation().is_some() {
@@ -2246,6 +2280,9 @@ impl BimApp {
         let splitting = self.tool == Tool::Split && self.sketch.is_none();
         let aligning = matches!(self.tool, Tool::Align(_)) && self.sketch.is_none();
         let offsetting = self.tool == Tool::Offset && self.sketch.is_none();
+        let scaling =
+            matches!(self.tool, Tool::Scale(crate::scale::Step::Base(_) | crate::scale::Step::First | crate::scale::Step::Second(_)))
+                && self.sketch.is_none();
         let trim_first = match self.tool {
             Tool::Trim(Some((first, _))) | Tool::TrimTo { boundary: Some(first), .. } => Some(first),
             _ => None,
@@ -2294,6 +2331,8 @@ impl BimApp {
             (Tool::Wall(chain), crate::draw::Shape::Line) => chain.clone(),
             (Tool::Wall(chain), _) if chain.len() < 2 => chain.clone(),
             (Tool::Run(_, start), _) => start.iter().copied().collect(),
+            (Tool::Stair(pts) | Tool::Ramp(pts) | Tool::Railing(pts), _) => pts.clone(),
+            (Tool::Grid(start) | Tool::ReferencePlane(start), _) => start.iter().copied().collect(),
             _ => Vec::new(),
         };
         // Place on Face: the Component tool placing a work plane-based family on the face clicked.
@@ -3091,7 +3130,7 @@ impl BimApp {
         // none, the plane of its start). The point is shown as a plan shows a snap, and the wall or run from the point before.
         let drawing = draws_on_faces(&self.tool) && sketch_z.is_none();
         let last3 = o.plane.filter(|(q, _)| base_point(&self.tool) == Some(*q));
-        let held = last3.filter(|_| matches!(self.tool, Tool::Wall(_))).map(|(_, p)| p);
+        let held = last3.filter(|_| holds_plane(&self.tool)).map(|(_, p)| p);
         let fallback = last3.filter(|_| matches!(self.tool, Tool::Run(..))).map(|(_, p)| p);
         let aimed = |picker: &Option<Picker>, at: Pos2| -> Option<(P3, CursorPlane, Found)> {
             let under = picker.as_ref().and_then(|k| k.surface(Some(scene), &cam, px(at)));
@@ -3284,6 +3323,11 @@ impl BimApp {
         let trim_at = click.filter(|_| trimming).and_then(|at| surface(&o.picker, &cam, at)).map(|s| s.at);
         let split_at = click.filter(|_| splitting).and_then(|at| surface(&o.picker, &cam, at)).map(|s| s.at);
         let edge_at = click.filter(|_| aligning || offsetting).and_then(|at| surface(&o.picker, &cam, at)).map(|s| s.at);
+        // Scale's points: on what's clicked, else on the ground's plane; in plan, as a plan takes them.
+        let scale_at = click
+            .filter(|_| scaling)
+            .and_then(|at| surface(&o.picker, &cam, at).map(|s| s.at).or_else(|| cam.on_plane(px(at), 0.0)))
+            .map(|q| P2(q[0], q[1]));
         if let (Tool::Align(Some((a, b))), Some(z)) = (&self.tool, self.align_z3d) {
             let ends = [on_screen(&cam, rect, ppp, [a.0, a.1, z]), on_screen(&cam, rect, ppp, [b.0, b.1, z])];
             if ends.iter().all(|q| q.is_finite()) {
@@ -3369,6 +3413,11 @@ impl BimApp {
             }
             Some(_) if trimming => {}
             Some(Some(id)) if splitting && split_target(&model, id) => self.split_3d(id, split_at),
+            Some(_) if scaling => {
+                if let Some(q) = scale_at {
+                    self.scale_point(q);
+                }
+            }
             Some(Some(id)) if aligning => self.align_3d(id, edge_at),
             Some(_) if aligning => {}
             Some(Some(id)) if offsetting && offset_target(&model, id) => self.offset_3d(id, edge_at),

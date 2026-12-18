@@ -66,7 +66,7 @@ impl BimApp {
     /// Why Scale can't start here with this selection, said as the status says it; None when it can.
     pub(crate) fn scale_refused(&self) -> Option<String> {
         let m = &self.session.model;
-        if !matches!(self.sheet, Sheet::Plan(_) | Sheet::Ceiling(_) | Sheet::Section(_)) {
+        if !matches!(self.sheet, Sheet::Plan(_) | Sheet::Ceiling(_) | Sheet::Section(_) | Sheet::View3D) {
             return Some(
                 t(msg!("Scale works in plans, sections and elevations: what it scales, annotation, CAD drawings, images and PDFs, is drawn there"))
                     .into(),
@@ -81,15 +81,24 @@ impl BimApp {
                 "In a section or an elevation Scale takes detail lines, filled regions, dimensions, CAD drawings, images and PDFs: model elements are scaled in plans"
             ))
             .into(),
+            Sheet::View3D => t(msg!(
+                "In the 3D view Scale takes model elements: detail lines, text, dimensions and drawings are scaled in the views they are drawn in"
+            ))
+            .into(),
             _ => t(msg!("Scale takes model elements, detail lines, filled regions, dimensions, CAD drawings, images and PDFs: text, tags and groups keep their size"))
                 .into(),
         })
     }
 
-    /// Whether Scale takes `e` in this view: annotation anywhere it's drawn; model elements in plans, where they're laid out.
+    /// Whether Scale takes `e` in this view: annotation anywhere it's drawn; model elements in plans, where they're laid out, and
+    /// in the 3D view, which draws no annotation.
     fn scale_takes(&self, e: &bimcraft_core::model::Element) -> bool {
-        bimcraft_core::scale::scalable(e)
-            || (matches!(self.sheet, Sheet::Plan(_) | Sheet::Ceiling(_)) && bimcraft_core::scale::in_plan(e).is_some())
+        let model = bimcraft_core::scale::in_plan(e).is_some();
+        match self.sheet {
+            Sheet::View3D => model,
+            Sheet::Plan(_) | Sheet::Ceiling(_) => model || bimcraft_core::scale::scalable(e),
+            _ => bimcraft_core::scale::scalable(e),
+        }
     }
 
     /// The popups Scale shows: how to scale, while it asks; the length between the two points, once they're clicked.
@@ -268,7 +277,7 @@ impl BimApp {
     fn apply_scale(&mut self, about: P2, k: f64) {
         // A section's points aren't a plan's: there only its annotation goes, scaled in the section's terms.
         let ids: Vec<_> = match self.sheet {
-            Sheet::Section(_) => self.scaled_selection(),
+            Sheet::Section(_) | Sheet::View3D => self.scaled_selection(),
             _ => self.selection.clone(),
         };
         let Some(r) = self.run("scale_elements", json!({"ids": ids, "about": [about.0, about.1], "factor": k})) else {

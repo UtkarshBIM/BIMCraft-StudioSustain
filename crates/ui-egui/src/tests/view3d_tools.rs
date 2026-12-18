@@ -478,3 +478,71 @@ fn offset_moves_a_pipe_across_in_3d() {
     let r = pipe_of(&h, id);
     assert_eq!((r.start, r.end), (P2(0.0, -1000.0), P2(4000.0, -1000.0)), "{}", h.state().status.text);
 }
+
+/// A floor and a level over it: what the 3D view's drawing tools stand on and climb to.
+const ROOM: &str = r#"floor {"boundary": [[0,0],[8000,0],[8000,6000],[0,6000]]}
+level {"name": "Upper", "elevation": 3000}"#;
+
+/// Two clicks on the floor's top in the 3D view, then Enter where `enter`.
+fn two_clicks(h: &mut Harness<BimApp>, tool: Tool, a: [f64; 3], b: [f64; 3], enter: bool) {
+    h.state_mut().set_tool(tool);
+    h.run();
+    for p in [a, b] {
+        let at = h.state().screen3(p);
+        click_at(h, at);
+    }
+    if enter {
+        key(h, Key::Enter);
+    }
+}
+
+/// Grid and Reference Plane draw in the 3D view between two points clicked on a level face.
+#[test]
+fn grids_and_reference_planes_draw_in_3d() {
+    let mut h = app(ROOM);
+    press(&mut h, "Default 3D View");
+    two_clicks(&mut h, Tool::Grid(None), [1000.0, 2000.0, 0.0], [7000.0, 2000.0, 0.0], false);
+    assert_eq!(ids(&h, "grid").len(), 1, "{}", h.state().status.text);
+    two_clicks(&mut h, Tool::ReferencePlane(None), [2000.0, 1000.0, 0.0], [2000.0, 5000.0, 0.0], false);
+    assert_eq!(ids(&h, "refplane").len(), 1, "{}", h.state().status.text);
+}
+
+/// Stair, Ramp and Railing draw in the 3D view along points clicked on the floor, Enter finishing them.
+#[test]
+fn stairs_ramps_and_railings_draw_in_3d() {
+    let mut h = app(ROOM);
+    press(&mut h, "Default 3D View");
+    two_clicks(&mut h, Tool::Stair(Vec::new()), [1000.0, 1500.0, 0.0], [6000.0, 1500.0, 0.0], true);
+    assert_eq!(ids(&h, "stair").len(), 1, "{}", h.state().status.text);
+    two_clicks(&mut h, Tool::Ramp(Vec::new()), [1000.0, 4500.0, 0.0], [4000.0, 4500.0, 0.0], true);
+    assert_eq!(ids(&h, "ramp").len(), 1, "{}", h.state().status.text);
+    let before = ids(&h, "railing").len();
+    two_clicks(&mut h, Tool::Railing(Vec::new()), [6500.0, 3000.0, 0.0], [7500.0, 5000.0, 0.0], true);
+    assert_eq!(ids(&h, "railing").len(), before + 1, "{}", h.state().status.text);
+}
+
+/// Place Model Group puts a group where the floor is clicked in the 3D view; Scale scales the selection about the point clicked.
+#[test]
+fn model_groups_place_and_scale_scales_in_3d() {
+    let mut h = app(&format!(
+        "{ROOM}\n@a = pipe {{\"points\": [[1000, 1000], [3000, 1000]], \"offset\": 2000}}\n@b = pipe {{\"points\": [[1000, 1500], [3000, 1500]], \"offset\": 2000}}\ncreate_group {{\"ids\": [\"@a.ids.0\", \"@b.ids.0\"]}}"
+    ));
+    press(&mut h, "Default 3D View");
+    let groups = ids(&h, "modelgroup").len();
+    h.state_mut().set_tool(Tool::ModelGroup);
+    h.run();
+    let at = h.state().screen3([5000.0, 4000.0, 0.0]);
+    click_at(&mut h, at);
+    assert_eq!(ids(&h, "modelgroup").len(), groups + 1, "{}", h.state().status.text);
+
+    let mut h = app(&format!("{ROOM}\npipe {{\"points\": [[1000, 1000], [3000, 1000]], \"offset\": 2000}}"));
+    press(&mut h, "Default 3D View");
+    let pipe = ids(&h, "pipe")[0];
+    h.state_mut().selection = vec![pipe];
+    h.state_mut().tool = Tool::Scale(crate::scale::Step::Base(2.0));
+    h.run();
+    let at = h.state().screen3([1000.0, 1000.0, 0.0]);
+    click_at(&mut h, at);
+    let r = pipe_of(&h, pipe);
+    assert!((r.start.dist(r.end) - 4000.0).abs() < 50.0, "{} {r:?}", h.state().status.text);
+}

@@ -3504,6 +3504,22 @@ impl BimApp {
             self.vertical_enter(view);
             enter = false;
         }
+        // In the 3D view, a railing's path, a ramp or a stair drawn along a line is finished on the level its points went on.
+        if enter
+            && self.sheet == Sheet::View3D
+            && self.typed_length.is_empty()
+            && matches!(self.tool, Tool::Railing(_) | Tool::Ramp(_) | Tool::Stair(_))
+            && let Some((_, plane)) = self.orbit.plane
+        {
+            match self.tool {
+                Tool::Railing(_) => self.finish_railing(plane.level),
+                Tool::Ramp(_) => self.finish_ramp_path(plane.level),
+                Tool::Stair(_) if self.stair_shape == StairShape::Risers => self.finish_stair_sketch(plane.level),
+                Tool::Stair(_) if self.stair_shape != StairShape::Spiral => self.finish_stair_path(plane.level),
+                _ => {}
+            }
+            enter = false;
+        }
         if enter && self.dimension_refs_edit.is_some() {
             self.commit_dimension_refs();
             enter = false;

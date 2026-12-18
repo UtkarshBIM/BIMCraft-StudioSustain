@@ -116,12 +116,16 @@ fn what_scale_cant_take_is_said_and_a_bad_size_is_asked_again() {
     h.get_by_label("Cancel").click();
     h.run();
     assert_eq!((h.state().tool.clone(), ends(&h, id)), (Tool::Modify, vec![P2(1000.0, 1000.0), P2(5000.0, 1000.0)]));
-    // The 3D view shows nothing Scale takes.
+    // The 3D view draws no detail lines: Scale takes model elements there.
     h.state_mut().open_sheet(Sheet::View3D);
     h.run();
     h.state_mut().selection = vec![id];
     shortcut(&mut h, "RE");
-    assert!(h.state().status.error && h.state().status.text.contains("plans, sections and elevations"), "{:?}", h.state().status);
+    assert!(
+        h.state().status.error && h.state().status.text.contains("In the 3D view Scale takes model elements"),
+        "{:?}",
+        h.state().status
+    );
 }
 
 #[test]

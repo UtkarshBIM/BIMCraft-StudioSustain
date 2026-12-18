@@ -4452,51 +4452,9 @@ impl BimApp {
             // Its start, where its first run ends, and which way the next turns: done when it climbs all
             // the way.
             Tool::Stair(pts) | Tool::Ramp(pts) => {
-                let ramp = matches!(self.tool, Tool::Ramp(_));
-                let mut pts = pts.clone();
+                let pts = pts.clone();
                 let p = self.snap_point(m, level, v, at, &pts, mods.shift);
-                if pts.last().is_some_and(|l| l.dist(p) <= TOL) {
-                    return;
-                }
-                // What the stretch to this click is: a flight at the slope said now, or a landing, straight or an arc.
-                if ramp {
-                    self.ramp_kinds.truncate(pts.len().saturating_sub(1));
-                    if !pts.is_empty() {
-                        let k = self.slope_unit.read(&self.ramp_slope).unwrap_or(8.33);
-                        self.ramp_kinds.push((self.ramp_landing, self.ramp_shape == crate::RampShape::Arc, k));
-                    }
-                }
-                if !ramp {
-                    self.stair_kinds.truncate(pts.len().saturating_sub(1));
-                    if !pts.is_empty() {
-                        let wide = m.units.parse(&self.stair_width);
-                        self.stair_kinds.push((self.stair_landing, self.stair_shape == crate::StairShape::Arc, wide));
-                    }
-                }
-                pts.push(p);
-                // Drawn by hand, each click is an end of a riser: Enter makes the stair.
-                if !ramp && self.stair_shape == crate::StairShape::Risers {
-                    self.tool = Tool::Stair(pts);
-                    return;
-                }
-                let next = match (pts.len(), self.flight(m, level, &pts, ramp)) {
-                    (1, _) | (_, Ok((_, false))) => pts,
-                    (_, Ok((e, true))) => {
-                        let mut params = serde_json::to_value(&e).unwrap_or_default();
-                        params["railings"] = json!(self.railings);
-                        self.run(e.category(), params);
-                        if ramp {
-                            self.ramp_kinds.clear();
-                        }
-                        Vec::new()
-                    }
-                    (_, Err(e)) => {
-                        self.status = Status { text: e, error: true };
-                        pts.truncate(1);
-                        pts
-                    }
-                };
-                self.tool = if ramp { Tool::Ramp(next) } else { Tool::Stair(next) };
+                self.stair_point(m, level, p);
             }
             // A stair or a ramp picked: one down each side; else the path's next point.
             Tool::Railing(path) => match (path.is_empty(), hovered) {
@@ -5016,6 +4974,58 @@ impl BimApp {
             r.height = (climbed * 1000.0).round() / 1000.0;
         }
         Ok((Element::Ramp(r), done))
+    }
+
+    /// The Stair or Ramp tool's next point `p` on `level`, snapped already (a plan's click, or the 3D view's on a level face):
+    /// its start, where its first run ends, and which way the next turns: done when it climbs all the way.
+    pub(crate) fn stair_point(&mut self, m: &Model, level: Id, p: P2) {
+        let ramp = matches!(self.tool, Tool::Ramp(_));
+        let mut pts = match &self.tool {
+            Tool::Stair(pts) | Tool::Ramp(pts) => pts.clone(),
+            _ => return,
+        };
+        if pts.last().is_some_and(|l| l.dist(p) <= TOL) {
+            return;
+        }
+        // What the stretch to this click is: a flight at the slope said now, or a landing, straight or an arc.
+        if ramp {
+            self.ramp_kinds.truncate(pts.len().saturating_sub(1));
+            if !pts.is_empty() {
+                let k = self.slope_unit.read(&self.ramp_slope).unwrap_or(8.33);
+                self.ramp_kinds.push((self.ramp_landing, self.ramp_shape == crate::RampShape::Arc, k));
+            }
+        }
+        if !ramp {
+            self.stair_kinds.truncate(pts.len().saturating_sub(1));
+            if !pts.is_empty() {
+                let wide = m.units.parse(&self.stair_width);
+                self.stair_kinds.push((self.stair_landing, self.stair_shape == crate::StairShape::Arc, wide));
+            }
+        }
+        pts.push(p);
+        // Drawn by hand, each click is an end of a riser: Enter makes the stair.
+        if !ramp && self.stair_shape == crate::StairShape::Risers {
+            self.tool = Tool::Stair(pts);
+            return;
+        }
+        let next = match (pts.len(), self.flight(m, level, &pts, ramp)) {
+            (1, _) | (_, Ok((_, false))) => pts,
+            (_, Ok((e, true))) => {
+                let mut params = serde_json::to_value(&e).unwrap_or_default();
+                params["railings"] = json!(self.railings);
+                self.run(e.category(), params);
+                if ramp {
+                    self.ramp_kinds.clear();
+                }
+                Vec::new()
+            }
+            (_, Err(e)) => {
+                self.status = Status { text: e, error: true };
+                pts.truncate(1);
+                pts
+            }
+        };
+        self.tool = if ramp { Tool::Ramp(next) } else { Tool::Stair(next) };
     }
 
     /// A double click or Enter while the Ramp tool draws along a line: the ramp of what is drawn, as high as it climbs.
