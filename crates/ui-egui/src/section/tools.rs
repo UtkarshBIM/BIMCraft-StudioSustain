@@ -469,6 +469,15 @@ impl BimApp {
             },
             |(_, p)| p,
         );
+        if self.run_between(category, pa, pb) {
+            self.tool = Tool::Run(category, Some(b));
+        }
+    }
+
+    /// A run of `category` from `pa` to `pb`, points in the model (its justification line's): upright where they are one over
+    /// the other, on the highest level at or under its lower end. Whether it was made.
+    pub(crate) fn run_between(&mut self, category: &'static str, pa: [f64; 3], pb: [f64; 3]) -> bool {
+        let m = Arc::clone(&self.session.model);
         let round = |x: f64| (x * 1e3).round() / 1e3 + 0.0;
         let start = P2(round(pa[0]), round(pa[1]));
         let mut end = P2(round(pb[0]), round(pb[1]));
@@ -483,20 +492,18 @@ impl BimApp {
             levels.iter().rev().find(|(_, l)| l.elevation <= low + 1e-6).or(levels.first()).map(|(id, l)| (*id, l.elevation))
         else {
             self.status = Status { text: crate::lang::t("Make a level first: a run stands on one").into(), error: true };
-            return;
+            return false;
         };
         let mut p = match self.run_params(&m, category, level, start, end) {
             Ok(p) => p,
             Err(e) => {
                 self.status = Status { text: e, error: true };
-                return;
+                return false;
             }
         };
         p["offset"] = json!(round(pa[2] - elevation));
         p["end_offset"] = json!(round(pb[2] - elevation));
-        if self.run(crate::structure::command(category), p).is_some() {
-            self.tool = Tool::Run(category, Some(b));
-        }
+        self.run(crate::structure::command(category), p).is_some()
     }
 
     pub(crate) fn vertical_enter(&mut self, view: Id) {

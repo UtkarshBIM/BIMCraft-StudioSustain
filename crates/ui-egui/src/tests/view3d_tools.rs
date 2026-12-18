@@ -375,3 +375,70 @@ fn on_the_plane_facing_a_side_moves_snap_to_levels_and_constrain_keeps_them_squa
     assert!((base_z(&h) - 4500.0).abs() <= 20.0, "up: {}", base_z(&h));
     assert!(w.start.dist(P2(0.0, 0.0)) < 1.0, "and not along: {:?}", w.start);
 }
+
+fn pipe_of(h: &Harness<BimApp>, id: Id) -> bimcraft_core::model::Run {
+    h.state().session.model.elements.get(id).and_then(|e| e.run()).cloned().unwrap()
+}
+
+/// A selected pipe in the 3D view: its end's handle drags it across at its height, the arrow over that end raises it.
+#[test]
+fn a_selected_pipes_end_and_its_arrow_drag_in_3d() {
+    let mut h = app(r#"pipe {"points": [[0, 0], [4000, 0]], "offset": 2000}"#);
+    press(&mut h, "Default 3D View");
+    let id = ids(&h, "pipe")[0];
+    let at = h.state().screen3([2000.0, 0.0, 2000.0]);
+    click_at(&mut h, at);
+    assert_eq!(h.state().selection, [id]);
+    let (a, b) = (h.state().screen3([4000.0, 0.0, 2000.0]), h.state().screen3([5000.0, 0.0, 2000.0]));
+    drag_screen(&mut h, a, b, PointerButton::Primary);
+    let r = pipe_of(&h, id);
+    assert!(r.end.dist(P2(5000.0, 0.0)) < 20.0, "{} {r:?}", h.state().status.text);
+    let lift = {
+        let m = &h.state().session.model;
+        let g = m.run_geom(m.elements.get(id).unwrap()).unwrap();
+        g.width.max(g.depth) / 2.0 + 300.0
+    };
+    let end = r.end;
+    let (a, b) = (h.state().screen3([end.0, end.1, 2000.0 + lift]), h.state().screen3([end.0, end.1, 2600.0 + lift]));
+    drag_screen(&mut h, a, b, PointerButton::Primary);
+    let r = pipe_of(&h, id);
+    // To the pixel: at this zoom a pixel up the arrow is some tens of millimetres.
+    assert!(r.end_offset.is_some_and(|z| (z - 2600.0).abs() < 120.0), "{} {r:?}", h.state().status.text);
+    assert_eq!(r.start, P2(0.0, 0.0));
+}
+
+/// Split Element in the 3D view cuts a pipe where it's clicked.
+#[test]
+fn split_element_cuts_a_pipe_in_3d() {
+    let mut h = app(r#"pipe {"points": [[0, 0], [4000, 0]], "offset": 2000}"#);
+    press(&mut h, "Default 3D View");
+    h.state_mut().set_tool(Tool::Split);
+    h.run();
+    let at = h.state().screen3([1500.0, 0.0, 2000.0]);
+    click_at(&mut h, at);
+    let pipes = ids(&h, "pipe");
+    assert_eq!(pipes.len(), 2, "{}", h.state().status.text);
+    assert!((pipe_of(&h, pipes[0]).end.0 - 1500.0).abs() < 60.0, "{:?}", pipe_of(&h, pipes[0]));
+}
+
+/// The Pipe tool in the 3D view: a click on one pipe's end and then on another's, at another height and place, connects them
+/// across and with a riser.
+#[test]
+fn the_pipe_tool_connects_two_pipe_ends_in_3d_with_a_riser() {
+    let mut h = app(r#"pipe {"points": [[0, 0], [2000, 0]], "offset": 2000}
+pipe {"points": [[5000, 3000], [8000, 3000]], "offset": 3000}"#);
+    press(&mut h, "Default 3D View");
+    h.state_mut().set_tool(Tool::Run("pipe", None));
+    h.run();
+    let at = h.state().screen3([2000.0, 0.0, 2000.0]);
+    click_at(&mut h, at);
+    let at = h.state().screen3([5000.0, 3000.0, 3000.0]);
+    click_at(&mut h, at);
+    let pipes = ids(&h, "pipe");
+    assert_eq!(pipes.len(), 4, "{}", h.state().status.text);
+    let across = pipe_of(&h, pipes[2]);
+    assert_eq!((across.start, across.end), (P2(2000.0, 0.0), P2(5000.0, 3000.0)), "{across:?}");
+    let riser = pipe_of(&h, pipes[3]);
+    assert_eq!((riser.start, riser.end), (P2(5000.0, 3000.0), P2(5000.0, 3000.0)), "{riser:?}");
+    assert!((riser.offset - 2000.0).abs() < 0.01 && riser.end_offset.is_some_and(|z| (z - 3000.0).abs() < 0.01), "{riser:?}");
+}

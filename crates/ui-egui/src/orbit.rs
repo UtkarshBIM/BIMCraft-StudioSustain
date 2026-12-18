@@ -824,6 +824,91 @@ fn draw_chain(p: &egui::Painter, m: &bimcraft_core::model::Model, points: &[P3],
     crate::canvas::tag(p, at + vec2(12.0, -12.0), egui::Align2::LEFT_BOTTOM, text);
 }
 
+/// Whether Split Element takes `id` in the 3D view: a wall, a run (beam, duct, pipe, tray, …) or a floor.
+fn split_target(m: &Model, id: Id) -> bool {
+    match m.elements.get(id) {
+        Some(Element::Wall(_) | Element::Floor(_)) => true,
+        Some(e) => e.run().is_some(),
+        None => false,
+    }
+}
+
+impl BimApp {
+    /// Split Element's click in the 3D view on `id`, at point `at` of its face: a run cut at the point of its centre line
+    /// nearest that (a riser at that height), a wall where the point is over its line, a floor along the line through this
+    /// click's point and the next one on it.
+    fn split_3d(&mut self, id: Id, at: Option<P3>) {
+        let Some(at) = at else { return };
+        let m = Arc::clone(&self.session.model);
+        let e = m.elements.get(id);
+        if let Some(g) = e.and_then(|e| m.run_geom(e)) {
+            let d = [g.b[0] - g.a[0], g.b[1] - g.a[1], g.b[2] - g.a[2]];
+            let len2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+            let t = if len2 > 1e-9 {
+                (((at[0] - g.a[0]) * d[0] + (at[1] - g.a[1]) * d[1] + (at[2] - g.a[2]) * d[2]) / len2).clamp(0.0, 1.0)
+            } else {
+                0.5
+            };
+            let q = [g.a[0] + d[0] * t, g.a[1] + d[1] * t, g.a[2] + d[2] * t];
+            self.run("split", serde_json::json!({"id": id, "at": [q[0], q[1]], "z": q[2]}));
+        } else if matches!(e, Some(Element::Floor(_))) {
+            match self.split_from.take() {
+                Some((floor, from)) if floor == id => {
+                    self.run("split", serde_json::json!({"id": id, "at": [from.0, from.1], "to": [at[0], at[1]]}));
+                }
+                _ => {
+                    self.split_from = Some((id, P2(at[0], at[1])));
+                    self.status =
+                        Status { text: t("Click a second point on the floor: it splits along the line through both").into(), error: false };
+                }
+            }
+        } else {
+            self.run("split", serde_json::json!({"id": id, "at": [at[0], at[1]]}));
+        }
+    }
+}
+
+impl BimApp {
+    /// A run tool's click in the 3D view on `end`, a run's end near it, or, going on from a point, on `free`, the point at that
+    /// height under it. The first click on an end starts there, at its true height; a click on another end connects to it,
+    /// across at the first one's height and then up or down to it (a riser) where they differ in both; a click elsewhere runs
+    /// across to it at the same height and goes on from there.
+    fn connect_click(&mut self, end: Option<P3>, free: Option<P3>) {
+        let Tool::Run(category, _) = self.tool.clone() else { return };
+        let at = |q: P3| P2(q[0], q[1]);
+        match (self.run_from3d, end, free) {
+            (None, Some(e), _) => {
+                self.run_from3d = Some(e);
+                self.tool = Tool::Run(category, Some(at(e)));
+                self.status = Status {
+                    text: t("Click another run's end to connect to it, or a point to run to at this height. Esc ends.").into(),
+                    error: false,
+                };
+            }
+            (Some(a), Some(b), _) => {
+                let made = if at(a).dist(at(b)) < 1.0 || (a[2] - b[2]).abs() < 1.0 {
+                    self.run_between(category, a, b)
+                } else {
+                    let corner = [b[0], b[1], a[2]];
+                    self.run_between(category, a, corner) && self.run_between(category, corner, b)
+                };
+                if made {
+                    self.run_from3d = None;
+                    self.tool = Tool::Run(category, None);
+                }
+            }
+            (Some(a), None, Some(b)) => {
+                let b = [b[0], b[1], a[2]];
+                if at(a).dist(at(b)) >= 1.0 && self.run_between(category, a, b) {
+                    self.run_from3d = Some(b);
+                    self.tool = Tool::Run(category, Some(at(b)));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Whether `tool` draws in the 3D view on the face under the cursor.
 fn draws_on_faces(tool: &Tool) -> bool {
     matches!(tool, Tool::Wall(_) | Tool::Run(..) | Tool::Column | Tool::Stand(_) | Tool::Component | Tool::Fixture(_))
@@ -2116,6 +2201,7 @@ impl BimApp {
         let attaching = self.tool == Tool::Attach;
         // Trim/Extend in the 3D view takes walls as a plan does, at the point of the face clicked.
         let trimming = matches!(self.tool, Tool::Trim(_) | Tool::TrimTo { .. }) && self.sketch.is_none();
+        let splitting = self.tool == Tool::Split && self.sketch.is_none();
         let trim_first = match self.tool {
             Tool::Trim(Some((first, _))) | Tool::TrimTo { boundary: Some(first), .. } => Some(first),
             _ => None,
@@ -2526,7 +2612,7 @@ impl BimApp {
         let lit_dim = hover.filter(|_| modify && o.drag.is_none() && sketch_z.is_none() && !picking).and_then(dim_at);
         let hovered = hover
             .filter(|_| {
-                (modify || demolish || paint || unpaint || attaching || trimming)
+                (modify || demolish || paint || unpaint || attaching || trimming || splitting)
                     && o.drag.is_none()
                     && o.hot_grip.is_none()
                     && o.hot_handle.is_none()
@@ -2537,7 +2623,8 @@ impl BimApp {
             .and_then(|at| pick(&o.picker, at))
             .map(|h| h.id)
             .filter(|id| !attaching || attach_target(&model, *id))
-            .filter(|id| !trimming || model.wall(*id).is_some());
+            .filter(|id| !trimming || model.wall(*id).is_some())
+            .filter(|id| !splitting || split_target(&model, *id));
         // On the selected curtain wall under the cursor, Tab goes through its parts there; on the selected railing, through
         // its rails, posts, balusters and panels there.
         let tab = ui.input(|i| i.key_pressed(egui::Key::Tab));
@@ -3149,6 +3236,30 @@ impl BimApp {
         let measure_click = click.filter(|_| measuring).map(measure_pick);
         // Where on the face a Trim click is: the side of the wall it keeps.
         let trim_at = click.filter(|_| trimming).and_then(|at| surface(&o.picker, &cam, at)).map(|s| s.at);
+        let split_at = click.filter(|_| splitting).and_then(|at| surface(&o.picker, &cam, at)).map(|s| s.at);
+        // A run tool: the end of a run near the click on screen, to go on from or to connect to; and, going on from a point
+        // of the model, where a click elsewhere is at that point's height.
+        let running = matches!(self.tool, Tool::Run(..)) && self.sketch.is_none();
+        let run_end_at = |at: Pos2| -> Option<P3> {
+            model
+                .elements
+                .values()
+                .filter_map(|e| model.run_geom(e))
+                .flat_map(|g| [g.a, g.b])
+                .map(|q| (on_screen(&cam, rect, ppp, q).distance(at), q))
+                .filter(|(d, _)| d.is_finite() && *d <= 10.0)
+                .min_by(|x, y| x.0.total_cmp(&y.0))
+                .map(|(_, q)| q)
+        };
+        let run_end_hit = click.filter(|_| running).and_then(run_end_at);
+        let run_free = click.filter(|_| running).and_then(|at| self.run_from3d.and_then(|a| cam.on_plane(px(at), a[2])));
+        if running
+            && let Some(a) = self.run_from3d
+            && let Some(at) = hover
+        {
+            let to = run_end_at(at).map_or(at, |q| on_screen(&cam, rect, ppp, q));
+            p.line_segment([on_screen(&cam, rect, ppp, a), to], egui::Stroke::new(2.5, canvas_pal().accent));
+        }
         let specify_click = click.filter(|_| specifying).and_then(dim_pick);
         let paste_click = click.filter(|_| pasting).map(paste_point);
         // The face of what's clicked, as paint names the faces of an element.
@@ -3192,6 +3303,7 @@ impl BimApp {
                         Status { text: t("Pick a face of a wall, a floor, a ceiling or a roof to place it on.").into(), error: true }
                 }
             },
+            Some(_) if running && (run_end_hit.is_some() || self.run_from3d.is_some()) => self.connect_click(run_end_hit, run_free),
             Some(_) if drawing => match target {
                 Some((q, plane, _)) => self.draw3d(q, plane),
                 None => self.status = Status { text: self.needs_face(), error: true },
@@ -3203,6 +3315,8 @@ impl BimApp {
                 self.trim_click(Some(id), on);
             }
             Some(_) if trimming => {}
+            Some(Some(id)) if splitting && split_target(&model, id) => self.split_3d(id, split_at),
+            Some(_) if splitting => {}
             Some(_) if attaching => {}
             Some(_) if matches!(self.tool, Tool::Door | Tool::Window) => self.place_opening_3d(),
             Some(_) if editing => self.edit_click(edit_point, edit_hit),

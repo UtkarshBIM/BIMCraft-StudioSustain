@@ -26,12 +26,16 @@ pub enum Handle {
     Base,
     /// A scope box's side over edge `k` of its outline, pushed in or pulled out square to itself.
     Face(usize),
+    /// A run's start raised or lowered: an arrow over that end.
+    StartHeight,
+    /// A run's end raised or lowered.
+    EndHeight,
 }
 
 impl Handle {
     /// Whether a drag moves it up and down, rather than over a level.
     pub fn vertical(self) -> bool {
-        matches!(self, Handle::Top | Handle::Base)
+        matches!(self, Handle::Top | Handle::Base | Handle::StartHeight | Handle::EndHeight)
     }
 }
 
@@ -39,7 +43,7 @@ impl Handle {
 /// scope box's side. None for a handle that is a point.
 pub fn arrow(m: &Model, id: Id, h: Handle) -> Option<P3> {
     match (h, m.elements.get(id)?) {
-        (Handle::Top, _) => Some([0.0, 0.0, 1.0]),
+        (Handle::Top | Handle::StartHeight | Handle::EndHeight, _) => Some([0.0, 0.0, 1.0]),
         (Handle::Base, _) => Some([0.0, 0.0, -1.0]),
         (Handle::Face(k), Element::ScopeBox(b)) => {
             let n = b.outline.len();
@@ -57,8 +61,51 @@ pub fn of(m: &Model, id: Id) -> Vec<(Handle, P3)> {
         Some(Element::Wall(w)) => wall_handles(m, w),
         Some(e @ (Element::Column(c) | Element::StructuralColumn(c))) => column_handles(m, e, c),
         Some(Element::ScopeBox(b)) => box_handles(b),
+        Some(e) if e.run().is_some() => run_handles(m, e),
         _ => Vec::new(),
     }
+}
+
+/// How far over a run's end its height arrow stands: clear of the run.
+fn lift(g: &crate::runs::Geom) -> f64 {
+    g.width.max(g.depth) / 2.0 + 300.0
+}
+
+/// A run's handles: its two ends (on its centre line), dragged over the plane at their height, and an arrow over each that
+/// raises or lowers it.
+fn run_handles(m: &Model, e: &Element) -> Vec<(Handle, P3)> {
+    let Some(g) = m.run_geom(e) else { return Vec::new() };
+    let up = |p: P3| [p[0], p[1], p[2] + lift(&g)];
+    vec![(Handle::Start, g.a), (Handle::End, g.b), (Handle::StartHeight, up(g.a)), (Handle::EndHeight, up(g.b))]
+}
+
+/// The `run_end` a drag of a run's handle makes: an end over to `to` at its height, or an arrow to height `z` (where the arrow
+/// stands, over the end). None for one that changes nothing.
+fn run_command(m: &Model, id: Id, e: &Element, handle: Handle, to: P2, z: f64) -> Option<(&'static str, Value)> {
+    let (r, g) = (e.run()?, m.run_geom(e)?);
+    let start = matches!(handle, Handle::Start | Handle::StartHeight);
+    let (xy, centre) = if start { (r.start, g.a) } else { (r.end, g.b) };
+    let base = m.elevation(r.level);
+    let own = base + if start { r.offset } else { r.end_offset.unwrap_or(r.offset) };
+    let (at, height) = match handle {
+        Handle::Start | Handle::End => {
+            let by = P2(to.0 - centre[0], to.1 - centre[1]);
+            if by.length() <= 1e-6 {
+                return None;
+            }
+            (xy + by, own)
+        }
+        Handle::StartHeight | Handle::EndHeight => {
+            let dz = z - lift(&g) - centre[2];
+            if dz.abs() <= 1e-6 {
+                return None;
+            }
+            (xy, own + dz)
+        }
+        _ => return None,
+    };
+    let end = if start { "start" } else { "end" };
+    Some(("run_end", json!({"id": id, "end": end, "at": [at.0, at.1], "z": height})))
 }
 
 /// A scope box's arrows: one at the middle of each side, then at the middle of its top and of its bottom.
@@ -151,6 +198,9 @@ pub fn command(m: &Model, id: Id, handle: Handle, to: P2, z: f64) -> Option<(&'s
         Handle::Base => Some(json!({"id": id, "base_offset": base_offset + z - own_base, "height": height - (z - own_base)})),
         _ => None,
     };
+    if let Some(e) = m.elements.get(id).filter(|e| e.run().is_some()) {
+        return run_command(m, id, e, handle, to, z);
+    }
     match (m.elements.get(id)?, handle) {
         (Element::Wall(w), Handle::Start | Handle::End) => {
             let start = handle == Handle::Start;
@@ -189,6 +239,18 @@ pub fn preview(m: &Model, id: Id, handle: Handle, to: P2, z: f64) -> Vec<Vec<P3>
         Handle::Base => (z, hi),
         _ => (lo, hi),
     };
+    // A run: its centre line, the end held where the drag has it.
+    if let Some(g) = m.elements.get(id).and_then(|e| m.run_geom(e)) {
+        let moved = |p: P3| match handle {
+            Handle::Start | Handle::End => [to.0, to.1, p[2]],
+            _ => [p[0], p[1], z - lift(&g)],
+        };
+        let (a, b) = match handle {
+            Handle::Start | Handle::StartHeight => (moved(g.a), g.b),
+            _ => (g.a, moved(g.b)),
+        };
+        return vec![vec![a, b]];
+    }
     match m.elements.get(id) {
         Some(Element::Wall(w)) => {
             let (lo, hi) = mid(m.base_z(w), m.top_z(w));

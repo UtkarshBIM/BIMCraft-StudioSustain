@@ -1035,6 +1035,8 @@ pub struct BimApp {
     offset_copy: bool,
     /// Split on a floor: the floor and the first point of the line it splits along.
     pub(crate) split_from: Option<(Id, P2)>,
+    /// A run tool in the 3D view: the point in the model it goes on from, a run's end it was started on or where it got to.
+    pub(crate) run_from3d: Option<[f64; 3]>,
     /// Tags placed with a leader.
     tag_leader: bool,
     /// The field the Tag tool's tags show; blank for the category's usual one.
@@ -2207,6 +2209,7 @@ impl BimApp {
             offset: units.length(1000.0),
             offset_copy: true,
             split_from: None,
+            run_from3d: None,
             tag_leader: false,
             tag_label: String::new(),
             note_text: String::new(),
@@ -4039,6 +4042,7 @@ impl BimApp {
 
     pub(crate) fn set_tool(&mut self, mut tool: Tool) {
         self.split_from = None;
+        self.run_from3d = None;
         if tool == Tool::NorthArrow && self.plan_key().is_none() {
             self.status = Status { text: t("Open a plan to place a north arrow").into(), error: true };
             return;
@@ -4611,7 +4615,10 @@ impl BimApp {
             Tool::Grid(Some(_)) => Tool::Grid(None),
             Tool::ReferencePlane(Some(_)) => Tool::ReferencePlane(None),
             Tool::RoomSeparator(Some(_)) => Tool::RoomSeparator(None),
-            Tool::Run(c, Some(_)) => Tool::Run(c, None),
+            Tool::Run(c, Some(_)) => {
+                self.run_from3d = None;
+                Tool::Run(c, None)
+            }
             Tool::Member(mut pl) if pl.start.is_some() => {
                 pl.start = None;
                 Tool::Member(pl)
