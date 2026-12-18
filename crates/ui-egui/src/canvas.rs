@@ -505,6 +505,8 @@ pub struct Canvas {
     /// A selected level's end being dragged in a section or an elevation: the level, and whether
     /// it's its far end.
     level_grip: Option<(Id, bool)>,
+    /// A selected run's end held in a section: the run, and whether it is its start.
+    pub(crate) run_grip: Option<(Id, bool)>,
     /// A selected framing system's box grip being dragged: the system, and which grip (4 corners, then 4 sides).
     framing_grip: Option<(Id, usize)>,
     /// Where the primary button last went down on a view, and when.
@@ -583,6 +585,7 @@ impl Default for Canvas {
             stair_part: None,
             ramp_part: None,
             level_grip: None,
+            run_grip: None,
             framing_grip: None,
             press: None,
             lifted: None,
@@ -3513,6 +3516,7 @@ impl BimApp {
             && self.canvas.callout_drag.is_none()
             && self.canvas.callout_mark_drag.is_none()
             && self.canvas.level_grip.is_none()
+            && self.canvas.run_grip.is_none()
             && let Some(o) = ui.input(|i| i.pointer.press_origin()).map(local)
         {
             self.canvas.prior = None;

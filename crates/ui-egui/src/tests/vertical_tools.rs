@@ -157,3 +157,33 @@ pipe {"points": [[2000, 3000], [2000, 6000]], "offset": 2700}"#);
     let riser = m.elements.get(pipes[1]).and_then(|e| e.run()).cloned().unwrap();
     assert!(riser.end_offset.is_some_and(|z| (z - 1700.0).abs() < 0.5), "cut at its middle: {riser:?}");
 }
+
+/// A selected pipe's end in a section is a grip: dragged up, the pipe slopes; let go on another pipe's end, it joins it there.
+#[test]
+fn a_runs_end_drags_in_a_section_up_and_onto_another_runs_end() {
+    let mut h = app(r#"section {"name":"Along", "start":[0,1000], "end":[8000,1000]}
+pipe {"points": [[1000, 1000], [3000, 1000]], "offset": 2000}
+pipe {"points": [[5000, 3000], [5000, 6000]], "offset": 3000}"#);
+    let view = ids(&h, "section")[0];
+    let (first, second) = (ids(&h, "pipe")[0], ids(&h, "pipe")[1]);
+    h.state_mut().open_sheet(Sheet::Section(view));
+    h.run();
+    let plane = bimcraft_core::drawing_plane::DrawingPlane::of(&h.state().session.model, view).unwrap();
+    let at = |p: [f64; 3]| plane.project(p);
+    let run = |h: &Harness<BimApp>| h.state().session.model.elements.get(first).and_then(|e| e.run()).cloned().unwrap();
+    click(&mut h, at([2000.0, 1000.0, 2000.0]));
+    assert_eq!(h.state().selection, [first]);
+    // Its end 500 mm up.
+    drag(&mut h, at([3000.0, 1000.0, 2000.0]), at([3000.0, 1000.0, 2500.0]));
+    let r = run(&h);
+    assert_eq!(r.end, P2(3000.0, 1000.0), "{}", h.state().status.text);
+    assert!(r.end_offset.is_some_and(|z| (z - 2500.0).abs() < 1.0), "{r:?}");
+    assert_eq!(h.state().selection, [first], "the grip took the drag, not a selection box");
+    // Onto the end of the pipe that runs away from the view: at that end, wherever it is.
+    let far = at([5000.0, 3000.0, 3000.0]);
+    drag(&mut h, at([3000.0, 1000.0, 2500.0]), P2(far.0 - 5.0, far.1 + 5.0));
+    let r = run(&h);
+    assert_eq!(r.end, P2(5000.0, 3000.0), "{}", h.state().status.text);
+    assert!(r.end_offset.is_some_and(|z| (z - 3000.0).abs() < 0.01), "{r:?}");
+    assert!(h.state().session.model.elements.get(second).is_some());
+}

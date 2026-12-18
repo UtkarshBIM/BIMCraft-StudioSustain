@@ -383,6 +383,78 @@ impl BimApp {
         self.run("split", json!({"id": element, "at": [point[0], point[1]], "z": point[2]}));
     }
 
+    /// The run selected alone, with Modify, in section or elevation `id`: a grip on each end of it. A drag moves that end on
+    /// the plane through it square to the view (along, up and down), or onto the end of another run it is let go near
+    /// (`run_end`); the other end stays. What to paint over the view.
+    pub(crate) fn run_grips(&mut self, ui: &Ui, response: &egui::Response, rect: Rect, view: &View, id: Id) -> Vec<egui::Shape> {
+        let m = Arc::clone(&self.session.model);
+        let picked = match self.selection.as_slice() {
+            &[r] if self.tool == Tool::Modify => m.elements.get(r).filter(|e| e.run().is_some()).map(|e| (r, e)),
+            _ => None,
+        };
+        let found = picked.and_then(|(rid, e)| Some((rid, e.run()?, m.run_geom(e)?, drawing_plane::DrawingPlane::of(&m, id)?)));
+        let Some((rid, r, g, plane)) = found else {
+            self.canvas.run_grip = None;
+            return Vec::new();
+        };
+        let screen = |q: P2| {
+            let (x, y) = view.px(q);
+            rect.min + egui::vec2(x, y)
+        };
+        let end_of = |start: bool| if start { g.a } else { g.b };
+        if response.drag_started_by(egui::PointerButton::Primary)
+            && let Some(o) = ui.input(|i| i.pointer.press_origin())
+            && let Some(start) = [true, false].into_iter().find(|s| screen(plane.project(end_of(*s))).distance(o) <= 8.0)
+        {
+            self.canvas.run_grip = Some((rid, start));
+        }
+        let held = self.canvas.run_grip.filter(|(h, _)| *h == rid).map(|(_, s)| s);
+        let now = ui.input(|i| i.pointer.latest_pos()).map(|q| view.mm((q.x - rect.min.x, q.y - rect.min.y)));
+        let reach = 8.0 / view.scale;
+        // Where the held end would go: onto another run's end near the cursor, else as far along and up as the cursor went.
+        let target = |start: bool, q: P2| -> [f64; 3] {
+            let from = end_of(start);
+            run_end_near_but(&m, plane, q, reach, Some(rid)).map_or_else(
+                || {
+                    let d = plane.vector(q - plane.project(from));
+                    [from[0] + d[0], from[1] + d[1], from[2] + d[2]]
+                },
+                |(_, p)| p,
+            )
+        };
+        if response.drag_stopped()
+            && let (Some(start), Some(q)) = (held, now)
+        {
+            self.canvas.run_grip = None;
+            let (from, to) = (end_of(start), target(start, q));
+            let base = m.elevation(r.level);
+            let (xy, z) = if start { (r.start, base + r.offset) } else { (r.end, base + r.end_offset.unwrap_or(r.offset)) };
+            let round = |x: f64| (x * 1e3).round() / 1e3 + 0.0;
+            self.run(
+                "run_end",
+                json!({
+                    "id": rid,
+                    "end": if start { "start" } else { "end" },
+                    "at": [round(xy.0 + to[0] - from[0]), round(xy.1 + to[1] - from[1])],
+                    "z": round(z + to[2] - from[2]),
+                }),
+            );
+        }
+        let accent = crate::style::pal().accent;
+        let mut ends = [plane.project(g.a), plane.project(g.b)];
+        let mut shapes = Vec::new();
+        if let (Some(start), Some(q)) = (held, now) {
+            ends[usize::from(!start)] = plane.project(target(start, q));
+            shapes.push(egui::Shape::line_segment([screen(ends[0]), screen(ends[1])], egui::Stroke::new(2.0, accent)));
+        }
+        for e in ends {
+            let box_ = Rect::from_center_size(screen(e), egui::vec2(9.0, 9.0));
+            shapes.push(egui::Shape::rect_filled(box_, 1.0, crate::style::pal().surface));
+            shapes.push(egui::Shape::rect_stroke(box_, 1.0, egui::Stroke::new(1.5, accent), egui::StrokeKind::Middle));
+        }
+        shapes
+    }
+
     /// A run of `category` drawn in section or elevation `view` from `a` to `b`, points of its drawing plane: at the true end of a
     /// run either lands on, else on the plane through its start, square to the view, so a riser drawn from a pipe's end stands
     /// over it wherever the pipe is. Its level is the highest at or under its lower end; then the tool goes on from `b`.
@@ -451,6 +523,11 @@ impl BimApp {
 /// The end of a run (its centre line's) nearest `q` in `plane`'s terms and within `reach` of it there, and where it is in the
 /// model; of two ends drawn at one point, the one nearer the plane.
 pub(crate) fn run_end_near(m: &Model, plane: drawing_plane::DrawingPlane, q: P2, reach: f64) -> Option<(P2, [f64; 3])> {
+    run_end_near_but(m, plane, q, reach, None)
+}
+
+/// [`run_end_near`], leaving out the ends of run `skip`.
+fn run_end_near_but(m: &Model, plane: drawing_plane::DrawingPlane, q: P2, reach: f64, skip: Option<Id>) -> Option<(P2, [f64; 3])> {
     let normal = [
         plane.right[1] * plane.up[2] - plane.right[2] * plane.up[1],
         plane.right[2] * plane.up[0] - plane.right[0] * plane.up[2],
@@ -460,7 +537,10 @@ pub(crate) fn run_end_near(m: &Model, plane: drawing_plane::DrawingPlane, q: P2,
         ((p[0] - plane.origin[0]) * normal[0] + (p[1] - plane.origin[1]) * normal[1] + (p[2] - plane.origin[2]) * normal[2]).abs()
     };
     let mut best: Option<(f64, f64, P2, [f64; 3])> = None;
-    for e in m.elements.values() {
+    for (&eid, e) in &m.elements {
+        if Some(eid) == skip {
+            continue;
+        }
         let Some(g) = m.run_geom(e) else { continue };
         for p in [g.a, g.b] {
             let at = plane.project(p);

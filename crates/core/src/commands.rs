@@ -2984,6 +2984,14 @@ pub static ALL: &[Command] = &[
         split,
     ),
     edit(
+        "run_end",
+        ui_msg!("Move Run End"),
+        &[],
+        "{id, end: start|end, at: [x, y], z} moves one end of a run (a beam, a pipe, a duct, a conduit, a cable tray, …) to `at` \
+         in plan and `z` mm up in the model (its justification line's height), the other end staying: a grip dragged in a section",
+        run_end,
+    ),
+    edit(
         "join_polyline",
         ui_msg!("Join into Polyline"),
         &["PJ"],
@@ -27994,6 +28002,44 @@ fn split_run(s: &mut Session, id: Id, e: Element, at: P2, z: Option<f64>) -> R {
     m.elements.insert(id, first);
     let new = m.insert(second);
     Ok(json!({"ids": [id, new]}))
+}
+
+/// One end of run `id` moved to `at` in plan and height `z` (mm, in the model, of its justification line): a section's grip
+/// dragged. The other end stays where it is.
+fn run_end(s: &mut Session, p: &Value) -> R {
+    let c = "run_end";
+    only(c, p, &["id", "end", "at", "z"])?;
+    let id = id_opt(c, p, "id")?.and_then(|g| s.model.elements.id(g)).ok_or_else(|| bad(c, "`id`, a run, is required"))?;
+    refuse_pinned(c, &s.model, &[id], "move")?;
+    let Some(mut e) = s.model.elements.get(id).filter(|e| e.run().is_some()).cloned() else {
+        return Err(bad(c, format!("{id} is not a run (a beam, a pipe, a duct, a conduit, a cable tray, …)")));
+    };
+    let start = match string(c, p, "end")?.as_deref() {
+        Some("start") => true,
+        Some("end") => false,
+        other => return Err(bad(c, format!("`end` is `start` or `end`, not {other:?}"))),
+    };
+    let at = micron(point_req(c, p, "at")?);
+    let z = num(c, p, "z")?.ok_or_else(|| bad(c, "`z`, the end's height in mm, is required"))?;
+    if !z.is_finite() || z.abs() > MAX_COORD {
+        return Err(bad(c, format!("`z` is a height in mm, not {z}")));
+    }
+    let Some(level) = e.run().map(|r| r.level) else { return Err(bad(c, format!("{id} is not a run"))) };
+    let h = ((z - s.model.elevation(level)) * 1e3).round() / 1e3 + 0.0;
+    if let Some(r) = e.run_mut() {
+        let to = r.end_offset.unwrap_or(r.offset);
+        if start {
+            (r.start, r.offset, r.end_offset) = (at, h, Some(to));
+        } else {
+            (r.end, r.end_offset) = (at, Some(h));
+        }
+        if r.end_offset.is_some_and(|x| (x - r.offset).abs() < 1e-6) {
+            r.end_offset = None;
+        }
+        r.imported = None;
+    }
+    s.model_mut().elements.insert(id, e);
+    Ok(json!({"id": id}))
 }
 
 /// Upright run `id` (a riser) split in two at height `z` (mm, in the model): the lower piece keeps its id.
