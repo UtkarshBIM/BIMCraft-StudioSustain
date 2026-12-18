@@ -442,3 +442,39 @@ pipe {"points": [[5000, 3000], [8000, 3000]], "offset": 3000}"#);
     assert_eq!((riser.start, riser.end), (P2(5000.0, 3000.0), P2(5000.0, 3000.0)), "{riser:?}");
     assert!((riser.offset - 2000.0).abs() < 0.01 && riser.end_offset.is_some_and(|z| (z - 3000.0).abs() < 0.01), "{riser:?}");
 }
+
+/// Align in the 3D view: a click on one pipe picks its nearest edge as the reference, a click on another moves that one onto it.
+#[test]
+fn align_lines_a_pipe_up_with_another_in_3d() {
+    let mut h = app(r#"pipe {"points": [[0, 0], [4000, 0]], "offset": 2000}
+pipe {"points": [[0, 1500], [4000, 1500]], "offset": 2000}"#);
+    press(&mut h, "Default 3D View");
+    h.state_mut().set_tool(Tool::Align(None));
+    h.run();
+    let pipes = ids(&h, "pipe");
+    let at = h.state().screen3([2000.0, 0.0, 2000.0]);
+    click_at(&mut h, at);
+    assert!(matches!(h.state().tool, Tool::Align(Some(_))), "{}", h.state().status.text);
+    let at = h.state().screen3([2000.0, 1500.0, 2000.0]);
+    click_at(&mut h, at);
+    let moved = pipe_of(&h, pipes[1]);
+    assert!(moved.start.1.abs() < 60.0 && moved.end.1.abs() < 60.0, "{} {moved:?}", h.state().status.text);
+    assert_eq!(pipe_of(&h, pipes[0]).start, P2(0.0, 0.0));
+}
+
+/// Offset in the 3D view moves a pipe across by the Options Bar's distance, to the side of it clicked.
+#[test]
+fn offset_moves_a_pipe_across_in_3d() {
+    let mut h = app(r#"pipe {"points": [[0, 0], [4000, 0]], "offset": 2000}"#);
+    press(&mut h, "Default 3D View");
+    h.state_mut().set_tool(Tool::Offset);
+    h.state_mut().offset = "1000".into();
+    h.state_mut().offset_copy = false;
+    h.run();
+    let id = ids(&h, "pipe")[0];
+    // From the default corner, south-west: the pipe's south side.
+    let at = h.state().screen3([2000.0, 0.0, 2000.0]);
+    click_at(&mut h, at);
+    let r = pipe_of(&h, id);
+    assert_eq!((r.start, r.end), (P2(0.0, -1000.0), P2(4000.0, -1000.0)), "{}", h.state().status.text);
+}

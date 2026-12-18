@@ -868,7 +868,49 @@ impl BimApp {
     }
 }
 
+/// Whether Offset takes `id` in the 3D view: a wall or a run.
+fn offset_target(m: &Model, id: Id) -> bool {
+    match m.elements.get(id) {
+        Some(Element::Wall(_)) => true,
+        Some(e) => e.run().is_some(),
+        None => false,
+    }
+}
+
 impl BimApp {
+    /// Align's click in the 3D view on `id`, at point `at` of its face: the plan edge or axis of it nearest that point, first as
+    /// the reference, then as the line moved and turned onto it, as a plan aligns.
+    fn align_3d(&mut self, id: Id, at: Option<P3>) {
+        let Some(at) = at else { return };
+        let m = Arc::clone(&self.session.model);
+        let Some((line, _)) = bimcraft_core::align::nearest(&m, id, P2(at[0], at[1])) else { return };
+        match self.tool {
+            Tool::Align(None) => {
+                self.drawing.align_reference = Some(crate::draw::Picked::Element(id));
+                self.drawing.align_lock = None;
+                self.align_z3d = Some(at[2]);
+                self.tool = Tool::Align(Some(line));
+            }
+            Tool::Align(Some(reference)) if !bimcraft_core::link::is_linked(id) => {
+                self.align(reference, id, line);
+                if self.tool == Tool::Align(None) {
+                    self.align_z3d = None;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Offset's click in the 3D view on wall or run `id`: moved (or copied) across it by the Options Bar's distance, to the
+    /// side of it clicked.
+    fn offset_3d(&mut self, id: Id, at: Option<P3>) {
+        let Some(at) = at else { return };
+        let m = Arc::clone(&self.session.model);
+        if let Some(by) = self.offset_by(&m, id, P2(at[0], at[1])) {
+            self.run(if self.offset_copy { "copy" } else { "move" }, serde_json::json!({"ids": [id], "by": [by.0, by.1]}));
+        }
+    }
+
     /// A run tool's click in the 3D view on `end`, a run's end near it, or, going on from a point, on `free`, the point at that
     /// height under it. The first click on an end starts there, at its true height; a click on another end connects to it,
     /// across at the first one's height and then up or down to it (a riser) where they differ in both; a click elsewhere runs
@@ -2202,6 +2244,8 @@ impl BimApp {
         // Trim/Extend in the 3D view takes walls as a plan does, at the point of the face clicked.
         let trimming = matches!(self.tool, Tool::Trim(_) | Tool::TrimTo { .. }) && self.sketch.is_none();
         let splitting = self.tool == Tool::Split && self.sketch.is_none();
+        let aligning = matches!(self.tool, Tool::Align(_)) && self.sketch.is_none();
+        let offsetting = self.tool == Tool::Offset && self.sketch.is_none();
         let trim_first = match self.tool {
             Tool::Trim(Some((first, _))) | Tool::TrimTo { boundary: Some(first), .. } => Some(first),
             _ => None,
@@ -2612,7 +2656,7 @@ impl BimApp {
         let lit_dim = hover.filter(|_| modify && o.drag.is_none() && sketch_z.is_none() && !picking).and_then(dim_at);
         let hovered = hover
             .filter(|_| {
-                (modify || demolish || paint || unpaint || attaching || trimming || splitting)
+                (modify || demolish || paint || unpaint || attaching || trimming || splitting || aligning || offsetting)
                     && o.drag.is_none()
                     && o.hot_grip.is_none()
                     && o.hot_handle.is_none()
@@ -2624,7 +2668,9 @@ impl BimApp {
             .map(|h| h.id)
             .filter(|id| !attaching || attach_target(&model, *id))
             .filter(|id| !trimming || model.wall(*id).is_some())
-            .filter(|id| !splitting || split_target(&model, *id));
+            .filter(|id| !splitting || split_target(&model, *id))
+            .filter(|id| !aligning || !bimcraft_core::align::lines(&model, *id).is_empty())
+            .filter(|id| !offsetting || offset_target(&model, *id));
         // On the selected curtain wall under the cursor, Tab goes through its parts there; on the selected railing, through
         // its rails, posts, balusters and panels there.
         let tab = ui.input(|i| i.key_pressed(egui::Key::Tab));
@@ -3237,6 +3283,13 @@ impl BimApp {
         // Where on the face a Trim click is: the side of the wall it keeps.
         let trim_at = click.filter(|_| trimming).and_then(|at| surface(&o.picker, &cam, at)).map(|s| s.at);
         let split_at = click.filter(|_| splitting).and_then(|at| surface(&o.picker, &cam, at)).map(|s| s.at);
+        let edge_at = click.filter(|_| aligning || offsetting).and_then(|at| surface(&o.picker, &cam, at)).map(|s| s.at);
+        if let (Tool::Align(Some((a, b))), Some(z)) = (&self.tool, self.align_z3d) {
+            let ends = [on_screen(&cam, rect, ppp, [a.0, a.1, z]), on_screen(&cam, rect, ppp, [b.0, b.1, z])];
+            if ends.iter().all(|q| q.is_finite()) {
+                p.line_segment(ends, egui::Stroke::new(2.5, canvas_pal().accent));
+            }
+        }
         // A run tool: the end of a run near the click on screen, to go on from or to connect to; and, going on from a point
         // of the model, where a click elsewhere is at that point's height.
         let running = matches!(self.tool, Tool::Run(..)) && self.sketch.is_none();
@@ -3316,6 +3369,10 @@ impl BimApp {
             }
             Some(_) if trimming => {}
             Some(Some(id)) if splitting && split_target(&model, id) => self.split_3d(id, split_at),
+            Some(Some(id)) if aligning => self.align_3d(id, edge_at),
+            Some(_) if aligning => {}
+            Some(Some(id)) if offsetting && offset_target(&model, id) => self.offset_3d(id, edge_at),
+            Some(_) if offsetting => {}
             Some(_) if splitting => {}
             Some(_) if attaching => {}
             Some(_) if matches!(self.tool, Tool::Door | Tool::Window) => self.place_opening_3d(),

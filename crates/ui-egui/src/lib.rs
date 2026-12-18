@@ -1037,6 +1037,8 @@ pub struct BimApp {
     pub(crate) split_from: Option<(Id, P2)>,
     /// A run tool in the 3D view: the point in the model it goes on from, a run's end it was started on or where it got to.
     pub(crate) run_from3d: Option<[f64; 3]>,
+    /// Align in the 3D view: the height the reference was picked at, where its line is drawn.
+    pub(crate) align_z3d: Option<f64>,
     /// Tags placed with a leader.
     tag_leader: bool,
     /// The field the Tag tool's tags show; blank for the category's usual one.
@@ -2210,6 +2212,7 @@ impl BimApp {
             offset_copy: true,
             split_from: None,
             run_from3d: None,
+            align_z3d: None,
             tag_leader: false,
             tag_label: String::new(),
             note_text: String::new(),

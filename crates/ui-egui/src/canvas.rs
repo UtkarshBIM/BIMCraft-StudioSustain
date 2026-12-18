@@ -2871,10 +2871,15 @@ impl BimApp {
                     Some(e) => e.run().is_some(),
                     None => false,
                 }),
-                Tool::Trim(_) | Tool::Offset => d
+                Tool::Trim(_) => d
                     .pick_all(q, PICK)
                     .into_iter()
                     .find(|id| matches!(model.elements.get(id), Some(Element::Wall(_) | Element::DetailLine(_)))),
+                Tool::Offset => d.pick_all(q, PICK).into_iter().find(|id| match model.elements.get(id) {
+                    Some(Element::Wall(_) | Element::DetailLine(_)) => true,
+                    Some(e) => e.run().is_some(),
+                    None => false,
+                }),
                 Tool::Vertex { .. } => {
                     d.pick_all(q, PICK).into_iter().find(|id| matches!(model.elements.get(id), Some(Element::DetailLine(_))))
                 }
@@ -5288,7 +5293,7 @@ impl BimApp {
 
     /// Align's second pick: turn and move the element so its picked line lies on the reference.
     /// Its padlock is offered then, on the line where it went.
-    fn align(&mut self, reference: (P2, P2), id: Id, line: (P2, P2)) {
+    pub(crate) fn align(&mut self, reference: (P2, P2), id: Id, line: (P2, P2)) {
         let to = match self.drawing.align_reference {
             Some(draw::Picked::Element(r)) => Some(r),
             _ => None,
@@ -5317,11 +5322,22 @@ impl BimApp {
         }
     }
 
-    /// Where Offset takes wall `id` for the cursor at `p`: across it, toward `p`, by the Options
+    /// Where Offset takes wall or run `id` for the cursor at `p`: across it, toward `p`, by the Options
     /// Bar's distance.
-    fn offset_by(&mut self, m: &Model, id: Id, p: P2) -> Option<P2> {
-        let w = m.wall(id)?;
-        if w.arc != 0.0 {
+    pub(crate) fn offset_by(&mut self, m: &Model, id: Id, p: P2) -> Option<P2> {
+        let (start, end, arc) = match m.elements.get(id) {
+            Some(Element::Wall(w)) => (w.start, w.end, w.arc),
+            Some(e) => {
+                let r = e.run()?;
+                (r.start, r.end, 0.0)
+            }
+            None => return None,
+        };
+        if start.dist(end) < 1e-6 {
+            self.status = Status { text: t("offset: a riser has no side to offset to: use Move").into(), error: true };
+            return None;
+        }
+        if arc != 0.0 {
             self.status = Status { text: t("offset: it offsets straight walls").into(), error: true };
             return None;
         }
@@ -5329,8 +5345,8 @@ impl BimApp {
             self.status = Status { text: tf("offset: `{}` is not a distance", &[&self.offset]), error: true };
             return None;
         };
-        let n = (w.end - w.start).unit().perp();
-        Some(micron(n * if (p - w.start).dot(n) >= 0.0 { d } else { -d }))
+        let n = (end - start).unit().perp();
+        Some(micron(n * if (p - start).dot(n) >= 0.0 { d } else { -d }))
     }
 
     /// The tool's next point: of a wall chain, a grid's ends, a move's or a copy's base point and
