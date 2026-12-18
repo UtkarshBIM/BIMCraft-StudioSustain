@@ -1033,6 +1033,8 @@ pub struct BimApp {
     mirror_copy: bool,
     offset: String,
     offset_copy: bool,
+    /// Split on a floor: the floor and the first point of the line it splits along.
+    pub(crate) split_from: Option<(Id, P2)>,
     /// Tags placed with a leader.
     tag_leader: bool,
     /// The field the Tag tool's tags show; blank for the category's usual one.
@@ -2204,6 +2206,7 @@ impl BimApp {
             mirror_copy: true,
             offset: units.length(1000.0),
             offset_copy: true,
+            split_from: None,
             tag_leader: false,
             tag_label: String::new(),
             note_text: String::new(),
@@ -4035,6 +4038,7 @@ impl BimApp {
     }
 
     pub(crate) fn set_tool(&mut self, mut tool: Tool) {
+        self.split_from = None;
         if tool == Tool::NorthArrow && self.plan_key().is_none() {
             self.status = Status { text: t("Open a plan to place a north arrow").into(), error: true };
             return;
@@ -8097,7 +8101,9 @@ impl BimApp {
             }
             Tool::Vertex { delete: false } => msg!("Click a polyline or a spline where a vertex goes."),
             Tool::Vertex { delete: true } => msg!("Click a polyline's corner or a spline's point to take it out."),
-            Tool::Split => msg!("Click a wall or a line where to split it."),
+            Tool::Split => msg!(
+                "Click a wall, a beam, a duct, a pipe, a tray or a line where to split it; a floor, two points of the line to split it along."
+            ),
             Tool::Offset => msg!("Point to a wall or a line: the offset goes to the cursor's side. Click to place it."),
             Tool::Demolish => msg!("Click an element to take it down in the view's phase; click it again to take it back."),
             Tool::Linework => msg!("Click an edge to draw it in the line style in the Options Bar; <By Category> puts it back."),

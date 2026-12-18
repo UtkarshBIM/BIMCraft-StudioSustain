@@ -1427,7 +1427,12 @@ impl BimApp {
                 msg!("Trim/Extend Multiple Elements: pick the line to trim or extend to, then each line to change, on the part to keep"),
                 Tool::TrimTo { boundary: None, many: true },
             ),
-            (Icon::Split, msg!("Split Element"), msg!("Split Element (SL): click a wall or a line where to split it"), Tool::Split),
+            (
+                Icon::Split,
+                msg!("Split Element"),
+                msg!("Split Element (SL): click a wall, a run (beam, duct, pipe, tray) or a line where to split it"),
+                Tool::Split,
+            ),
             (Icon::Offset, msg!("Offset"), msg!("Offset (OF): pick a wall or a line; a copy goes to the cursor's side"), Tool::Offset),
         ];
         let profile = self.editing_roof_profile();

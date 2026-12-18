@@ -2975,7 +2975,9 @@ pub static ALL: &[Command] = &[
         "split",
         ui_msg!("Split"),
         &["SL"],
-        "{id, at: [x, y]} splits a wall or a detail line in two at `at`: a wall's doors and windows go with their part; a \
+        "{id, at: [x, y]} splits a wall, a run (beam, pipe, duct, conduit, cable tray, …) or a detail line in two at `at`: a wall's \
+         doors and windows go with their part; a sloped run's pieces meet at its height there; a floor takes `to` too and splits \
+         along the line from `at` to `to`, each opening going with its side; a \
          detail line of any shape splits where it passes nearest `at` (a spline by its control points exactly, one through \
          points into two through points within 0.05 mm of it), and a closed one (a circle, a whole ellipse, a closed \
          polyline) opens there instead, into one that starts and ends at `at`",
@@ -27882,7 +27884,23 @@ fn split(s: &mut Session, p: &Value) -> R {
         let (l, at) = (l.clone(), point_req(c, p, "at")?);
         return split_line(s, lid, l, at);
     }
-    let w = m.wall(id).cloned().ok_or_else(|| bad(c, format!("{id} is not a wall")))?;
+    if let Some(lid) = m.elements.id(id)
+        && let Some(e) = m.elements.get(lid).filter(|e| e.run().is_some())
+    {
+        let (e, at) = (e.clone(), point_req(c, p, "at")?);
+        return split_run(s, lid, e, at);
+    }
+    if let Some(lid) = m.elements.id(id)
+        && let Some(Element::Floor(f)) = m.elements.get(lid)
+    {
+        let (f, at) = (f.clone(), point_req(c, p, "at")?);
+        let to = point_opt(c, p, "to")?.ok_or_else(|| bad(c, "a floor splits along a line: give `to`, a second point of it, with `at`"))?;
+        return split_floor(s, lid, f, at, to);
+    }
+    let w = m
+        .wall(id)
+        .cloned()
+        .ok_or_else(|| bad(c, format!("{id} is not a wall, a run (beam, pipe, duct, conduit, cable tray…) or a detail line")))?;
     let id = m.elements.id(id).unwrap_or_default();
     let at = point_req(c, p, "at")?;
     if off_centre(m, &w, at) > m.thickness(&w) / 2.0 + 100.0 {
@@ -27931,6 +27949,98 @@ fn split(s: &mut Session, p: &Value) -> R {
             o.offset -= along;
         }
     }
+    Ok(json!({"ids": [id, new]}))
+}
+
+/// Run `id` (a beam, a pipe, a duct, a conduit, a cable tray, …) split in two where it passes nearest `at` in plan: the first
+/// piece keeps its id, the second is new, each with its type, system, justification and values, a sloped one at the height it
+/// has there. A shape another program drew it in is dropped, as any edit drops it. An upright run (a riser) has no length in
+/// plan to split.
+fn split_run(s: &mut Session, id: Id, e: Element, at: P2) -> R {
+    let c = "split";
+    let Some(r) = e.run() else { return Err(bad(c, format!("{id} is not a run"))) };
+    let (a, b) = (r.start, r.end);
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len2 = dx * dx + dy * dy;
+    if len2 < 1e-6 {
+        return Err(bad(c, format!("{} {id} stands upright: there's nothing along it in plan to split", e.category())));
+    }
+    let t = ((at.0 - a.0) * dx + (at.1 - a.1) * dy) / len2;
+    let len = len2.sqrt();
+    let off = ((at.0 - a.0) * dy - (at.1 - a.1) * dx).abs() / len;
+    if !t.is_finite() || off > 1000.0 {
+        return Err(bad(c, format!("[{}, {}] isn't on {} {id}: it passes {} mm from it", at.0, at.1, e.category(), hundredth(off))));
+    }
+    if t * len <= TOL || (1.0 - t) * len <= TOL {
+        return Err(bad(c, format!("split between the {}'s ends", e.category())));
+    }
+    let cut = micron(P2(a.0 + dx * t, a.1 + dy * t));
+    let height = r.end_offset.map(|h| r.offset + (h - r.offset) * t);
+    let (mut first, mut second) = (e.clone(), e);
+    if let Some(f) = first.run_mut() {
+        f.end = cut;
+        f.end_offset = height;
+        f.imported = None;
+    }
+    if let Some(g) = second.run_mut() {
+        g.start = cut;
+        if let Some(h) = height {
+            g.offset = h;
+        }
+        g.imported = None;
+    }
+    let m = s.model_mut();
+    m.elements.insert(id, first);
+    let new = m.insert(second);
+    Ok(json!({"ids": [id, new]}))
+}
+
+/// Floor `id` split in two along the line through `at` and `to`: the first piece keeps its id, the second is new, each with
+/// its type, level, offset, slope and values. An opening goes with the side it is on; one across the line is in the way. Its
+/// sketch is dropped (Edit Boundary starts from each outline), as is a shape another program drew it in.
+fn split_floor(s: &mut Session, id: Id, f: Floor, at: P2, to: P2) -> R {
+    let c = "split";
+    let d = to - at;
+    if d.length() < 1.0 {
+        return Err(bad(c, "the line to split a floor along needs two points at least 1 mm apart"));
+    }
+    if !f.shape.is_empty() {
+        return Err(bad(c, format!("floor {id} has points or split lines on its top; take them off (Modify Sub Elements) to split it")));
+    }
+    // Left of the line is the first piece.
+    let side = |q: P2| d.0 * (q.1 - at.1) - d.1 * (q.0 - at.0);
+    let piece = |sign: f64| -> Vec<P2> {
+        let mut ring: Vec<P2> = Vec::new();
+        for q in geom::clip(&f.boundary, |q| sign * side(q)) {
+            let q = micron(q);
+            if ring.last().is_none_or(|l| l.dist(q) > 1e-3) {
+                ring.push(q);
+            }
+        }
+        if ring.len() > 1 && ring.first().zip(ring.last()).is_some_and(|(a, b)| a.dist(*b) <= 1e-3) {
+            ring.pop();
+        }
+        ring
+    };
+    let (left, right) = (piece(1.0), piece(-1.0));
+    if left.len() < 3 || right.len() < 3 || geom::area(&left).abs() < 1.0 || geom::area(&right).abs() < 1.0 {
+        return Err(bad(c, format!("the line from [{}, {}] to [{}, {}] doesn't cross floor {id}", at.0, at.1, to.0, to.1)));
+    }
+    let (mut lo, mut ro) = (Vec::new(), Vec::new());
+    for (i, hole) in f.openings.iter().enumerate() {
+        if hole.iter().all(|q| side(*q) >= -1e-6) {
+            lo.push(hole.clone());
+        } else if hole.iter().all(|q| side(*q) <= 1e-6) {
+            ro.push(hole.clone());
+        } else {
+            return Err(bad(c, format!("opening {} of floor {id} is across the line; split elsewhere", i + 1)));
+        }
+    }
+    let first = Floor { boundary: left, openings: lo, sketch: Vec::new(), imported: None, ..f.clone() };
+    let second = Floor { boundary: right, openings: ro, sketch: Vec::new(), imported: None, ..f };
+    let m = s.model_mut();
+    m.elements.insert(id, Element::Floor(first));
+    let new = m.insert(Element::Floor(second));
     Ok(json!({"ids": [id, new]}))
 }
 

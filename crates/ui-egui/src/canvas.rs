@@ -4212,9 +4212,17 @@ impl BimApp {
             },
             Tool::Trim(_) | Tool::TrimTo { .. } => self.trim_click(hovered, v.mm(at)),
             Tool::Split => {
-                if let Some(id) = hovered {
-                    let at = self.snap_point(m, level, v, at, &[], false);
-                    self.run("split", json!({"id": id, "at": point(at)}));
+                let at = self.snap_point(m, level, v, at, &[], false);
+                if let Some((floor, from)) = self.split_from.take() {
+                    self.run("split", json!({"id": floor, "at": point(from), "to": point(at)}));
+                } else if let Some(id) = hovered {
+                    if matches!(m.elements.get(id), Some(Element::Floor(_))) {
+                        self.split_from = Some((id, at));
+                        self.status =
+                            Status { text: t("Click a second point: the floor splits along the line through both").into(), error: false };
+                    } else {
+                        self.run("split", json!({"id": id, "at": point(at)}));
+                    }
                 }
             }
             Tool::Offset => {
