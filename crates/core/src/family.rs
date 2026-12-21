@@ -318,6 +318,8 @@ fn wall_of(values: &BTreeMap<String, Val>) -> f64 {
 pub const WIDTH: &str = msg!("Width");
 pub const HEIGHT: &str = msg!("Height");
 pub const SILL: &str = ui_msg!("Sill Height");
+/// The family Wall Opening places its holes of: a window with no forms, so its wall is cut by its width and height alone.
+pub const WALL_OPENING: &str = "Wall Opening";
 /// The area a family's host-cutting voids take from its host, as its values hold it, mm²: a straight extrusion's
 /// volume over its sweep, as its profile measures. Schedules show it in m², as an area.
 pub const OPENING_AREA: &str = msg!("Opening Area");

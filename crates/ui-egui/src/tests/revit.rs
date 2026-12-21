@@ -466,3 +466,40 @@ fn while_the_report_is_up_the_keys_belong_to_it() {
     r.h.step();
     assert!(Arc::ptr_eq(&model, &r.h.state().session.model) && r.project() == "Survey", "Ctrl+N started a project under the report");
 }
+
+#[test]
+fn a_revit_family_opens_in_a_family_document_of_its_own_with_the_readers_notes() {
+    use bimcraft_core::family::{Family, Form};
+    assert!(open_extensions(true).contains(&"rfa") && !open_extensions(false).contains(&"rfa"));
+    let mut h = app(BOX);
+    // Without a reader, the status bar says why, and the project stays.
+    assert!(!h.state_mut().open_path(Path::new("/nowhere/valve.rfa")));
+    assert!(h.state().status.error && h.state().status.text.contains("without the Revit reader"), "{:?}", h.state().status);
+    assert!(h.state().active_family().is_none());
+    // A reader that gives a box of two triangles, as the Revit reader gives a family's shape.
+    let reader: crate::revit::FamilyReader = Arc::new(|path: &Path| {
+        assert_eq!(path.file_name().unwrap(), "valve.rfa");
+        let mesh =
+            vec![[[0.0, 0.0, 0.0], [100.0, 0.0, 0.0], [0.0, 100.0, 0.0]], [[0.0, 0.0, 50.0], [100.0, 0.0, 50.0], [0.0, 100.0, 50.0]]];
+        let mut f = Family { forms: vec![Form { mesh: Arc::new(mesh), ..Form::default() }], ..Family::default() };
+        f.types.insert("Default".into(), Default::default());
+        Ok(("Valve".to_string(), f, vec!["2 of its elements came in as their shape".to_string()]))
+    });
+    h.state_mut().revit_family = Some(reader);
+    let walls = h.state().session.model.elements.len();
+    assert!(h.state_mut().open_path(Path::new("/nowhere/valve.rfa")));
+    h.run();
+    let family = h.state().active_family().expect("its document is open").family().unwrap();
+    assert_eq!(family.forms.len(), 1, "its shape, as the reader gave it");
+    assert!(h.state().status.text.contains("valve.rfa opened from Revit") && h.state().status.text.contains("came in as their shape"));
+    assert_eq!(h.state().session.model.elements.len(), walls, "the project is left as it was");
+    assert!(!h.state().session.model.families.contains_key("Valve"), "not loaded until Load into Project");
+    // A file the reader can't read says why.
+    h.state_mut().revit_family = Some(Arc::new(|_: &Path| Err("it draws no solid the reader can find".to_string())));
+    assert!(!h.state_mut().open_path(Path::new("/nowhere/profile.rfa")));
+    assert!(h.state().status.text.contains("profile.rfa can't be opened: it draws no solid"), "{:?}", h.state().status);
+    // Another project opened (or the start page's New Project): the window keeps its family reader, so Open Family still
+    // offers Revit's families.
+    h.state_mut().reopened();
+    assert!(h.state().revit_family.is_some(), "the reader outlives the project");
+}

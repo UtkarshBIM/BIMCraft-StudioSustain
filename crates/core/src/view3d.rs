@@ -633,7 +633,6 @@ impl Solid {
     }
 
     /// Its triangles, as the scene would take them.
-    #[cfg(test)]
     pub(crate) fn triangles(&self) -> Vec<[P3; 3]> {
         let mut made = Vec::new();
         self.tris(&mut made);
@@ -654,7 +653,6 @@ impl Solid {
         look.shows_part(self.owner(), self.part()) && part_of(*tex).is_none_or(|k| look.shows_curtain_part(k))
     }
 
-    #[cfg(test)]
     pub(crate) fn color(&self) -> Rgb {
         match self {
             Solid::Box { color, .. } | Solid::Slab { color, .. } | Solid::Prism { color, .. } | Solid::Mesh { color, .. } => *color,
@@ -2130,8 +2128,60 @@ fn solids_in(m: &Model, elements: &[(Id, &Element)], index: Option<&walls::Index
     solids_in_with(m, elements, index, &mut crate::component_geometry::Components::new(m))
 }
 
-/// [`solids_in`], its families' geometry from `components`.
+/// The triangles the 3D view draws element `id` with, in the model's millimetres, each with its colour: what a morph is made of.
+pub(crate) fn element_triangles(m: &Model, id: Id) -> Vec<([P3; 3], Rgb)> {
+    let Some(e) = m.elements.get(id) else { return Vec::new() };
+    solids_in(m, &[(id, e)], None)
+        .into_iter()
+        .flat_map(|s| layered(m, s))
+        .flat_map(|s| {
+            let color = s.color();
+            s.triangles().into_iter().map(move |t| (t, color))
+        })
+        .collect()
+}
+
+/// [`solids_in`], its families' geometry from `components`, and of each element Cut Geometry cuts the solids of what cuts
+/// it taken out ([`Model::cuts`]).
 fn solids_in_with(
+    m: &Model,
+    elements: &[(Id, &Element)],
+    index: Option<&walls::Index>,
+    components: &mut crate::component_geometry::Components,
+) -> Vec<Solid> {
+    let mut out = solids_uncut(m, elements, index, components);
+    if m.cuts.is_empty() {
+        return out;
+    }
+    for &(id, _) in elements {
+        let Some(guid) = m.elements.guid(id) else { continue };
+        let by: Vec<Id> =
+            m.cuts.iter().filter(|[cut, _]| *cut == guid).filter_map(|[_, by]| m.elements.id(*by)).filter(|b| *b != id).collect();
+        if by.is_empty() {
+            continue;
+        }
+        let voids: Vec<Vec<[P3; 3]>> = by
+            .iter()
+            .filter_map(|b| Some((*b, m.elements.get(*b)?)))
+            .map(|(b, e)| solids_uncut(m, &[(b, e)], index, components).iter().flat_map(Solid::triangles).collect::<Vec<_>>())
+            .filter(|v: &Vec<[P3; 3]>| !v.is_empty())
+            .collect();
+        let (own, rest): (Vec<Solid>, Vec<Solid>) = std::mem::take(&mut out).into_iter().partition(|s| s.owner() == id);
+        out = rest;
+        // Each solid of its own cut, in its own colour; one the cut can't be worked out for stays whole.
+        for solid in own {
+            let color = solid.color();
+            match cut_by_voids(id, color, vec![solid.clone()], &voids) {
+                Some(cut) => out.extend(cut),
+                None => out.push(solid),
+            }
+        }
+    }
+    out
+}
+
+/// [`solids_in_with`] before Cut Geometry.
+fn solids_uncut(
     m: &Model,
     elements: &[(Id, &Element)],
     index: Option<&walls::Index>,

@@ -12,7 +12,7 @@ use bimcraft_core::cad::DwgReader;
 use bimcraft_core::engine::Session;
 use bimcraft_core::sample::SAMPLE;
 use bimcraft_ui_egui::control::Control;
-use bimcraft_ui_egui::revit::{Importer, is_revit};
+use bimcraft_ui_egui::revit::{FamilyReader, Importer, is_revit, is_revit_family};
 use bimcraft_ui_egui::{BimApp, Status, lang, software};
 use serde_json::json;
 
@@ -161,7 +161,7 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
             // A family opens in its own document, as a Revit file is read, once the window is up.
-            file if is_revit(Path::new(file)) || bimcraft_core::files::is_family(Path::new(file)) => {
+            file if is_revit(Path::new(file)) || is_revit_family(Path::new(file)) || bimcraft_core::files::is_family(Path::new(file)) => {
                 later = Some(PathBuf::from(file));
                 Ok(())
             }
@@ -219,6 +219,7 @@ fn main() -> ExitCode {
         app.show_start_page();
     }
     app.revit = revit_reader();
+    app.revit_family = revit_family_reader();
     // The user's PyAddins folder, beside the favorites: the Player's scripts and the PyAddins tab's buttons.
     if let Some(store) = bimcraft_pyaddins::Store::default_store() {
         app.use_pyaddins(store);
@@ -490,6 +491,20 @@ fn revit_reader() -> Option<Importer> {
 
 #[cfg(not(feature = "rvt"))]
 fn revit_reader() -> Option<Importer> {
+    None
+}
+
+/// The reader of Revit families the window is given, with the project reader: a family file read as the shape it was saved with.
+#[cfg(feature = "rvt")]
+fn revit_family_reader() -> Option<FamilyReader> {
+    Some(std::sync::Arc::new(|path: &Path| {
+        let stem = path.file_stem().map_or_else(|| ui_msg!("Family").into(), |s| s.to_string_lossy().into_owned());
+        bimcraft_rvt::read_family(path, &stem).map(|r| (r.name, r.family, r.notes))
+    }))
+}
+
+#[cfg(not(feature = "rvt"))]
+fn revit_family_reader() -> Option<FamilyReader> {
     None
 }
 

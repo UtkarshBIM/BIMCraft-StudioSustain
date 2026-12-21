@@ -25,20 +25,29 @@ use crate::{BimApp, Status};
 /// Reads a Revit project into a model, or says why not. It runs on a thread of its own, and may take minutes on a big file.
 pub type Importer = Arc<dyn Fn(&Path) -> Result<Imported, String> + Send + Sync>;
 
+/// Reads a Revit family file (`.rfa`) as a family: the name it comes in by, the family, and the reader's notes on what it left
+/// out; or why it can't. The desktop attaches `bimcraft-rvt`'s, as it does the project reader.
+pub type FamilyReader = Arc<dyn Fn(&Path) -> Result<(String, bimcraft_core::family::Family, Vec<String>), String> + Send + Sync>;
+
 /// The extensions File > Open offers: a project's every name (`.bimcraft` and `.revcraft` are from before the short ones), `.ifc`,
-/// and `.rvt` only with a reader.
+/// and `.rvt` and `.rfa` only with a reader.
 pub fn open_extensions(revit: bool) -> Vec<&'static str> {
     let mut extensions = bimcraft_core::files::PROJECTS.to_vec();
     extensions.push("ifc");
     if revit {
-        extensions.push("rvt");
+        extensions.extend(["rvt", "rfa"]);
     }
     extensions
 }
 
-/// Whether `path` names a Revit project. Families (`.rfa`) and templates are not read here.
+/// Whether `path` names a Revit project. Families (`.rfa`) are [`is_revit_family`]'s.
 pub fn is_revit(path: &Path) -> bool {
     path.extension().is_some_and(|e| e.eq_ignore_ascii_case("rvt"))
+}
+
+/// Whether `path` names a Revit family, which opens in a family document of its own.
+pub fn is_revit_family(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("rfa"))
 }
 
 /// An import under way: the file it reads, and where its answer comes from.

@@ -277,6 +277,57 @@ pub fn nearest<'c>(cad: &'c Cad, ci: &crate::model::CadImport, at: P2, reach: f6
         .map(|(e, d)| (e, d * ci.scale))
 }
 
+/// The line of a placed drawing nearest `at` in plan, of those it shows, within `reach` mm: what Pick Lines draws along, in
+/// the model's millimetres. A line, an arc or a circle comes as itself; a polyline (its arcs drawn as segments) or a hatch's
+/// boundary as its segment nearest `at`. Points and text have no line to pick.
+pub fn nearest_line(cad: &Cad, ci: &crate::model::CadImport, at: P2, reach: f64) -> Option<crate::curves::Curve> {
+    use crate::curves::Curve;
+    let q = crate::model::cad_unplace(ci, at);
+    let within = reach / ci.scale;
+    let place = crate::model::cad_place(ci);
+    let on = |c: P2, r: f64, deg: f64| {
+        let (s, k) = deg.to_radians().sin_cos();
+        c + P2(r * k, r * s)
+    };
+    let mut best: Option<(f64, Curve)> = None;
+    for e in cad.dxf().entities.iter().filter(|e| cad.shows(e, &ci.hidden)) {
+        let [lo, hi] = e.shape.bounds();
+        if q.0 < lo.0 - within || q.0 > hi.0 + within || q.1 < lo.1 - within || q.1 > hi.1 + within {
+            continue;
+        }
+        let found = match &e.shape {
+            Shape::Line(a, b) => Some((crate::geom::dist_to_segment(q, *a, *b), Curve::line(place(*a), place(*b)))),
+            Shape::Circle { c, r } => Some(((q.dist(*c) - r).abs(), Curve::Circle { centre: place(*c), radius: r * ci.scale })),
+            Shape::Arc { c, r, start, end } => {
+                let sweep = (end - start).rem_euclid(360.0);
+                let curve = if sweep < 1e-9 {
+                    Curve::Circle { centre: place(*c), radius: r * ci.scale }
+                } else {
+                    Curve::arc(place(on(*c, *r, *start)), place(on(*c, *r, *end)), sweep)
+                };
+                Some((distance(&e.shape, q), curve))
+            }
+            Shape::Polyline { .. } | Shape::Fill { .. } => paths(&e.shape)
+                .iter()
+                .flat_map(|(pts, closed)| {
+                    let close = (*closed).then(|| pts.last().copied().zip(pts.first().copied())).flatten();
+                    pts.windows(2).filter_map(|w| Some((*w.first()?, *w.get(1)?))).chain(close).collect::<Vec<_>>()
+                })
+                .filter(|(a, b)| a.dist(*b) > 0.0)
+                .map(|(a, b)| (crate::geom::dist_to_segment(q, a, b), Curve::line(place(a), place(b))))
+                .min_by(|x, y| x.0.total_cmp(&y.0)),
+            Shape::Point(_) | Shape::Text { .. } => None,
+        };
+        if let Some((d, c)) = found
+            && d <= within
+            && best.as_ref().is_none_or(|(b, _)| d < *b)
+        {
+            best = Some((d, c));
+        }
+    }
+    best.map(|(_, c)| c)
+}
+
 /// How many of a drawing's entities have an elevation, and their range, mm (drawing units times `scale`), all together and
 /// by layer: what tells an agent a drawing is a contour map. With none, only `{"count": 0}`.
 pub fn elevations(cad: &Cad, scale: f64) -> serde_json::Value {

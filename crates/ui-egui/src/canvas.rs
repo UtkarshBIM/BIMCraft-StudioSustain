@@ -2861,9 +2861,11 @@ impl BimApp {
                 Tool::Modify => picks(&d.pick_all(q, PICK), false).first().copied(),
                 Tool::SketchPick => d.pick(q, PICK).filter(|id| model.wall(*id).is_some()),
                 // A line to draw along, or to round.
-                Tool::DetailLine(_) | Tool::Wall(_) | Tool::SketchLine(_) if shape == draw::Shape::PickLines => {
-                    d.pick_all(q, PICK).into_iter().find(|id| draw::element_curve(&model, *id).is_some())
-                }
+                // A CAD drawing too: its line under the cursor (`picked_curve_at`), not its corners.
+                Tool::DetailLine(_) | Tool::Wall(_) | Tool::SketchLine(_) if shape == draw::Shape::PickLines => d
+                    .pick_all(q, PICK)
+                    .into_iter()
+                    .find(|id| draw::element_curve(&model, *id).is_some() || matches!(model.elements.get(id), Some(Element::CadImport(_)))),
                 Tool::Wall(_) if shape == draw::Shape::Fillet => {
                     d.pick_all(q, PICK).into_iter().find(|id| model.wall(*id).is_some_and(|w| w.arc == 0.0))
                 }
@@ -4240,6 +4242,10 @@ impl BimApp {
                         self.run("split", json!({"id": id, "at": point(at)}));
                     }
                 }
+            }
+            // Push/Pull works on a morph's faces, in the 3D view.
+            Tool::PushPull => {
+                self.status = Status { text: t("Push/Pull: click a face of a morph in a 3D view").into(), error: false };
             }
             Tool::Offset => {
                 if let Some(id) = hovered.filter(|id| matches!(m.elements.get(*id), Some(Element::DetailLine(_)))) {

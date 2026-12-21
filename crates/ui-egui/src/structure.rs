@@ -282,6 +282,33 @@ impl BimApp {
             c.response.labelled_by(l.id);
             let l = ui.label(t("Offset:"));
             ui.add(TextEdit::singleline(&mut self.beam_offset).desired_width(64.0).hint_text(hint)).labelled_by(l.id);
+            if category == "pipe" {
+                // The diameter: typed, or one of the project's pipe sizes from the list.
+                let l = ui.label(t("Diameter:"));
+                let mut sizes: Vec<f64> = self
+                    .session
+                    .model
+                    .types
+                    .runs
+                    .get("pipe")
+                    .map(|t| t.values().filter(|t| t.round).map(|t| t.width).collect())
+                    .unwrap_or_default();
+                sizes.sort_by(f64::total_cmp);
+                sizes.dedup();
+                ui.add(TextEdit::singleline(&mut self.pipe_diameter).desired_width(56.0).hint_text(t("type's"))).labelled_by(l.id);
+                let units = self.session.model.units;
+                ComboBox::from_id_salt("pipe-diameters").selected_text("").width(18.0).show_ui(ui, |ui| {
+                    for d in sizes {
+                        let shown = units.length(d);
+                        if ui.selectable_label(units.parse(&self.pipe_diameter) == Some(d), &shown).clicked() {
+                            self.pipe_diameter = shown;
+                        }
+                    }
+                });
+                let l = ui.label(t("Slope:"));
+                ui.add(TextEdit::singleline(&mut self.pipe_slope).desired_width(44.0).hint_text("0")).labelled_by(l.id);
+                ui.label("%");
+            }
         } else {
             let l = ui.label(t("Top Offset:"));
             ui.add(TextEdit::singleline(&mut self.footing_top).desired_width(64.0).hint_text(hint)).labelled_by(l.id);
@@ -319,7 +346,24 @@ impl BimApp {
         let mut p = json!({"points": [[a.0, a.1], [b.0, b.1]], "level": level});
         if category != "stripfooting" {
             p["justify"] = json!(self.run_justify);
-            p["offset"] = json!(height(&self.beam_offset)?);
+            p["offset"] = json!(match self.run_from {
+                Some(h) if self.chain => h,
+                _ => height(&self.beam_offset)?,
+            });
+            if category == "pipe" {
+                if !self.pipe_diameter.trim().is_empty() {
+                    let d = m.units.parse(&self.pipe_diameter).filter(|d| *d > 0.0);
+                    p["diameter"] = json!(d.ok_or_else(|| tf("{}: `{}` is not a diameter", &[command, &self.pipe_diameter]))?);
+                }
+                let slope = self.pipe_slope.trim().trim_end_matches('%').trim();
+                if !slope.is_empty() {
+                    let s = slope.parse::<f64>().ok().filter(|s| s.is_finite());
+                    let s = s.ok_or_else(|| tf("{}: `{}` is not a slope in percent", &[command, &self.pipe_slope]))?;
+                    if s != 0.0 {
+                        p["slope"] = json!(s);
+                    }
+                }
+            }
         } else {
             p["offset"] = json!(height(&self.footing_top)?);
         }
@@ -357,6 +401,7 @@ impl BimApp {
         let Tool::Run(category, start) = self.tool.clone() else { return };
         let Some(a) = start else {
             self.tool = Tool::Run(category, Some(p));
+            self.run_from = None;
             return;
         };
         let climbs = (lift.1 - lift.0).abs() > TOL;
@@ -372,9 +417,17 @@ impl BimApp {
                 }
                 if climbs {
                     params["end_offset"] = json!(offset + lift.1);
+                    if let Some(o) = params.as_object_mut() {
+                        o.remove("slope");
+                    }
                 }
-                if self.run(command(category), params).is_some() {
+                let sloped = params.get("slope").is_some();
+                if let Some(made) = self.run(command(category), params) {
                     self.tool = Tool::Run(category, self.chain.then_some(p));
+                    // A sloped run's next one, chained, starts where it ended.
+                    let last = made["ids"].as_array().and_then(|ids| ids.last()).and_then(Value::as_u64);
+                    let end = last.and_then(|id| self.session.model.elements.get(id)).and_then(|e| e.run()).and_then(|r| r.end_offset);
+                    self.run_from = if sloped && self.chain { end } else { None };
                 }
             }
             Err(e) => self.status = Status { text: e, error: true },

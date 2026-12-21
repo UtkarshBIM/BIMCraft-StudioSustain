@@ -204,3 +204,15 @@ Moved from the root `CLAUDE.md`, word for word: the root keeps the rules and the
   one at a time (issue 45). A file named on the
   command line is `BimApp::open_later`: the window comes up first. Tests give the window a closure for a reader and block it at a gate
   (`tests/revit.rs`, with `step`, never `run`).
+
+## Families
+
+A Revit family file (`.rfa`) opens in a family document of its own, from File > Open, Open Family, the start page or the
+command line (`revit::is_revit_family`; the desktop attaches `bimcraft_rvt::read_family` as `BimApp::revit_family`). It comes in
+as the shape it was saved with (`family_file.rs`): each element's graphics are read as a project's family types' are, the symbols
+its nested families place drawn in where they are placed, and the triangles become mesh forms, one for each material the file
+names. Its parameters, reference planes, types and formulas are not read, and the notes on the status bar say so, with how many
+of its elements came in; a profile or an annotation family draws no solid and is refused, saying why. The document has no file:
+Save asks where its `.bimf` goes, and Load into Project loads it. The test reads the families `BIMCRAFT_RFA` names (parted like
+a `PATH`), never a committed one; of five of the project owner's (a flow switch, a side-wall sprinkler, an axial fan, a water
+curtain nozzle, a mullion profile) four came in, 892 to 11,827 triangles each, and the profile was refused.

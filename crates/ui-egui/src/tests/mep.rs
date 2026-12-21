@@ -1023,3 +1023,32 @@ fn the_panel_schedule_edits_its_circuits_in_place_and_marks_slots_as_spares_and_
     h.run();
     assert_eq!(circuit_of(&h, circuit).map(|c| c.number), Some(1));
 }
+
+#[test]
+fn a_pipe_is_drawn_sloped_and_of_the_diameter_typed_on_the_options_bar_and_its_chain_goes_on_falling() {
+    let mut h = app(BOX);
+    from_tab(&mut h, "Plumbing", "Pipe");
+    assert!(h.query_by_label("Diameter:").is_some() && h.query_by_label("Slope:").is_some(), "on the Options Bar");
+    h.state_mut().pipe_diameter = "110".into();
+    h.state_mut().pipe_slope = "2".into();
+    // 4 m at 2 %: it falls 80 mm; the next, 3 m on, goes on from there and falls 60 more.
+    click(&mut h, P2(1000.0, 1000.0));
+    click(&mut h, P2(5000.0, 1000.0));
+    click(&mut h, P2(5000.0, 4000.0));
+    let made = ids(&h, "pipe");
+    assert_eq!(made.len(), 2, "{:?}", h.state().status);
+    assert_eq!(axis(&h, made[0]), json!([[1000.0, 1000.0, 0.0], [5000.0, 1000.0, -80.0]]));
+    assert_eq!(axis(&h, made[1]), json!([[5000.0, 1000.0, -80.0], [5000.0, 4000.0, -140.0]]));
+    // Of a round type 110 across, made for it.
+    let ty = field(&h, made[0], "type");
+    let m = &h.state().session.model;
+    let t = &m.types.runs["pipe"][ty.as_str().unwrap()];
+    assert!(t.round && t.width == 110.0, "{ty}");
+    // A slope that isn't a number says so, and makes nothing.
+    key(&mut h, Key::Escape);
+    h.state_mut().pipe_slope = "steep".into();
+    click(&mut h, P2(1000.0, 3000.0));
+    click(&mut h, P2(3000.0, 3000.0));
+    assert_eq!(ids(&h, "pipe").len(), 2);
+    assert!(h.state().status.error && h.state().status.text.contains("slope"), "{:?}", h.state().status);
+}

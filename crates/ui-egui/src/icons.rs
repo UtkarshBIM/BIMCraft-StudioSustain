@@ -221,6 +221,11 @@ icon_names! {
     TreadLock,
     Pin,
     Unpin,
+    WallOpening,
+    CutGeometry,
+    UncutGeometry,
+    Morph,
+    PushPull,
     StairFromTop,
     StairCheck,
     StairSketch,
@@ -1167,6 +1172,36 @@ pub fn outlines(icon: Icon, compact: bool) -> Vec<Outline> {
             g.closed(&[(13.0, 9.0), (21.0, 9.0), (21.0, 16.0), (13.0, 16.0)]);
             g.arc((17.0, 9.0), 2.5, 180.0, 360.0);
             g.line(&[(17.0, 12.0), (17.0, 13.5)]);
+        }
+        Icon::WallOpening => {
+            // A wall seen face on, a rectangular hole through it.
+            g.line(&[(3.0, 4.0), (21.0, 4.0), (21.0, 20.0), (3.0, 20.0), (3.0, 4.0)]);
+            g.line(&[(8.0, 9.0), (16.0, 9.0), (16.0, 16.0), (8.0, 16.0), (8.0, 9.0)]);
+        }
+        Icon::CutGeometry => {
+            // One box with the corner another takes out of it, and that box.
+            g.line(&[(3.0, 9.0), (9.0, 9.0), (9.0, 15.0), (15.0, 15.0), (15.0, 21.0), (3.0, 21.0), (3.0, 9.0)]);
+            g.line(&[(9.0, 3.0), (21.0, 3.0), (21.0, 15.0), (9.0, 15.0), (9.0, 3.0)]);
+        }
+        Icon::UncutGeometry => {
+            // Two boxes overlapping whole, crossed out.
+            g.line(&[(3.0, 9.0), (15.0, 9.0), (15.0, 21.0), (3.0, 21.0), (3.0, 9.0)]);
+            g.line(&[(9.0, 3.0), (21.0, 3.0), (21.0, 15.0), (9.0, 15.0), (9.0, 3.0)]);
+            g.line(&[(4.0, 20.0), (20.0, 4.0)]);
+        }
+        Icon::Morph => {
+            // A box, one corner of its top pulled up out of true.
+            g.line(&[(4.0, 9.0), (12.0, 5.0), (20.0, 9.0), (20.0, 17.0), (12.0, 21.0), (4.0, 17.0), (4.0, 9.0)]);
+            g.line(&[(4.0, 9.0), (12.0, 13.0), (20.0, 9.0)]);
+            g.line(&[(12.0, 13.0), (12.0, 21.0)]);
+            g.line(&[(20.0, 9.0), (19.0, 4.0)]);
+            g.line(&[(17.0, 5.5), (19.0, 3.5), (20.5, 6.0)]);
+        }
+        Icon::PushPull => {
+            // A box, an arrow up out of its top.
+            g.line(&[(4.0, 12.0), (17.0, 12.0), (17.0, 21.0), (4.0, 21.0), (4.0, 12.0)]);
+            g.line(&[(10.5, 10.0), (10.5, 3.0)]);
+            g.line(&[(7.5, 6.0), (10.5, 3.0), (13.5, 6.0)]);
         }
         Icon::Pin | Icon::Unpin => {
             // A pushpin, its head up and its point down; Unpin's crossed out.

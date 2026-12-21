@@ -1051,7 +1051,7 @@ impl FamilyEditor {
     }
 
     /// The family as typed, or the first thing that isn't what it should be.
-    fn family(&self) -> Result<Family, String> {
+    pub(crate) fn family(&self) -> Result<Family, String> {
         let parameters: Vec<Parameter> = self.params.iter().filter(|p| !p.derived).map(ParamText::parameter).collect::<Result<_, _>>()?;
         let own: BTreeMap<&str, Holds> =
             parameters.iter().filter(|p| !p.instance && p.formula.is_none()).map(|p| (p.name.as_str(), p.kind)).collect();
@@ -1760,10 +1760,19 @@ impl BimApp {
     /// File > Open > Family… and the start page's Open Family: a family file (BIMCraft's own JSON, as Load Family reads it)
     /// asked for, then opened as its document.
     pub(crate) fn open_family(&mut self, ctx: &Context) {
-        let dialog = rfd::AsyncFileDialog::new().add_filter(t("BIMCraft family"), &bimcraft_core::files::FAMILIES);
+        let mut extensions: Vec<&str> = bimcraft_core::files::FAMILIES.to_vec();
+        if self.revit_family.is_some() {
+            extensions.push("rfa");
+        }
+        let what = t(if self.revit_family.is_some() { msg!("BIMCraft or Revit family") } else { "BIMCraft family" });
+        let dialog = rfd::AsyncFileDialog::new().add_filter(what, &extensions);
         let home = self.home.shown;
         self.ask_file(ctx, dialog, false, move |app, path| {
-            app.open_family_file(&path);
+            if crate::revit::is_revit_family(&path) {
+                app.open_revit_family(&path);
+            } else {
+                app.open_family_file(&path);
+            }
             if home {
                 app.family_from_start_page();
             }
@@ -1786,6 +1795,30 @@ impl BimApp {
                 self.status = Status::default();
             }
             Err(text) => self.status = Status { text, error: true },
+        }
+    }
+
+    /// A Revit family opened, as Revit's File > Open of an `.rfa`: read as the shape it was saved with, in a family document of its
+    /// own with no file (Save asks where its `.bimf` goes; Load into Project loads it), the reader's notes on the status bar.
+    /// Without a reader, or for a file it can't read, the status bar says why.
+    pub(crate) fn open_revit_family(&mut self, path: &std::path::Path) -> bool {
+        let file = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
+        let Some(read) = self.revit_family.clone() else {
+            self.status = Status { text: t("This build reads no Revit files: it was built without the Revit reader").into(), error: true };
+            return false;
+        };
+        match read(path) {
+            Ok((name, family, notes)) => {
+                let mut editor = FamilyEditor::of(&name, &family);
+                editor.original = None;
+                self.open_family_document(editor, None);
+                self.status = Status { text: tf("{} opened from Revit: {}", &[&file, &notes.join("; ")]), error: false };
+                true
+            }
+            Err(why) => {
+                self.status = Status { text: tf("{} can't be opened: {}", &[&file, &why]), error: true };
+                false
+            }
         }
     }
 

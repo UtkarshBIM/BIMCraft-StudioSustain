@@ -903,6 +903,31 @@ impl BimApp {
 
     /// Offset's click in the 3D view on wall or run `id`: moved (or copied) across it by the Options Bar's distance, to the
     /// side of it clicked.
+    /// Push/Pull's click on element `id` at the point `at` of its face: the face moves by the Options Bar's distance.
+    pub(crate) fn push_3d(&mut self, id: Id, at: Option<P3>) {
+        let Some(at) = at else { return };
+        if self.push_free {
+            let units = self.session.model.units;
+            let typed = |s: &str| if s.trim().is_empty() { Some(0.0) } else { units.parse(s) };
+            let by: Option<Vec<f64>> = self.push_move.iter().map(|s| typed(s)).collect();
+            match by.filter(|v| v.iter().any(|d| *d != 0.0)) {
+                Some(by) => {
+                    self.run("morph_push", serde_json::json!({"id": id, "at": at, "move": by}));
+                }
+                None => {
+                    self.status =
+                        Status { text: t("Move Face: type how far to move it, X, Y and Z, on the Options Bar").into(), error: true }
+                }
+            };
+            return;
+        }
+        let Some(by) = self.session.model.units.parse(&self.push_by).filter(|d| *d != 0.0) else {
+            self.status = Status { text: t("Push/Pull: type a distance on the Options Bar").into(), error: true };
+            return;
+        };
+        self.run("morph_push", serde_json::json!({"id": id, "at": at, "by": by}));
+    }
+
     fn offset_3d(&mut self, id: Id, at: Option<P3>) {
         let Some(at) = at else { return };
         let m = Arc::clone(&self.session.model);
@@ -2280,6 +2305,7 @@ impl BimApp {
         let splitting = self.tool == Tool::Split && self.sketch.is_none();
         let aligning = matches!(self.tool, Tool::Align(_)) && self.sketch.is_none();
         let offsetting = self.tool == Tool::Offset && self.sketch.is_none();
+        let pushing = self.tool == Tool::PushPull && self.sketch.is_none();
         let scaling =
             matches!(self.tool, Tool::Scale(crate::scale::Step::Base(_) | crate::scale::Step::First | crate::scale::Step::Second(_)))
                 && self.sketch.is_none();
@@ -2696,7 +2722,7 @@ impl BimApp {
         let pinned_too = self.select_pinned;
         let hovered = hover
             .filter(|_| {
-                (modify || demolish || paint || unpaint || attaching || trimming || splitting || aligning || offsetting)
+                (modify || demolish || paint || unpaint || attaching || trimming || splitting || aligning || offsetting || pushing)
                     && o.drag.is_none()
                     && o.hot_grip.is_none()
                     && o.hot_handle.is_none()
@@ -2711,6 +2737,7 @@ impl BimApp {
             .filter(|id| !splitting || split_target(&model, *id))
             .filter(|id| !aligning || !bimcraft_core::align::lines(&model, *id).is_empty())
             .filter(|id| !offsetting || offset_target(&model, *id))
+            .filter(|id| !pushing || matches!(model.elements.get(*id), Some(bimcraft_core::model::Element::Component(_))))
             // Select Pinned Elements off: Modify passes over what is pinned.
             .filter(|id| !modify || pinned_too || !model.is_pinned(*id));
         // On the selected curtain wall under the cursor, Tab goes through its parts there; on the selected railing, through
@@ -3326,6 +3353,7 @@ impl BimApp {
         let trim_at = click.filter(|_| trimming).and_then(|at| surface(&o.picker, &cam, at)).map(|s| s.at);
         let split_at = click.filter(|_| splitting).and_then(|at| surface(&o.picker, &cam, at)).map(|s| s.at);
         let edge_at = click.filter(|_| aligning || offsetting).and_then(|at| surface(&o.picker, &cam, at)).map(|s| s.at);
+        let push_at = click.filter(|_| pushing).and_then(|at| surface(&o.picker, &cam, at)).map(|s| s.at);
         // Scale's points: on what's clicked, else on the ground's plane; in plan, as a plan takes them.
         let scale_at = click
             .filter(|_| scaling)
@@ -3425,6 +3453,8 @@ impl BimApp {
             Some(_) if aligning => {}
             Some(Some(id)) if offsetting && offset_target(&model, id) => self.offset_3d(id, edge_at),
             Some(_) if offsetting => {}
+            Some(Some(id)) if pushing => self.push_3d(id, push_at),
+            Some(_) if pushing => {}
             Some(_) if splitting => {}
             Some(_) if attaching => {}
             Some(_) if matches!(self.tool, Tool::Door | Tool::Window) => self.place_opening_3d(),

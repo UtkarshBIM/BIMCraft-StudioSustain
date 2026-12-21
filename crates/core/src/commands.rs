@@ -1384,7 +1384,9 @@ pub static ALL: &[Command] = &[
          segment of the points: its section the type's (category pipe: round, `width` the outside diameter), its `justify` line \
          (centre by default) `offset` mm over the level at its start (0: at the level) and `end_offset` at its end (the same: level), \
          for a single segment, so a drain falls and a riser rises; the same point twice and two heights make one stand upright. \
-         `system` names the system it belongs to (\"Água fria\", \"Esgoto\")",
+         `slope` (percent, in place of `end_offset`) makes each segment fall that much along its length from where the one \
+         before ended (2: 20 mm a metre; negative rises). `diameter` (mm) is its outside diameter: the project's round pipe type \
+         of that size, or one made for it. `system` names the system it belongs to (\"Água fria\", \"Esgoto\")",
         pipe,
     ),
     edit(
@@ -3646,6 +3648,60 @@ pub static ALL: &[Command] = &[
          wedge. One round an arc, or with a landing at its foot, isn't converted yet. With `back`: true, a stair converted \
          this way is made the stair it was again (what was done to its sketch since is lost)",
         stair_sketch,
+    ),
+    edit(
+        "wall_opening",
+        ui_msg!("Wall Opening"),
+        &[],
+        "{width?, height?, sill?, at?: [x,y], level?, host?, offset?} a rectangular hole through a wall, `width` by `height` mm \
+         (1000 by 1000), its bottom `sill` mm over the wall's base (900): Revit's Wall Opening. It is a window of the family `Wall \
+         Opening`, which draws no frame and no glass, only the hole, made with its type `{width} x {height}` when the project \
+         has neither yet; it is placed as `window` places one (`at` on a wall, or `host` and `offset`). With neither, only the \
+         family and the type are made, and the reply names them for `window`",
+        wall_opening,
+    )
+    .menu("Architecture > Wall Opening"),
+    edit(
+        "morph",
+        ui_msg!("Convert to Morph"),
+        &[],
+        "{ids: [id,…]} makes each element a morph, as Archicad's: a free shape of its own, the triangles the 3D view draws it with \
+         (a wall's with its doors and windows, which go with it), kept in a generic family of its own (`Morph 1`, `Morph 2`, …) \
+         and placed where the element was, which is deleted. Its forms are meshes, one for each colour it was drawn in, of a \
+         material of that colour. What made the element (its type, its sketch, its parameters) is gone: a morph is its shape, \
+         which `morph_push` and the Family Editor change. Returns {morphs: [ids], families: [names]}",
+        morph,
+    )
+    .menu("Modify > Convert to Morph"),
+    edit(
+        "morph_push",
+        ui_msg!("Push/Pull"),
+        &[],
+        "{id, at: [x,y,z], by} pushes the flat face of morph `id` at the point `at` (in the model, on the face or within 50 mm of \
+         it) `by` mm out along its normal, or pulls it in with a negative `by`, as Archicad's push/pull: the face's corners \
+         move, and the faces round it stretch to follow. The morph's family is its own; one another morph shares (a copy's) is \
+         copied first, so only this one changes. With `move: [x,y,z]` in place of `by`, the face moves by that offset in any \
+         direction (Archicad's offset of a face): a column made a morph, its top moved across, is a slanted column. Returns \
+         {id, family, normal, moved}",
+        morph_push,
+    ),
+    edit(
+        "cut_geometry",
+        ui_msg!("Cut Geometry"),
+        &[],
+        "{cut: id, by: id | [id,…]} cuts element `cut` with the solid of `by`, as Revit's Cut Geometry: in 3D views and sections \
+         it has what it shares with `by` taken out, and `by` stays as it is. A wall, a floor, a column, a component or a morph \
+         may cut or be cut, and the cut follows either when it moves. Returns {cut, by: [ids]}",
+        cut_geometry,
+    )
+    .menu("Modify > Geometry > Cut"),
+    edit(
+        "uncut_geometry",
+        ui_msg!("Uncut Geometry"),
+        &[],
+        "{cut: id, by?: id | [id,…]} takes back Cut Geometry: element `cut` is no longer cut by `by`, or by anything without it. \
+         Returns {cut, uncut: [ids]}",
+        uncut_geometry,
     ),
     edit(
         "stair_opening",
@@ -14693,6 +14749,265 @@ fn door(s: &mut Session, p: &Value) -> R {
     opening(s, p, true)
 }
 
+fn morph(s: &mut Session, p: &Value) -> R {
+    use crate::family::Category;
+    let c = "morph";
+    only(c, p, &["ids"])?;
+    let ids = ids_param(c, &s.model, p)?;
+    if ids.is_empty() {
+        return Err(bad(c, "give the elements to make morphs of: `ids`"));
+    }
+    refuse_pinned(c, &s.model, &ids, "make a morph of")?;
+    let (mut morphs, mut families, mut gone): (Vec<Id>, Vec<String>, BTreeSet<Id>) = (Vec::new(), Vec::new(), BTreeSet::new());
+    for &id in &ids {
+        if gone.contains(&id) {
+            continue;
+        }
+        let m = &s.model;
+        let e = m.elements.get(id).ok_or_else(|| bad(c, format!("there's no element {id}")))?;
+        let guid = m.elements.guid(id).ok_or_else(|| bad(c, format!("there's no element {id}")))?;
+        // A wall's doors and windows are part of its shape: they go into the morph with it.
+        let mut whole = vec![id];
+        whole.extend(hosted_openings(m, &BTreeSet::from([guid])).into_iter().filter(|o| !gone.contains(o)));
+        let tris = crate::morph::triangles(m, &whole);
+        if tris.is_empty() {
+            return Err(bad(c, format!("{id} (a {}) draws nothing in 3D to make a morph of", e.category())));
+        }
+        let origin = crate::morph::least(&tris);
+        // It stands on the highest level at or under its base, else the lowest.
+        let levels = m.levels();
+        let by_height = |a: &&(Id, &crate::model::Level), b: &&(Id, &crate::model::Level)| a.1.elevation.total_cmp(&b.1.elevation);
+        let (level, elevation) = levels
+            .iter()
+            .filter(|(_, l)| l.elevation <= origin[2] + TOL)
+            .max_by(by_height)
+            .or_else(|| levels.iter().min_by(by_height))
+            .map(|(l, lv)| (*l, lv.elevation))
+            .ok_or_else(|| bad(c, "the project has no level for a morph to stand on"))?;
+        let level = m.elements.guid(level).ok_or_else(|| bad(c, "the project has no level for a morph to stand on"))?;
+        // Each colour it is drawn in, the project's material of that colour, else one made for it.
+        let mut colours: BTreeMap<[u8; 3], String> = BTreeMap::new();
+        let mut made: Vec<(String, [u8; 3])> = Vec::new();
+        for (_, rgb) in &tris {
+            let key = [rgb.0, rgb.1, rgb.2];
+            if colours.contains_key(&key) {
+                continue;
+            }
+            let name = match m.materials.iter().find(|(_, x)| x.color == key) {
+                Some((n, _)) => n.clone(),
+                None => {
+                    let n = format!("Morph {:02X}{:02X}{:02X}", key[0], key[1], key[2]);
+                    made.push((n.clone(), key));
+                    n
+                }
+            };
+            colours.insert(key, name);
+        }
+        let material = |rgb: crate::render::Rgb| colours.get(&[rgb.0, rgb.1, rgb.2]).cloned().unwrap_or_default();
+        let family = crate::morph::family(&tris, origin, &material).map_err(|why| bad(c, format!("{id}: {why}")))?;
+        debug_assert_eq!(family.category, Category::Generic);
+        let name = crate::morph::next_name(m);
+        let mm = s.model_mut();
+        mm.families.insert(name.clone(), family);
+        mm.adopt_materials();
+        for (n, rgb) in made {
+            if let Some(x) = mm.materials.get_mut(&n) {
+                x.color = rgb;
+            }
+        }
+        let morph = mm.insert(Element::Component(Component {
+            tilt: None,
+            adaptive: None,
+            family: name.clone(),
+            type_name: crate::morph::TYPE.into(),
+            level,
+            at: P2(origin[0], origin[1]),
+            angle: 0.0,
+            offset: hundredth(origin[2] - elevation),
+            mirrored: false,
+            params: BTreeMap::new(),
+            host: None,
+            panel: None,
+        }));
+        delete(s, &json!({"ids": whole}))?;
+        gone.extend(whole);
+        morphs.push(morph);
+        families.push(name);
+    }
+    Ok(json!({"morphs": morphs, "families": families}))
+}
+
+fn morph_push(s: &mut Session, p: &Value) -> R {
+    let c = "morph_push";
+    only(c, p, &["id", "at", "by", "move"])?;
+    let m = &s.model;
+    let id = element_id(c, m, p.get("id").unwrap_or(&Value::Null))?;
+    let at = point3_req(c, p, "at")?;
+    let by = num(c, p, "by")?;
+    let across = if p.get("move").is_some() { Some(point3_req(c, p, "move")?) } else { None };
+    if by.is_some() == across.is_some() {
+        return Err(bad(
+            c,
+            "give `by`, how far to push the face along itself, mm (negative pulls it in), or `move`, [x, y, z] mm to move it by",
+        ));
+    }
+    refuse_pinned(c, m, &[id], "push")?;
+    let Some(Element::Component(cmp)) = m.elements.get(id) else {
+        return Err(bad(c, format!("{id} isn't a morph: make it one first (`morph`)")));
+    };
+    let cmp = cmp.clone();
+    let f = m.families.get(&cmp.family).ok_or_else(|| bad(c, format!("{id}'s family `{}` is gone", cmp.family)))?;
+    if f.forms.iter().any(|x| x.mesh.is_empty()) || f.forms.is_empty() {
+        return Err(bad(c, format!("{id} isn't a morph: its family `{}` is made of forms, not a shape of its own", cmp.family)));
+    }
+    let placed = m.component_placement(&cmp);
+    let d = [at[0] - placed.origin[0], at[1] - placed.origin[1], at[2] - placed.origin[2]];
+    let along = |a: [f64; 3]| d[0] * a[0] + d[1] * a[1] + d[2] * a[2];
+    let [ax, ay, az] = placed.axes;
+    let mut local = [along(ax), along(ay), along(az)];
+    if cmp.mirrored {
+        local[1] = -local[1];
+    }
+    let mut forms = f.forms.clone();
+    let pushed = match (by, across) {
+        (Some(by), _) => crate::morph::push(&mut forms, local, by),
+        // The move is in the project's axes; the family's are the placement's.
+        (None, Some(v)) => {
+            let to = |a: [f64; 3]| v[0] * a[0] + v[1] * a[1] + v[2] * a[2];
+            let mut by = [to(ax), to(ay), to(az)];
+            if cmp.mirrored {
+                by[1] = -by[1];
+            }
+            crate::morph::shift(&mut forms, local, by)
+        }
+        (None, None) => Err("nothing to do".to_string()),
+    };
+    let (n, moved) = pushed.map_err(|why| bad(c, why))?;
+    let mut family = f.clone();
+    family.forms = forms;
+    family.check(&|_| true).map_err(|why| bad(c, format!("the face can't go there: {why}")))?;
+    // Another morph of this family (a copy) keeps its shape: this one gets a family of its own.
+    let shared = m.elements.iter().any(|(other, e)| *other != id && matches!(e, Element::Component(o) if o.family == cmp.family));
+    let name = if shared { crate::morph::next_name(m) } else { cmp.family.clone() };
+    let mm = s.model_mut();
+    mm.families.insert(name.clone(), family);
+    if shared && let Some(Element::Component(o)) = mm.elements.get_mut(id) {
+        o.family = name.clone();
+    }
+    Ok(json!({"id": id, "family": name, "normal": n.map(hundredth), "moved": moved}))
+}
+
+/// The elements `by` names: one id or GUID, or a list of them.
+fn cutters(c: &str, m: &Model, by: &Value) -> Result<Vec<Id>, String> {
+    match by {
+        Value::Array(list) => list.iter().map(|v| element_id(c, m, v)).collect(),
+        v => Ok(vec![element_id(c, m, v)?]),
+    }
+}
+
+fn cut_geometry(s: &mut Session, p: &Value) -> R {
+    let c = "cut_geometry";
+    only(c, p, &["cut", "by"])?;
+    let m = &s.model;
+    let cut = element_id(c, m, p.get("cut").unwrap_or(&Value::Null))?;
+    let by = cutters(c, m, p.get("by").unwrap_or(&Value::Null))?;
+    if by.is_empty() || by.len() > MAX_POINTS {
+        return Err(bad(c, "`by` is the element, or the elements, to cut with"));
+    }
+    let solid = |id: Id| !crate::view3d::element_triangles(m, id).is_empty();
+    if !solid(cut) {
+        return Err(bad(c, format!("{cut} has no solid in 3D to cut")));
+    }
+    for &b in &by {
+        if b == cut {
+            return Err(bad(c, "an element can't cut itself"));
+        }
+        if !solid(b) {
+            return Err(bad(c, format!("{b} has no solid in 3D to cut with")));
+        }
+    }
+    let guid = |id: Id| m.elements.guid(id).ok_or_else(|| bad(c, format!("there's no element {id}")));
+    let pairs: Vec<[Guid; 2]> = by.iter().map(|b| Ok([guid(cut)?, guid(*b)?])).collect::<Result<_, String>>()?;
+    let mm = s.model_mut();
+    // Pairs one of whose elements is gone go, as they cut nothing.
+    let live: BTreeSet<[Guid; 2]> =
+        mm.cuts.iter().filter(|[a, b]| mm.elements.id(*a).is_some() && mm.elements.id(*b).is_some()).copied().collect();
+    mm.cuts = live;
+    mm.cuts.extend(pairs);
+    Ok(json!({"cut": cut, "by": by}))
+}
+
+fn uncut_geometry(s: &mut Session, p: &Value) -> R {
+    let c = "uncut_geometry";
+    only(c, p, &["cut", "by"])?;
+    let m = &s.model;
+    let cut = element_id(c, m, p.get("cut").unwrap_or(&Value::Null))?;
+    let by = if absent(p.get("by")) { None } else { Some(cutters(c, m, p.get("by").unwrap_or(&Value::Null))?) };
+    let g = m.elements.guid(cut).ok_or_else(|| bad(c, format!("there's no element {cut}")))?;
+    let wanted: Option<BTreeSet<Guid>> = by.as_ref().map(|ids| ids.iter().filter_map(|b| m.elements.guid(*b)).collect());
+    let gone: Vec<[Guid; 2]> = m.cuts.iter().filter(|[a, b]| *a == g && wanted.as_ref().is_none_or(|w| w.contains(b))).copied().collect();
+    if gone.is_empty() {
+        return Err(bad(c, format!("{cut} isn't cut by {}", if by.is_some() { "that" } else { "anything" })));
+    }
+    let uncut: Vec<Id> = gone.iter().filter_map(|[_, b]| m.elements.id(*b)).collect();
+    let mm = s.model_mut();
+    for pair in &gone {
+        mm.cuts.remove(pair);
+    }
+    Ok(json!({"cut": cut, "uncut": uncut}))
+}
+
+fn wall_opening(s: &mut Session, p: &Value) -> R {
+    let c = "wall_opening";
+    let size = |key: &str, default: f64, low: f64| -> Result<f64, String> {
+        let v = num(c, p, key)?.unwrap_or(default);
+        if !(low..=MAX_COORD).contains(&v) {
+            return Err(bad(c, format!("`{key}` is mm, from {low} to {MAX_COORD}, not {v}")));
+        }
+        Ok(v)
+    };
+    let (width, height, sill) = (size("width", 1000.0, 1.0)?, size("height", 1000.0, 1.0)?, size("sill", 900.0, 0.0)?);
+    let ty = format!("{} x {}", hundredth(width), hundredth(height));
+    let values = json!({crate::family::WIDTH: width, crate::family::HEIGHT: height, crate::family::SILL: sill});
+    match s.model.families.get(crate::family::WALL_OPENING) {
+        Some(f) if f.category != crate::family::Category::Window => {
+            return Err(bad(
+                c,
+                format!("the project's family `{}` isn't a window family: rename it to make wall openings", crate::family::WALL_OPENING),
+            ));
+        }
+        Some(f) if f.types.contains_key(&ty) => {}
+        Some(_) => {
+            family(s, &json!({"name": crate::family::WALL_OPENING, "types": {&ty: values}}))?;
+        }
+        None => {
+            let size = |name: &str, value: f64| json!({"name": name, "value": value});
+            family(
+                s,
+                &json!({
+                    "name": crate::family::WALL_OPENING,
+                    "category": "window",
+                    "parameters": [size(crate::family::WIDTH, width), size(crate::family::HEIGHT, height), size(crate::family::SILL, sill)],
+                    "types": {&ty: values},
+                }),
+            )?;
+        }
+    }
+    if absent(p.get("at")) && absent(p.get("host")) {
+        return Ok(json!({"family": crate::family::WALL_OPENING, "type": ty}));
+    }
+    let mut placed = json!({"family": crate::family::WALL_OPENING, "type": ty, "sill": sill});
+    for key in ["at", "level", "host", "offset"] {
+        if let Some(v) = p.get(key).filter(|v| !v.is_null()) {
+            placed[key] = v.clone();
+        }
+    }
+    let mut reply = window(s, &placed).map_err(|e| e.replacen("window:", "wall_opening:", 1))?;
+    reply["family"] = json!(crate::family::WALL_OPENING);
+    reply["type"] = json!(ty);
+    Ok(reply)
+}
+
 fn window(s: &mut Session, p: &Value) -> R {
     opening(s, p, false)
 }
@@ -19302,10 +19617,45 @@ fn cabling(s: &mut Session, p: &Value) -> R {
 
 fn chain(s: &mut Session, p: &Value, category: &str) -> R {
     from_catalogue(s, p, category);
+    let sized;
+    let p = match num(command_of(category), p, "diameter")? {
+        Some(d) => {
+            sized = with_diameter(s, p, category, d)?;
+            &sized
+        }
+        None => p,
+    };
     let made = runs_of(&s.model, p, category)?;
     let m = s.model_mut();
     let ids: Vec<Id> = made.into_iter().map(|e| m.insert(e)).collect();
     Ok(json!({"ids": ids}))
+}
+
+/// `p` with its `type` the round type of `category` that is `d` mm across: one the project has, else one made after the
+/// default type (its material), named for its size.
+fn with_diameter(s: &mut Session, p: &Value, category: &str, d: f64) -> Result<Value, String> {
+    let c = command_of(category);
+    if !(1.0..=5000.0).contains(&d) {
+        return Err(bad(c, format!("`diameter` is the {category}'s outside diameter, 1 to 5000 mm, not {d}")));
+    }
+    let d = hundredth(d);
+    let m = &s.model;
+    let types = m.types.runs.get(category);
+    let have = types.and_then(|t| t.iter().find(|(_, t)| t.round && (t.width - d).abs() < 0.01).map(|(n, _)| n.clone()));
+    let name = match have {
+        Some(n) => n,
+        None => {
+            let base = m.default_type(category).and_then(|n| types.and_then(|t| t.get(n))).cloned().unwrap_or_default();
+            let word = m.language.word(if category == "pipe" { "Pipe" } else { "Conduit" });
+            let name = format!("{word} Ø{d}");
+            let made = crate::model::RunType { width: d, depth: d, round: true, profile: None, clear_section: None, ..base };
+            s.model_mut().types.runs.entry(category.to_string()).or_default().insert(name.clone(), made);
+            name
+        }
+    };
+    let mut p = p.clone();
+    p["type"] = json!(name);
+    Ok(p)
 }
 
 /// A profiled member's take-off for its JSON (and so its schedule): its section's name, its area (cm²) and, when it is
@@ -19391,6 +19741,18 @@ pub fn runs_of(m: &Model, p: &Value, category: &str) -> Result<Vec<Element>, Str
     if end_offset.is_some() && pts.len() != 2 {
         return Err(bad(c, "`end_offset` is the height of one run's end: give 2 points"));
     }
+    // A slope, in percent: the run falls that much along its length (a negative one rises), each segment going on from where
+    // the one before ended.
+    let slope = num(c, p, "slope")?;
+    if let Some(sl) = slope {
+        if end_offset.is_some() {
+            return Err(bad(c, "give `slope` or `end_offset`, not both"));
+        }
+        if !(-100.0..=100.0).contains(&sl) {
+            return Err(bad(c, format!("`slope` is a percent, -100 to 100 (2: it falls 20 mm a metre), not {sl}")));
+        }
+    }
+    let mut height = offset;
     let justify = match string(c, p, "justify")? {
         None => crate::runs::default_justify(category),
         Some(n) => serde_json::from_value(Value::String(n.to_lowercase()))
@@ -19399,8 +19761,15 @@ pub fn runs_of(m: &Model, p: &Value, category: &str) -> Result<Vec<Element>, Str
     let system = string(c, p, "system")?.unwrap_or_default();
     pts.windows(2)
         .map(|seg| match seg {
-            [a, b] => Element::of_run(
-                category,
+            [a, b] => Element::of_run(category, {
+                let (offset, end_offset) = match slope {
+                    Some(sl) => {
+                        let from = height;
+                        height = hundredth(from - a.dist(*b) * sl / 100.0);
+                        (from, Some(height))
+                    }
+                    None => (offset, end_offset),
+                };
                 crate::model::Run {
                     imported: None,
                     type_name: type_name.clone(),
@@ -19413,8 +19782,8 @@ pub fn runs_of(m: &Model, p: &Value, category: &str) -> Result<Vec<Element>, Str
                     join: true,
                     system: system.clone(),
                     params: Default::default(),
-                },
-            ),
+                }
+            }),
             _ => None,
         })
         .collect::<Option<Vec<Element>>>()

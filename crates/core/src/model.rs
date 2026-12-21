@@ -5883,6 +5883,10 @@ pub struct Model {
     /// FORMAT 18's: a build that reads up to 17 would leave it out of a file and let them move.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub pinned: BTreeSet<Guid>,
+    /// Cut Geometry's pairs, by GUID: the first element has the solid of the second taken out of it in 3D views and sections
+    /// (`morph::cut_solids`). A pair one of whose elements is gone cuts nothing, and `cut_geometry` drops it.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub cuts: BTreeSet<[Guid; 2]>,
     /// The factor that counts of the load of the circuits of a classification (above 0 up to 1), applied in a board's totals and
     /// its panel schedule on top of each circuit's own; a classification with none counts whole.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -6489,6 +6493,7 @@ impl Model {
             title_blocks: BTreeMap::new(),
             title_values: BTreeMap::new(),
             pinned: BTreeSet::new(),
+            cuts: BTreeSet::new(),
             reinforcement: BTreeMap::new(),
             print_sets: BTreeMap::new(),
             publish_sets: BTreeMap::new(),
@@ -14671,6 +14676,7 @@ impl Model {
             georeference,
             spatial_guids,
             pinned,
+            cuts,
             demand_factors,
             coordinates,
             classification,
@@ -14738,6 +14744,7 @@ impl Model {
             && *georeference == o.georeference
             && *spatial_guids == o.spatial_guids
             && *pinned == o.pinned
+            && *cuts == o.cuts
             && *demand_factors == o.demand_factors
             && *coordinates == o.coordinates
             && *classification == o.classification

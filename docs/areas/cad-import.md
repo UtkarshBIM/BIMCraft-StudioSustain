@@ -106,6 +106,10 @@ Categories: Visibility/Graphics hides it or halftones it in a view like any othe
 `snap.rs` gathers a plan's imports' endpoints, midpoints and centres, and their segments for crossings and nearest points, so a
 wall drawn from corner to corner of a drawing lies on its lines; a layer hidden isn't snapped to.
 
+Pick Lines takes an import's line under the cursor whole (`cad::nearest_line`, through `draw::element_curve_at`), as Revit's does:
+a line, an arc or a circle as itself, a polyline's or a hatch boundary's segment nearest the click. A detail line, a sketch's line
+or a wall (beside it by the Options Bar's Offset) is drawn along it; points and text have no line to pick.
+
 ## The desktop
 
 Insert > Link CAD (in the Link panel) and Import CAD (a panel of its own) ask for a file, then a box (`crates/ui-egui/src/cad.rs`)

@@ -263,3 +263,37 @@ fn the_modify_tab_pins_and_unpins_and_select_pinned_elements_off_passes_over_a_p
     click(&mut h, on_line);
     assert_eq!(h.state().selection, vec![id]);
 }
+
+/// Pick Lines on a CAD drawing takes the drawing's line under the cursor, whole, as Revit's does, not only its ends: for a detail
+/// line, and for a wall.
+#[test]
+fn pick_lines_draws_along_a_cad_drawings_line_clicked() {
+    let mut h = app(BOX);
+    h.state_mut().import_cad_path(drawing("pick", "plan.dxf"), false);
+    h.run();
+    pick(&mut h, Role::RadioButton, "Auto - Origin to Origin");
+    press(&mut h, "OK");
+    assert_eq!(imports(&h).len(), 1);
+    let lines = |h: &Harness<BimApp>| -> Vec<bimcraft_core::curves::Curve> {
+        let m = &h.state().session.model;
+        m.elements.values().filter_map(|e| if let Element::DetailLine(l) = e { Some(l.curve.clone()) } else { None }).collect()
+    };
+    press(&mut h, "Annotate");
+    press(&mut h, "Detail Line");
+    press(&mut h, "Pick Lines");
+    // The room's east line, (10 m, 0) to (10 m, 6 m), clicked a third of the way up and a little off it.
+    click(&mut h, P2(10_020.0, 2000.0));
+    let made = lines(&h);
+    assert_eq!(made.len(), 1, "a line along the drawing's");
+    let (a, b) = (made[0].start(), made[0].end());
+    assert!((a.0 - 10_000.0).abs() < 1e-6 && (b.0 - 10_000.0).abs() < 1e-6 && (made[0].length() - 6000.0).abs() < 1e-6, "{a:?} {b:?}");
+    // The Wall tool's Pick Lines makes a wall along it.
+    key(&mut h, Key::Escape);
+    key(&mut h, Key::Escape);
+    let walls = |h: &Harness<BimApp>| h.state().session.model.elements.values().filter(|e| matches!(e, Element::Wall(_))).count();
+    let before = walls(&h);
+    shortcut(&mut h, "WA");
+    press(&mut h, "Pick Lines");
+    click(&mut h, P2(9000.0, 5990.0));
+    assert_eq!(walls(&h), before + 1, "a wall along the drawing's north line");
+}

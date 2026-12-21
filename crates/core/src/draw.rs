@@ -515,6 +515,16 @@ pub fn element_curve(m: &Model, id: Id) -> Option<Curve> {
     }
 }
 
+/// What Pick Lines copies of element `id` at `at` (mm in plan, `reach` mm round it): [`element_curve`], or of a CAD
+/// drawing the line of it nearest `at` ([`crate::cad::nearest_line`]), not its box.
+pub fn element_curve_at(m: &Model, id: Id, at: P2, reach: f64) -> Option<Curve> {
+    if let Some(crate::model::Element::CadImport(ci)) = m.elements.get(id) {
+        let cad = m.cads.get(&ci.cad)?;
+        return crate::cad::nearest_line(cad, ci, at, reach);
+    }
+    element_curve(m, id)
+}
+
 /// The walls curves make, each a segment of a location line: from, to, and how far it turns (degrees counter-clockwise,
 /// as a wall's arc). A circle is two half circles; an ellipse or a spline makes none.
 pub fn wall_segments(curves: &[Curve]) -> Vec<(P2, P2, f64)> {

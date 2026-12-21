@@ -288,6 +288,8 @@ pub enum Tool {
     Split,
     /// Copy (or move) the wall picked to the cursor's side, by the Options Bar's distance.
     Offset,
+    /// Push/Pull, in the 3D view: the face of a morph clicked moves out along its normal by the Options Bar's distance.
+    PushPull,
     /// Take the element picked down in the phase of the view on screen, or, if it comes down in it already, back up.
     Demolish,
     /// Draw the edge clicked in the Options Bar's line style, in this view only, as Revit's Linework does.
@@ -927,6 +929,11 @@ pub struct BimApp {
     pub(crate) sketch_line_chain: Option<(usize, usize)>,
     run_justify: Justify,
     beam_offset: String,
+    /// Place Pipe's Options Bar: the outside diameter (blank: the type's) and the slope in percent (blank or 0: level).
+    pub(crate) pipe_diameter: String,
+    pub(crate) pipe_slope: String,
+    /// Where a sloped run ended, the next one of the chain starting there: its height over the level.
+    pub(crate) run_from: Option<f64>,
     /// The Options Bar's justification and offset of the run tools not on screen, by category, and whose are.
     run_kept: BTreeMap<&'static str, (Justify, String)>,
     run_loaded: &'static str,
@@ -1038,6 +1045,11 @@ pub struct BimApp {
     mirror_copy: bool,
     offset: String,
     offset_copy: bool,
+    /// Push/Pull's distance, as typed on its Options Bar (negative pulls the face in).
+    push_by: String,
+    /// Push/Pull as Move Face: the clicked face moves by `push_move` (X, Y, Z, as typed) in any direction, not along itself.
+    push_free: bool,
+    push_move: [String; 3],
     /// Split on a floor: the floor and the first point of the line it splits along.
     pub(crate) split_from: Option<(Id, P2)>,
     /// A run tool in the 3D view: the point in the model it goes on from, a run's end it was started on or where it got to.
@@ -1441,6 +1453,8 @@ pub struct BimApp {
     /// The reader of Revit files, which the desktop app attaches (`bimcraft-rvt` is Apache-2.0 only, so this crate never depends on
     /// it): a window starts without one, so it offers no `.rvt` and a test never reads a real one.
     pub revit: Option<revit::Importer>,
+    /// The reader of Revit families (`.rfa`), attached with the project reader.
+    pub revit_family: Option<revit::FamilyReader>,
     /// The control port, when the window was started with one or Settings opened it: agents work on this project through it.
     control: Option<control::Control>,
     /// File > Settings > Agents: whether the window opens the port, on which, and whether agents may edit or only read.
@@ -2148,6 +2162,9 @@ impl BimApp {
             sketch_line_chain: None,
             run_justify: Justify::Top,
             beam_offset: units.length(0.0),
+            pipe_diameter: String::new(),
+            pipe_slope: String::new(),
+            run_from: None,
             run_kept: BTreeMap::new(),
             run_loaded: "beam",
             footing_thickness: units.length(400.0),
@@ -2216,6 +2233,9 @@ impl BimApp {
             mirror_copy: true,
             offset: units.length(1000.0),
             offset_copy: true,
+            push_by: "500".into(),
+            push_free: false,
+            push_move: ["500".into(), "0".into(), "0".into()],
             split_from: None,
             run_from3d: None,
             align_z3d: None,
@@ -2440,6 +2460,7 @@ impl BimApp {
             assistant: assistant::State::default(),
             space_mouse: None,
             revit: None,
+            revit_family: None,
             control: None,
             agents: control::Agents::default(),
             cowork: None,
@@ -2638,6 +2659,7 @@ impl BimApp {
             | Tool::Vertex { .. }
             | Tool::Split
             | Tool::Offset
+            | Tool::PushPull
             | Tool::Demolish
             | Tool::Linework
             | Tool::Attach
@@ -4116,6 +4138,7 @@ impl BimApp {
                 | Tool::Vertex { .. }
                 | Tool::Split
                 | Tool::Offset
+                | Tool::PushPull
                 | Tool::Demolish
                 | Tool::Linework
         );
@@ -5097,6 +5120,13 @@ impl BimApp {
         if revit::is_revit(path) {
             return self.open_revit(path);
         }
+        if revit::is_revit_family(path) {
+            let opened = self.open_revit_family(path);
+            if opened && self.home.shown {
+                self.family_from_start_page();
+            }
+            return opened;
+        }
         // A family opens in its own document, the project left as it is.
         if files::is_family(path) {
             self.open_family_file(path);
@@ -5218,7 +5248,7 @@ impl BimApp {
         fresh.docking = std::mem::take(&mut self.docking);
         (fresh.settings_path, fresh.settings_kept) = (self.settings_path.take(), self.settings_kept.take());
         fresh.window = std::mem::take(&mut self.window);
-        (fresh.updates, fresh.revit) = (self.updates.take(), self.revit.take());
+        (fresh.updates, fresh.revit, fresh.revit_family) = (self.updates.take(), self.revit.take(), self.revit_family.take());
         // The assistant's network and the user's choices are the window's, not the project's: its conversation ends with the project.
         fresh.assistant = std::mem::take(&mut self.assistant);
         fresh.assistant.project_replaced();
@@ -6063,24 +6093,29 @@ impl BimApp {
                 ),
             ],
         );
-        self.tools(
-            ui,
-            msg!("Opening"),
-            &[
-                (
-                    Icon::Shaft,
-                    msg!("Shaft"),
-                    msg!("Shaft Opening: click two opposite corners; it cuts the floors, ceilings and roofs it passes through"),
-                    Tool::Shaft(None),
-                ),
-                (
-                    Icon::Dormer,
-                    "Dormer",
-                    msg!("Dormer: click a roof's slope where its front wall goes; the roof opens under it"),
-                    Tool::Dormer,
-                ),
-            ],
-        );
+        panel(ui, msg!("Opening"), |ui| {
+            let shaft = Tool::Shaft(None);
+            let tip = msg!("Shaft Opening: click two opposite corners; it cuts the floors, ceilings and roofs it passes through");
+            if big_button(ui, Icon::Shaft, msg!("Shaft"), structure::same_tool(&self.tool, &shaft), tip).clicked() {
+                self.set_tool(shaft);
+            }
+            let on =
+                self.tool == Tool::Window && self.opening_families.get("window").is_some_and(|f| f == bimcraft_core::family::WALL_OPENING);
+            let tip = msg!(
+                "Wall Opening: click a wall where a rectangular hole goes through it, as a shaft goes through floors; its Width, Height and Sill Height are its type's"
+            );
+            // Wall Opening and Dormer stacked small, so the tab is no wider than it was.
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                if small_button(ui, Icon::WallOpening, msg!("Wall Opening"), on, tip).clicked() {
+                    self.wall_opening_tool();
+                }
+                let tip = msg!("Dormer: click a roof's slope where its front wall goes; the roof opens under it");
+                if small_button(ui, Icon::Dormer, "Dormer", self.tool == Tool::Dormer, tip).clicked() {
+                    self.set_tool(Tool::Dormer);
+                }
+            });
+        });
         // Datum, and the Work Plane's Set and Ref Plane beside its levels and grids, as Revit's Work Plane panel has them.
         let datum: Tools = &[
             (Icon::Level, "Level", msg!("Level (LL): a new level at an elevation"), Tool::Level),
@@ -7357,6 +7392,45 @@ impl BimApp {
             if big_button(ui, Icon::Unpaint, "Remove Paint", self.tool == Tool::Unpaint, tip).clicked() {
                 self.set_tool(Tool::Unpaint);
             }
+            // Cut Geometry, Convert to Morph and Push/Pull: small, two stacks, as Revit's Geometry panel has Cut and Join.
+            let (some, pair) = (!self.selection.is_empty(), self.selection.len() >= 2);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                let tip = msg!(
+                    "Cut Geometry: select what is to be cut, then Ctrl+click what cuts it (the last picked); in 3D views and sections it has what they share taken out"
+                );
+                if ui.add_enabled_ui(pair, |ui| small_button(ui, Icon::CutGeometry, msg!("Cut Geometry"), false, tip)).inner.clicked() {
+                    self.cut_geometry(true);
+                }
+                let tip = msg!("Uncut Geometry: the selection no longer cut (by the last picked, with two selected; by anything, with one)");
+                if ui.add_enabled_ui(some, |ui| small_button(ui, Icon::UncutGeometry, msg!("Uncut Geometry"), false, tip)).inner.clicked() {
+                    self.cut_geometry(false);
+                }
+            });
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                let tip = msg!(
+                    "Convert to Morph: each element selected becomes a free shape of its own, as Archicad's morph, its faces pushed and pulled with Push/Pull"
+                );
+                if ui.add_enabled_ui(some, |ui| small_button(ui, Icon::Morph, msg!("Convert to Morph"), false, tip)).inner.clicked() {
+                    self.convert_to_morph();
+                }
+                let tip = msg!("Push/Pull: in a 3D view, click a flat face of a morph to move it out by the Distance (negative: in)");
+                if small_button(ui, Icon::PushPull, msg!("Push/Pull"), self.tool == Tool::PushPull && !self.push_free, tip).clicked() {
+                    self.set_tool(Tool::PushPull);
+                    self.push_free = false;
+                }
+            });
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                let tip = msg!(
+                    "Move Face: in a 3D view, click a face of a morph to move it by the Options Bar's X, Y and Z, in any direction: a column's top moved across makes it slanted"
+                );
+                if small_button(ui, Icon::Move, msg!("Move Face"), self.tool == Tool::PushPull && self.push_free, tip).clicked() {
+                    self.set_tool(Tool::PushPull);
+                    self.push_free = true;
+                }
+            });
         });
         self.mode_panel(ui);
     }
@@ -7728,6 +7802,19 @@ impl BimApp {
                     }
                 }
                 Tool::Offset => self.offset_options(ui),
+                Tool::PushPull => {
+                    let hint = self.session.model.units.name();
+                    ui.checkbox(&mut self.push_free, t("Move by X, Y, Z"));
+                    if self.push_free {
+                        for (axis, text) in ["X:", "Y:", "Z:"].into_iter().zip(self.push_move.iter_mut()) {
+                            let l = ui.label(axis);
+                            ui.add(TextEdit::singleline(text).desired_width(60.0).hint_text(hint)).labelled_by(l.id);
+                        }
+                    } else {
+                        let l = ui.label(t("Distance:"));
+                        ui.add(TextEdit::singleline(&mut self.push_by).desired_width(70.0).hint_text(hint)).labelled_by(l.id);
+                    }
+                }
                 Tool::Component => self.component_options(ui),
                 _ => {}
             }
@@ -7845,6 +7932,63 @@ impl BimApp {
     }
 
     /// Offset's Options Bar: the distance, and Copy.
+    /// Cut Geometry (`cut`) on the selection, each but the last cut by the last picked; or Uncut Geometry: with two selected, the
+    /// first no longer cut by the second, else each no longer cut by anything.
+    fn cut_geometry(&mut self, cut: bool) {
+        let sel = self.selection.clone();
+        let Some((&last, rest)) = sel.split_last() else { return };
+        if cut {
+            if rest.is_empty() {
+                self.status =
+                    Status { text: t("Cut Geometry: select what is to be cut, then Ctrl+click what cuts it").into(), error: true };
+                return;
+            }
+            for &id in rest {
+                if self.run("cut_geometry", json!({"cut": id, "by": last})).is_none() {
+                    return;
+                }
+            }
+            self.status = Status { text: tf("Cut Geometry: {} cut by the last picked", &[&rest.len().to_string()]), error: false };
+        } else if let [first, second] = sel.as_slice() {
+            self.run("uncut_geometry", json!({"cut": first, "by": second}));
+        } else {
+            for id in sel {
+                self.run("uncut_geometry", json!({"cut": id}));
+            }
+        }
+    }
+
+    /// The Wall Opening tool: the Window tool placing the `Wall Opening` family (made with its first size when the project has
+    /// none), of the type last picked for it.
+    fn wall_opening_tool(&mut self) {
+        let family = bimcraft_core::family::WALL_OPENING;
+        let kept = self.types.get("window").filter(|ty| {
+            self.opening_families.get("window").is_some_and(|f| f == family)
+                && self.session.model.families.get(family).is_some_and(|f| f.types.contains_key(ty.as_str()))
+        });
+        let ty = match kept.cloned() {
+            Some(ty) => ty,
+            None => match self.session.model.families.get(family).and_then(|f| f.types.keys().next().cloned()) {
+                Some(ty) => ty,
+                None => match self.run("wall_opening", json!({})) {
+                    Some(r) => r["type"].as_str().unwrap_or_default().to_string(),
+                    None => return,
+                },
+            },
+        };
+        self.opening_families.insert("window", family.to_string());
+        self.types.insert("window", ty);
+        self.set_tool(Tool::Window);
+    }
+
+    /// Convert to Morph on the selection: the morphs made are selected.
+    fn convert_to_morph(&mut self) {
+        let ids = self.selection.clone();
+        if let Some(r) = self.run("morph", json!({"ids": ids})) {
+            self.selection = r["morphs"].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
+        }
+    }
+
     fn offset_options(&mut self, ui: &mut Ui) {
         let l = ui.label(t("Offset:"));
         let hint = self.session.model.units.name();
@@ -8153,6 +8297,9 @@ impl BimApp {
                 "Click a wall, a beam, a duct, a pipe, a tray or a line where to split it; a floor, two points of the line to split it along."
             ),
             Tool::Offset => msg!("Point to a wall or a line: the offset goes to the cursor's side. Click to place it."),
+            Tool::PushPull => {
+                msg!("In a 3D view, click a flat face of a morph: it moves out by the Distance (a negative one pulls it in).")
+            }
             Tool::Demolish => msg!("Click an element to take it down in the view's phase; click it again to take it back."),
             Tool::Linework => msg!("Click an edge to draw it in the line style in the Options Bar; <By Category> puts it back."),
             Tool::DetailGroup | Tool::ModelGroup => msg!("Click where the group's origin goes."),

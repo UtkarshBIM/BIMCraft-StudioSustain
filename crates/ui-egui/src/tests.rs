@@ -7463,6 +7463,7 @@ mod framing;
 mod framing_floors;
 mod framing_members;
 mod framing_roofs;
+mod geometry;
 mod gpu;
 mod graphics;
 mod groups;

@@ -952,7 +952,12 @@ impl BimApp {
             let face = picked_face(m, id, w, at, &std::collections::BTreeMap::new(), false, false);
             return walls::face_line(m, id, face, offset);
         }
-        let c = draw::element_curve(m, id)?;
+        // A CAD drawing's line nearest the cursor, within what a pick reaches in the plan shown.
+        let scale = match self.sheet {
+            crate::Sheet::Plan(k) | crate::Sheet::Ceiling(k) => self.canvas.view(k).map_or(1.0, |v| v.scale),
+            _ => 1.0,
+        };
+        let c = draw::element_curve_at(m, id, at, 2.0 * f64::from(crate::canvas::PICK) / scale.max(1e-9))?;
         draw::pick(&c, at, offset)
     }
 
