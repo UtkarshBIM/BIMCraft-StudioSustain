@@ -94,6 +94,7 @@ fn section_framing_refreshes_after_cad_data_changes_without_element_edits() {
         view: None,
         hidden: Default::default(),
         colors: Colors::Preserve,
+        draw_layer: Default::default(),
     }));
     let work = SectionWork::new(&m);
     let before = render::section_fit_with(&m, &work, section, 400, 300);

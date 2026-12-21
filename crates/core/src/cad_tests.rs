@@ -727,3 +727,47 @@ fn a_sheet_drawn_in_paper_space_comes_in_and_the_reply_says_so() {
     let notes = r["notes"].as_array().map(|n| n.iter().filter_map(Value::as_str).collect::<Vec<_>>()).unwrap_or_default();
     assert!(notes.iter().any(|n| n.contains("paper space")), "{r}");
 }
+
+#[test]
+fn draw_layer_puts_an_import_under_the_model_or_over_it() {
+    let mut s = Session::new();
+    // A thick wall over the drawing's south wall line: in the background, its poché covers the line.
+    run(&mut s, "wall", json!({"points": [[-1000, 0], [11000, 0]], "thickness": 600}));
+    let id = run(&mut s, "import_cad", json!({"path": file("layer", "plan.dxf", &plan()), "position": "origin"}))["id"].as_u64().unwrap();
+    assert_eq!(one(&mut s).get("draw_layer"), None, "the background, as it comes in");
+    let (level, _) = levels(&s);
+    // The red the line leaves on the wall's dark poché, inside its band: tinted, not as bright as on paper.
+    let on_wall = |s: &Session| {
+        let d = render::plan(&s.model, level, 600, 600);
+        let pm = tiny_skia::Pixmap::decode_png(&render::png(&d).unwrap()).unwrap();
+        let (x0, y0) = d.view.px(P2(1000.0, 200.0));
+        let (x1, y1) = d.view.px(P2(9000.0, -200.0));
+        let mut n = 0;
+        for y in y0 as u32..=y1 as u32 {
+            for x in x0 as u32..=x1 as u32 {
+                let c = pm.pixel(x, y).unwrap().demultiply();
+                n += usize::from(i32::from(c.red()) - i32::from(c.green()) > 30 && c.green().abs_diff(c.blue()) < 20);
+            }
+        }
+        n
+    };
+    assert_eq!(on_wall(&s), 0, "under the wall, the line is covered");
+    run(&mut s, "modify", json!({"id": id, "draw_layer": "foreground"}));
+    assert_eq!(one(&mut s)["draw_layer"], "foreground");
+    let over = on_wall(&s);
+    assert!(over > 100, "over the wall, the line shows on it: {over} pixels");
+    let d = render::plan(&s.model, level, 600, 600);
+    assert_eq!(d.pick(d.view.px(P2(5000.0, 6000.0)), 3.0), Some(id), "still picked where its lines are");
+    run(&mut s, "modify", json!({"id": id, "draw_layer": "background"}));
+    assert_eq!(on_wall(&s), 0, "back under the model");
+    // Brought in over the model; a layer that isn't one is refused.
+    let path = file("layer", "plan.dxf", &plan());
+    let front = run(&mut s, "import_cad", json!({"path": path, "name": "Over", "position": "origin", "draw_layer": "foreground"}))["id"]
+        .as_u64()
+        .unwrap();
+    let Some(crate::model::Element::CadImport(ci)) = s.model.elements.get(front) else { panic!("{front} isn't an import") };
+    assert_eq!(ci.draw_layer, crate::cad::DrawLayer::Foreground);
+    let e = fails(&mut s, "import_cad", json!({"path": path, "name": "Odd", "draw_layer": "middle"}));
+    assert!(e.contains("background") && e.contains("foreground"), "{e}");
+    assert!(s.execute("modify", &json!({"id": id, "draw_layer": "middle"})).is_err());
+}

@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::cad::{Cad, Colors};
+use crate::cad::{Cad, Colors, DrawLayer};
 use crate::cloud::Cloud;
 use crate::family::{Family, Piece};
 pub use crate::fills::FilledRegion;
@@ -617,6 +617,10 @@ fn is_origin(p: &P2) -> bool {
 
 fn is_preserve(c: &Colors) -> bool {
     *c == Colors::Preserve
+}
+
+fn is_background(l: &DrawLayer) -> bool {
+    *l == DrawLayer::Background
 }
 
 fn is_centre(l: &Location) -> bool {
@@ -1846,7 +1850,8 @@ pub struct PointCloud {
 /// A CAD drawing placed, Revit's import: the project's `cad`, its point `origin` (in its own units) on `at` on `level`, each of
 /// its units `scale` mm, turned `angle` degrees (counter-clockwise) about `at`. With a `view`, only that plan shows it (Revit's
 /// Current view only); without, every plan of its level does. `hidden` are layers it doesn't show in any view, and `colors`
-/// says how it draws its colours. It holds no `params`: phases and paint don't reach it.
+/// says how it draws its colours; `draw_layer` whether it draws under the model or over it (Revit's Draw Layer). It holds no
+/// `params`: phases and paint don't reach it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CadImport {
@@ -1864,6 +1869,8 @@ pub struct CadImport {
     pub hidden: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "is_preserve")]
     pub colors: Colors,
+    #[serde(default, skip_serializing_if = "is_background")]
+    pub draw_layer: DrawLayer,
 }
 
 /// A picture placed in a plan, as Revit's Insert > Image (and Link Image, with `path`), or a PDF's page as one, as Revit's

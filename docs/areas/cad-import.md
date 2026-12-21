@@ -71,7 +71,7 @@ middle; a stray point at a survey's origin), which centring, zooming and the ext
 A `CadImport` element places a drawing: on a `level`, in each of its plans or, with `view`, in that plan only (Revit's Current
 view only), its `origin` (in the drawing's units) on `at` (mm), at a `scale` (mm to each of its units) and turned by `angle`
 about `at`. It holds the layers it hides everywhere (`hidden`, by name) and how it colours (`colors`: preserve, invert, as on a
-dark screen, or black). `cad_place` and `cad_unplace` take a point of the drawing to the model and back. `Model::check` holds it
+dark screen, or black), and its Draw Layer (`draw_layer`: background, the default, or foreground). `cad_place` and `cad_unplace` take a point of the drawing to the model and back. `Model::check` holds it
 to a drawing the project has, a level, a view of that level, a scale within `CAD_SCALE`, the names of layers it has, and its
 bulk within `MAX_COORD` once placed (a survey's coordinates far off say to place it nearer the origin, with `position`: center).
 The engine removes a drawing nothing places after each command, and forgets the layers views hide of it; undo brings both back.
@@ -80,7 +80,7 @@ The engine removes a drawing nothing places after each command, and forgets the 
 
 - `import_cad` reads a file (`path`) or places one the project holds again (`cad`). Its units are auto (the file's, else mm),
   a unit given, or a `scale`; `position` puts its middle (center, the default) or its origin on `at`; `layers` shows those its
-  file has on (visible), all, or a list; `link` remembers the file. It returns what came in: the unit, the counts, the extents,
+  file has on (visible), all, or a list; `draw_layer` puts it under the model or over it; `link` remembers the file. It returns what came in: the unit, the counts, the extents,
   the entities far off and what was left out.
 - `cad_layers` lists an import's layers with their colours and linetypes and which are shown, and hides or shows them
   everywhere or, with `view`, in that view (its Visibility/Graphics, which `graphics` also sets with `layers`).
@@ -88,11 +88,13 @@ The engine removes a drawing nothing places after each command, and forgets the 
   file is gone, which keep what they had).
 - `cad_query` names the entity nearest a point: its layer, kind, colour and linetype (Revit's Query), and its elevation, mm, when it has one.
 - `move`, `rotate`, `copy` and `delete` take an import as any element; `mirror` is refused, since a drawing's text would read
-  backwards; `modify` changes its level, `at`, `angle`, `scale` and `colors`.
+  backwards; `modify` changes its level, `at`, `angle`, `scale`, `colors` and `draw_layer`.
 
 ## Drawing and snapping
 
-`render::cad_imports` draws a plan's imports under all the rest but its scans, as Revit draws an import in the background: each
+`render::cad_imports` draws a plan's imports under all the rest but its scans, as Revit draws an import in the background; one
+whose Draw Layer is the foreground (the Properties palette's Draw Layer row) is drawn over the model instead, with the images in
+front of it: each
 entity of a layer the import and the view show, in its colour (the view's ink when it has none or the import draws in black),
 its pen (`Cad::pen`, the entity's or its layer's line weight) and its dashes (`Cad::dash`, its linetype by `$LTSCALE`, scaled to
 the view, left solid when a dash would be under a pixel). Text is lettered with `font.rs` at its height, turned and aligned; a

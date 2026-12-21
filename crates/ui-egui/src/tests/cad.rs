@@ -210,3 +210,56 @@ fn by_shared_coordinates_puts_the_drawing_where_the_active_location_puts_it_or_a
     let l = h.state().session.model.frames().location();
     assert!((l.east - 5_000.0).abs() < 1.0 && (l.north - 3_000.0).abs() < 1.0, "{l:?}");
 }
+
+#[test]
+fn properties_put_an_import_in_the_foreground_or_the_background() {
+    use bimcraft_core::cad::DrawLayer;
+    let path = drawing("draw-layer", "plan.dxf");
+    let mut h = app(&format!("import_cad {}", json!({"path": path})));
+    let id = imports(&h)[0];
+    h.state_mut().selection = vec![id];
+    h.run();
+    assert_eq!(combo_value(&h, "Draw Layer"), "Background", "as Revit brings one in");
+    choose(&mut h, "Draw Layer", "Foreground");
+    assert_eq!(import(&h, id).draw_layer, DrawLayer::Foreground);
+    choose(&mut h, "Draw Layer", "Background");
+    assert_eq!(import(&h, id).draw_layer, DrawLayer::Background);
+}
+
+#[test]
+fn the_modify_tab_pins_and_unpins_and_select_pinned_elements_off_passes_over_a_pinned_drawing() {
+    let path = drawing("pinned", "plan.dxf");
+    let mut h = app(&format!("import_cad {}", json!({"path": path, "position": "origin"})));
+    let id = imports(&h)[0];
+    // The drawing's south wall line, in metres: a click on it selects the drawing.
+    let on_line = P2(5000.0, 0.0);
+    click(&mut h, on_line);
+    assert_eq!(h.state().selection, vec![id]);
+    press(&mut h, "Pin");
+    assert!(h.state().session.model.is_pinned(id), "the ribbon's Pin");
+    // Select Pinned Elements, in the Select panel's list: on, a pinned drawing is still picked.
+    key(&mut h, Key::Escape);
+    click(&mut h, on_line);
+    assert_eq!(h.state().selection, vec![id], "picked while Select Pinned Elements is on");
+    press(&mut h, "Unpin");
+    assert!(!h.state().session.model.is_pinned(id), "the ribbon's Unpin");
+    press(&mut h, "Pin");
+    key(&mut h, Key::Escape);
+    key(&mut h, Key::Escape);
+    assert!(h.state().selection.is_empty());
+    press(&mut h, "Select ▾");
+    assert!(h.state().select_pinned);
+    h.get_by_role_and_label(Role::CheckBox, "Select Pinned Elements").click_accesskit();
+    h.run();
+    assert!(!h.state().select_pinned, "cleared in the list");
+    key(&mut h, Key::Escape);
+    click(&mut h, on_line);
+    assert!(h.state().selection.is_empty(), "a pinned drawing is passed over");
+    // A window round it passes over it too.
+    drag(&mut h, P2(-1000.0, -1000.0), P2(11000.0, 7000.0));
+    assert!(h.state().selection.is_empty(), "nor does a window take it");
+    // Unpinned, it is picked again.
+    h.state_mut().session.execute("unpin", &json!({"ids": [id]})).unwrap();
+    click(&mut h, on_line);
+    assert_eq!(h.state().selection, vec![id]);
+}

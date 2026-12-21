@@ -1110,6 +1110,15 @@ constraints keep priority; grid snapping replaces the free-point fallback and au
 elevations snap annotation placement in their local horizontal/height coordinates. Model validation rejects invalid
 spacing, divisions, pens or rotation, and commands roll back the whole edit.
 
+## Pins and Select Pinned Elements
+
+The Modify panel has Pin (PN) and Unpin (UP) beside Delete, as Revit's: each runs `pin` or `unpin` on the selection, Pin
+enabled while something selected is not pinned and Unpin while something is (`BimApp::set_pinned`, which the right-click menu
+and the shortcuts use too). The Select panel's list, under its name's ▾, holds Select Pinned Elements (`select_pinned`, kept
+in the settings file, on by default). Off, a click or a window in a plan, a section or the 3D view passes over what is
+pinned, as a pinned CAD drawing under the model: the plan's picks and `BimApp::group_picks` leave pinned elements out, and the
+3D view lights none under the cursor.
+
 ## Placing and editing in the 3D view
 
 Door (DR) and Window (WN) work in the 3D view (`orbit/openings.rs`): the wall under the cursor takes the opening where the cursor

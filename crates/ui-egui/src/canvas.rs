@@ -2567,7 +2567,12 @@ impl BimApp {
         // In Edit Group only the group's own pick (and with Add, only what may join it).
         let scope = self.session.group_scope();
         let pick_mode = self.group_pick.filter(|_| scope.is_some());
-        let picks = |ids: &[Id], boxed: bool| crate::groups::picks(&model, ids, scope.as_ref(), pick_mode, boxed);
+        // Select Pinned Elements off: what is pinned is passed over, by a click and by a window.
+        let pinned_too = self.select_pinned;
+        let picks = |ids: &[Id], boxed: bool| {
+            let ids: Vec<Id> = ids.iter().copied().filter(|id| pinned_too || !model.is_pinned(*id)).collect();
+            crate::groups::picks(&model, &ids, scope.as_ref(), pick_mode, boxed)
+        };
         let under = match (&self.tool, local) {
             (Tool::Modify, Some(q)) if !sketching => {
                 let ranked = d.pick_all_ranked(q, PICK);

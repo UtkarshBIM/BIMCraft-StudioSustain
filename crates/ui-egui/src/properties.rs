@@ -587,6 +587,12 @@ fn rows(category: &str) -> &'static [Row] {
             ("Other", "angle", "Angle", Number),
             ("Other", "scale", "Scale", Number),
             ("Graphics", "colors", "Colors", Choice(&[("preserve", "Preserve"), ("invert", "Invert"), ("black", "Black and White")])),
+            (
+                "Graphics",
+                "draw_layer",
+                msg!("Draw Layer"),
+                Choice(&[("background", msg!("Background")), ("foreground", msg!("Foreground"))]),
+            ),
         ],
         // A picture or a PDF's page placed in a plan: its file, its size (a PDF's paper and scale too), and whether it draws in
         // front of the model.

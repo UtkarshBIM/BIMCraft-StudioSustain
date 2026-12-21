@@ -4850,14 +4850,16 @@ fn pdf_picture(d: &mut Drawing, at: &dyn Fn(&[f32; 2]) -> (f32, f32), w: u32, h:
 /// its level, in each of its plans or in this one only, of the layers the import and the view show. Each entity is drawn in its
 /// colour (the view's ink where it has none, or the import draws in black), its pen and its linetype; a solid hatch filled, a
 /// patterned one as a pale fill of its colour; text lettered at its height, turned and aligned as the drawing has it.
-fn cad_imports(d: &mut Drawing, m: &Model, key: crate::ids::Guid, level: crate::ids::Guid, look: &Look) {
+/// With `front`, those whose Draw Layer is the foreground, drawn over the model; without, the rest.
+fn cad_imports(d: &mut Drawing, m: &Model, key: crate::ids::Guid, level: crate::ids::Guid, look: &Look, front: bool) {
     use crate::dxf::{Horizontal, Shape, Vertical};
     // The view in model mm, to leave out what lies outside it.
     let (w, h) = (d.view.width as f32, d.view.height as f32);
     let view = [d.view.mm((0.0, 0.0)), d.view.mm((w, 0.0)), d.view.mm((w, h)), d.view.mm((0.0, h))];
     for (id, e) in m.rare("cadimport").into_iter().filter_map(|id| Some((id, m.elements.get(id)?))) {
         let Element::CadImport(ci) = e else { continue };
-        if ci.level != level || ci.view.is_some_and(|v| v != key) || !look.shows(id) {
+        let foreground = ci.draw_layer == crate::cad::DrawLayer::Foreground;
+        if foreground != front || ci.level != level || ci.view.is_some_and(|v| v != key) || !look.shows(id) {
             continue;
         }
         let Some(cad) = m.cads.get(&ci.cad) else { continue };
@@ -5086,7 +5088,7 @@ pub(crate) fn plan_raw(
     if !up && under_again {
         scans(&mut d, m, &range, &look);
         images(&mut d, m, key, level, &look, false);
-        cad_imports(&mut d, m, key, level, &look);
+        cad_imports(&mut d, m, key, level, &look, false);
     }
     // A ceiling plan isn't cropped: the crop region is the floor plan's.
     let crop = Crop::of(m, key).filter(|_| !up);
@@ -5819,6 +5821,7 @@ pub(crate) fn plan_raw(
     d.stage(stage::FRONT);
     if !up && under_again {
         images(&mut d, m, key, level, &look, true);
+        cad_imports(&mut d, m, key, level, &look, true);
     }
     // Drawn again, a filled region keeps the ink of the model's whole layer under it: the layer put together first.
     let region_again =

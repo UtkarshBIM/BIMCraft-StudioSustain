@@ -482,7 +482,7 @@ pub static ALL: &[Command] = &[
         "import_cad",
         ui_msg!("Import CAD"),
         &[],
-        "{path | cad, name?, level?, view?, at?: [x, y], position?, acquire?, units?, scale?, angle?, layers?, colors?, link?} brings in a \
+        "{path | cad, name?, level?, view?, at?: [x, y], position?, acquire?, units?, scale?, angle?, layers?, colors?, draw_layer?, link?} brings in a \
          DXF drawing (`path`: an ASCII DXF of any version, or a DWG, which the desktop and the command line read as DXF) or places one the project holds again (`cad`, \
          its name), as an element in every plan of `level`, or with `view` (a plan) in that view only. `units` of the drawing: \
          auto (the default: what its file says, else mm), mm, cm, m, in or ft; or `scale`, mm to each of its units. `position`: \
@@ -490,7 +490,8 @@ pub static ALL: &[Command] = &[
          shared (where its coordinates, the map's, put it by the active location, turned and scaled to match; `acquire: true` \
          first sets the location from the drawing, so its middle lands at the origin); \
          `angle` turns it about `at`, degrees. `layers`: visible (the default: those its file has on and thawed), all, or a list \
-         of those to show. `colors`: preserve (the default), invert or black. `link: true` remembers the file, so `reload_cad` \
+         of those to show. `colors`: preserve (the default), invert or black. `draw_layer`: background (the default: under the \
+         model) or foreground (over it, as Revit's Draw Layer; `modify` changes it). `link: true` remembers the file, so `reload_cad` \
          and opening the project read it again. Returns its id, the drawing's name, its unit, entities and layers, its extents \
          in the model, how many entities lie far from the rest (they're left out of its extents) and what was left out, with `notes` on what a DWG's read left out, \
          and `elevations`: how many of its lines, polylines and points have an elevation (z) and their range, mm, by layer \
@@ -12691,6 +12692,11 @@ fn import_cad(s: &mut Session, p: &Value) -> R {
         None => Colors::Preserve,
         Some(n) => Colors::from_name(&n).ok_or_else(|| bad(c, format!("`colors` is preserve, invert or black, not {n}")))?,
     };
+    let draw_layer = match string(c, p, "draw_layer")? {
+        None => crate::cad::DrawLayer::Background,
+        Some(n) => crate::cad::DrawLayer::from_name(&n)
+            .ok_or_else(|| bad(c, format!("`draw_layer` is background (under the model) or foreground (over it), not {n}")))?,
+    };
     // The unit it was read in: the one given, else its file's.
     let unit = match string(c, p, "units")?.filter(|u| u != "auto") {
         Some(u) => format!("{u} (its file says {})", dxf.unit),
@@ -12712,7 +12718,8 @@ fn import_cad(s: &mut Session, p: &Value) -> R {
     if acquired.is_some() {
         m.set_site(site);
     }
-    let id = m.insert(Element::CadImport(CadImport { cad: name.clone(), level, at, origin, scale, angle, view, hidden, colors }));
+    let id =
+        m.insert(Element::CadImport(CadImport { cad: name.clone(), level, at, origin, scale, angle, view, hidden, colors, draw_layer }));
     let extents = m.cad_box(id);
     let mut reply = json!({
         "id": id, "cad": name, "source": source, "unit": unit, "scale": scale, "entities": entities, "layers": layers,

@@ -203,9 +203,10 @@ impl BimApp {
         self.group_pick.filter(|_| self.session.editing_group().is_some())
     }
 
-    /// What a pick of `ids` takes now ([`picks`]).
+    /// What a pick of `ids` takes now ([`picks`]): with Select Pinned Elements off, nothing pinned.
     pub(crate) fn group_picks(&self, m: &Model, ids: &[Id], boxed: bool) -> Vec<Id> {
-        picks(m, ids, self.session.group_scope().as_ref(), self.group_pick(), boxed)
+        let ids: Vec<Id> = ids.iter().copied().filter(|id| self.select_pinned || !m.is_pinned(*id)).collect();
+        picks(m, &ids, self.session.group_scope().as_ref(), self.group_pick(), boxed)
     }
 
     /// Add or Remove picking: `found` joins the group or leaves it, at once. Whether a pick was taken so.

@@ -219,6 +219,8 @@ icon_names! {
     TangentArc,
     Landing,
     TreadLock,
+    Pin,
+    Unpin,
     StairFromTop,
     StairCheck,
     StairSketch,
@@ -1165,6 +1167,15 @@ pub fn outlines(icon: Icon, compact: bool) -> Vec<Outline> {
             g.closed(&[(13.0, 9.0), (21.0, 9.0), (21.0, 16.0), (13.0, 16.0)]);
             g.arc((17.0, 9.0), 2.5, 180.0, 360.0);
             g.line(&[(17.0, 12.0), (17.0, 13.5)]);
+        }
+        Icon::Pin | Icon::Unpin => {
+            // A pushpin, its head up and its point down; Unpin's crossed out.
+            g.line(&[(8.5, 3.0), (15.5, 3.0)]);
+            g.line(&[(10.0, 3.5), (10.0, 9.0), (7.0, 12.5), (17.0, 12.5), (14.0, 9.0), (14.0, 3.5)]);
+            g.line(&[(12.0, 12.5), (12.0, 21.0)]);
+            if icon == Icon::Unpin {
+                g.line(&[(4.0, 20.0), (20.0, 4.0)]);
+            }
         }
         Icon::StairFromTop => {
             // Steps, and an arrow coming down them from the top.

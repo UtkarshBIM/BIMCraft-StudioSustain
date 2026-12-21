@@ -27,6 +27,25 @@ const BULK_FROM: usize = 20;
 /// How many times the middle of a drawing's span an entity may lie beyond it before it's far from the rest.
 const FAR: f64 = 20.0;
 
+/// Where an import draws, Revit's Draw Layer: under the model (the background, as it comes in) or over it (the foreground).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DrawLayer {
+    #[default]
+    Background,
+    Foreground,
+}
+
+impl DrawLayer {
+    pub fn from_name(name: &str) -> Option<DrawLayer> {
+        Some(match name.trim().to_ascii_lowercase().as_str() {
+            "background" | "back" => DrawLayer::Background,
+            "foreground" | "front" => DrawLayer::Foreground,
+            _ => return None,
+        })
+    }
+}
+
 /// How an import's colours are drawn: as the drawing has them, inverted (light on dark becomes dark on light), or all in the
 /// view's ink.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

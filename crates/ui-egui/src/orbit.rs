@@ -2693,6 +2693,7 @@ impl BimApp {
         let marks = active.map(|v| dims3d::marks(&model, v, &cam, &look3, dims3d::SCREEN * f64::from(ppp))).unwrap_or_default();
         let dim_at = |at: Pos2| dims3d::pick(&marks, px(at), f64::from(PICK) * f64::from(ppp));
         let lit_dim = hover.filter(|_| modify && o.drag.is_none() && sketch_z.is_none() && !picking).and_then(dim_at);
+        let pinned_too = self.select_pinned;
         let hovered = hover
             .filter(|_| {
                 (modify || demolish || paint || unpaint || attaching || trimming || splitting || aligning || offsetting)
@@ -2709,7 +2710,9 @@ impl BimApp {
             .filter(|id| !trimming || model.wall(*id).is_some())
             .filter(|id| !splitting || split_target(&model, *id))
             .filter(|id| !aligning || !bimcraft_core::align::lines(&model, *id).is_empty())
-            .filter(|id| !offsetting || offset_target(&model, *id));
+            .filter(|id| !offsetting || offset_target(&model, *id))
+            // Select Pinned Elements off: Modify passes over what is pinned.
+            .filter(|id| !modify || pinned_too || !model.is_pinned(*id));
         // On the selected curtain wall under the cursor, Tab goes through its parts there; on the selected railing, through
         // its rails, posts, balusters and panels there.
         let tab = ui.input(|i| i.key_pressed(egui::Key::Tab));

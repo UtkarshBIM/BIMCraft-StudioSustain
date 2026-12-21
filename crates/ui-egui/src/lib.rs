@@ -818,6 +818,8 @@ pub struct BimApp {
     pub(crate) underlay_error: Option<String>,
     /// Global grid snapping preference, independent of view graphics and templates.
     grid_snapping: bool,
+    /// Select Pinned Elements, in the Select panel's list: off, a click or a window passes over what is pinned.
+    pub(crate) select_pinned: bool,
     /// How guides and the live drawing's aids are drawn (Manage > Snaps): the refined look, or the classic one to compare it with.
     guide_style: style::GuideStyle,
     /// Whether Save and Save As write the project zipped (File > Settings > Files, the File menu): off, plain JSON.
@@ -2097,6 +2099,7 @@ impl BimApp {
             underlay_color: None,
             underlay_error: None,
             grid_snapping: false,
+            select_pinned: true,
             guide_style: style::GuideStyle::default(),
             compressed_save: false,
             cut_fills_3d: true,
@@ -5199,6 +5202,7 @@ impl BimApp {
         fresh.scan_contrast = self.scan_contrast;
         (fresh.scan_memory_mb, fresh.scan_points) = (self.scan_memory_mb, self.scan_points);
         fresh.grid_snapping = self.grid_snapping;
+        fresh.select_pinned = self.select_pinned;
         fresh.guide_style = self.guide_style;
         fresh.compressed_save = self.compressed_save;
         fresh.cut_fills_3d = self.cut_fills_3d;
@@ -5872,6 +5876,12 @@ impl BimApp {
                 if big_button(ui, Icon::Filter, "Filter", self.selection_filter.is_some(), tip).clicked() {
                     self.open_filter();
                 }
+            }
+            // The panel's list (its name's ▾) holds Revit's selection options under its tools.
+            if ribbon::listing() {
+                ui.separator();
+                ui.checkbox(&mut self.select_pinned, t("Select Pinned Elements"))
+                    .on_hover_text(t("Off, a click or a window passes over pinned elements, such as a pinned CAD drawing"));
             }
         });
         // Edit Group's Add, Remove, Finish and Cancel, beside Select on every tab while a group is edited.
@@ -6890,6 +6900,11 @@ impl BimApp {
         let some = !self.selection.is_empty();
         // Images and PDFs alone: what they take, moving, copying, mirroring and deleting, and nothing that trims or paints.
         let images = some && self.images_selected();
+        // Pin while something selected isn't pinned, Unpin while something is.
+        let (pin, unpin) = {
+            let m = &self.session.model;
+            (self.selection.iter().any(|id| !m.is_pinned(*id)), self.selection.iter().any(|id| m.is_pinned(*id)))
+        };
         // The button lit while its tool is on (the two Mirrors told apart by how they take the axis).
         let on = |t: &Tool, other: &Tool| match (t, other) {
             (Tool::Mirror { draw: a, .. }, Tool::Mirror { draw: b, .. }) => a == b,
@@ -6980,6 +6995,8 @@ impl BimApp {
                     Some(Tool::TrimTo { boundary: None, many: true }),
                     true,
                 ),
+                (Icon::Pin, "Pin", msg!("Pin (PN): the selection stays where it is until it is unpinned"), None, pin),
+                (Icon::Unpin, "Unpin", msg!("Unpin (UP): the selection's pinned elements may move again"), None, unpin),
                 (Icon::Delete, "Delete", msg!("Delete (DE) the selection"), None, some),
             ],
         ];
@@ -7305,6 +7322,8 @@ impl BimApp {
                             if ui.add_enabled_ui(*enabled, |ui| small_button(ui, *icon, label, active, tip)).inner.clicked() {
                                 match tool {
                                     Some(t) => self.set_tool(t.clone()),
+                                    None if *label == "Pin" => self.set_pinned(true),
+                                    None if *label == "Unpin" => self.set_pinned(false),
                                     None => self.delete(),
                                 }
                             }
