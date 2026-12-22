@@ -3389,6 +3389,7 @@ impl BimApp {
         }
         p.extend(crop);
         p.extend(callout);
+        p.extend(self.connector_marks(&model, rect, &view, level));
         let lit: Vec<Id> = hovered.iter().chain(&self.selection).copied().collect();
         let outlines = self.canvas.drawing.room_outlines(&model, &lit);
         let hover_lit = usize::from(hovered.is_some());
@@ -3568,6 +3569,39 @@ impl BimApp {
     /// View `id`'s crop region over it, in `rect` through `view`: its outline, and with Modify, a
     /// grip at the middle of each edge. A drag from a grip moves that edge; on release, `crop`.
     /// What to paint over the view once it's drawn.
+    /// The pipe, duct and cable tray connectors of the components selected and, while one of those runs is drawn, of the
+    /// components in view on the level: a ring at each with a tick the way it faces, where a run starts on it.
+    pub(crate) fn connector_marks(&self, model: &Model, rect: Rect, view: &View, level: Id) -> Vec<Shape> {
+        let drawing = matches!(&self.tool, Tool::Run(c, _) if bimcraft_core::run_props::sectioned(c));
+        let mut ids: Vec<Id> = self.selection.clone();
+        if drawing && view.scale > 0.0 {
+            let reach = (f64::from(view.width.max(view.height)) / view.scale).min(200_000.0);
+            ids.extend(model.lookup().components_near(model.guid(level), P2(view.cx, view.cy), reach));
+        }
+        ids.sort_unstable();
+        ids.dedup();
+        let mut shapes = Vec::new();
+        for id in ids.into_iter().take(2000) {
+            let Some(bimcraft_core::model::Element::Component(c)) = model.elements.get(id) else { continue };
+            if model.families.get(&c.family).is_none_or(|f| !f.connectors.iter().any(|k| k.kind.sectioned())) {
+                continue;
+            }
+            for (k, at, way) in model.component_connectors(c) {
+                let Some(at) = at.filter(|_| k.kind.sectioned()) else { continue };
+                let o = pos(rect.min, view.px(P2(at[0], at[1])));
+                let ink = Stroke::new(1.5, pal().accent);
+                shapes.push(Shape::circle_filled(o, 5.0, pal().surface));
+                shapes.push(Shape::circle_stroke(o, 5.0, ink));
+                if let Some(d) = way.filter(|d| d[0].hypot(d[1]) > 0.1) {
+                    let tip = pos(rect.min, view.px(P2(at[0] + d[0], at[1] + d[1])));
+                    let v = (tip - o).normalized() * 12.0;
+                    shapes.push(Shape::line_segment([o, o + v], ink));
+                }
+            }
+        }
+        shapes
+    }
+
     pub(crate) fn crop_grips(&mut self, ui: &Ui, response: &Response, rect: Rect, view: &View, id: Id) -> Vec<Shape> {
         // A Callout's boundary is its region, edited by `callout_grips` from either of its views.
         if matches!(self.session.model.elements.get(id), Some(Element::DetailView(_))) {

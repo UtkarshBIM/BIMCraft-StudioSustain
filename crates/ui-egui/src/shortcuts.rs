@@ -3053,6 +3053,7 @@ impl BimApp {
             "Pipe Fitting" => self.set_tool(Tool::Fixture("fitting")),
             "Pipe Accessory" => self.set_tool(Tool::Fixture("accessory")),
             "Duct Fitting" => self.set_tool(Tool::Fixture("ductfitting")),
+            "Cable Tray Fitting" => self.set_tool(Tool::Fixture("cabletrayfitting")),
             "Air Terminal (HVAC)" => self.set_tool(Tool::Fixture("ductterminal")),
             "Mechanical Equipment" => self.set_tool(Tool::Fixture("mechanical")),
             "Electrical Equipment" => self.set_tool(Tool::Fixture("equipment")),

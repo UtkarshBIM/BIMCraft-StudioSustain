@@ -374,6 +374,10 @@ impl BimApp {
         if self.auto_fittings && bimcraft_core::fittings::category(category).is_some() {
             p["fittings"] = json!(true);
         }
+        if bimcraft_core::run_props::sectioned(category) {
+            // Started or ended on equipment's connector: its size and its height.
+            p["connect"] = json!(true);
+        }
         Ok(self.typed(category, p))
     }
 

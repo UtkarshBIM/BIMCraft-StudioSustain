@@ -7907,6 +7907,9 @@ impl BimApp {
             if let Some(o) = params.as_object_mut() {
                 o.remove("offset");
             }
+        } else {
+            // A fitting, an accessory or inline equipment over its kind of run goes on it, of its size.
+            params["on_run"] = json!(true);
         }
         self.place_made(params);
     }

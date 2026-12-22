@@ -903,6 +903,12 @@ impl Session {
                 // Locked and equal dimensions moved what they measure to as the command moved it.
                 if cmd.undoable {
                     crate::constraints::keep(self, &before)?;
+                    // A pipe's, a duct's or a cable tray's fittings follow what the command did to its runs.
+                    crate::fittings::follow(self, &before)?;
+                    // A fitting made again is of a family made for its size: the library gives it its id and GUID.
+                    if !self.model.library_in_step() {
+                        self.model_mut().sync_library();
+                    }
                     // A room's own floor and ceiling follow its boundary, on the levels the command changed.
                     crate::rooms::follow(self, &before)?;
                     // Tests hold that to what following every level makes.

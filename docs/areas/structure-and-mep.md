@@ -856,9 +856,39 @@ by 300. A fitting is a component of a family made for its shape and size, named 
 `Duct Transition 600 x 400 - 400 x 300`, `Cable Tray Tee 300 x 100 - 200 x 50 × 90°`), of the category Pipe Fittings, Duct
 Fittings or Cable Tray Fittings (IFC's `IfcPipeFitting`, `IfcDuctFitting`, `IfcCableCarrierFitting`), its sizes its parameters,
 and reused wherever the same one is needed. Its forms are meshes in its own axes; a fitting turning in plan stands turned (or
-mirrored, turning right), one on sloped or rising runs is tilted (`tilt`). A pipe fitting has a pipe connector at each end, so
-`network` runs through it. The runs are cut back as far as the fitting reaches, so an end joined by one meets nothing and a
+mirrored, turning right), one on sloped or rising runs is tilted (`tilt`). Each has a connector of its kind at each end (a pipe
+fitting's pipe connectors, so `network` runs through it; a duct's and a tray's with their width and height). The runs are cut back as far as the fitting reaches, so an end joined by one meets nothing and a
 second pass leaves it. What gets none says why in `notes` (too short, more than two ends at a point, a turn too sharp).
 
-A fitting is placed once: resizing or moving a run afterwards leaves it as it was, and Generate Fittings places none where the
-runs no longer meet; delete it and draw again.
+A fitting follows its runs, as Revit's do (`fittings::follow`, after every command): one at an end of a run the command
+changed (resized, raised, moved whole, its other end dragged) is made again from where its runs are now, sized from them and
+cut back to it, the same element (its id and GUID kept); one a run's end was dragged off is taken away, the runs still on it
+going on to its joint. One that can't be made again (the runs too short now) stays as it was. A fitting the command itself
+changed or removed is left as the command left it.
+
+### Run properties
+
+A pipe's, a duct's, a conduit's and a cable tray's Properties are Revit's (`run_props.rs`): Reference Level, Vertical
+Justification, its **Top**, **Middle** and **Bottom Elevation** (the middle of its section's top, centre line and bottom
+over the level, at its middle) and its **Start** and **End Middle Elevation**, **Slope** in percent (where it isn't level), and
+its **Size** with **Width** and **Height** (a round one's **Diameter**). `modify` takes each: an elevation moves the whole run up
+or down, a start or end one tilts it, a slope keeps its start and puts its end there; a size gives it a type of that size,
+one there is or one made for it (`Duct 800 x 500`), keeping its middle where it was, so its fittings follow.
+
+### Connectors to equipment
+
+A connector is a pipe's, a duct's (`size` its width and `height`, or round with none), a cable tray's (`size` and `height`),
+a conduit's or an electrical one (families.md). The starter Air Handling Unit has its supply air up out of its collar and
+its return air into its end (ducts), its chilled water supply and return and its condensate (pipes); the Fan Coil Unit the
+same; the Wall Split Unit its condensate; the Inline Duct Fan a duct in and out. A plan shows the connectors of the equipment
+selected, and of all in view while a pipe, a duct or a tray is drawn; a run's click snaps to one (an endpoint), and drawn with
+`connect: true` (the desktop always) a run started on one takes its size and height, and one ended on one goes to its height.
+
+### The fittings library
+
+Besides the automatic ones, the starter library has fittings to place by hand, each centred on its run with a connector at
+each end: ducts' Rectangular Elbow 90 and 45, Tee, Cross, Transition and End Cap, Round Elbow 90, Tee and Reducer; pipes'
+Elbow 90, Tee, Cross, Reducer, Coupling and Cap and the Gate Valve; cable trays' Horizontal Elbow 90, Tee and Cross (the
+Electrical tab's Cable Tray Fitting, TF). Placed with `component` and `on_run: true` (the desktop always), one clicked on its
+kind of run goes on its centre line, at its height, turned along it, and of its size: the family's type whose sizing
+parameters (those its connector's size and height name) are the run's, made when it has none.

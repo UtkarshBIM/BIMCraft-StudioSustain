@@ -1439,7 +1439,7 @@ fn ma_gives_the_walls_selected_after_the_first_its_type_in_one_undo_step() {
 #[test]
 fn keys_for_tools_bimcraft_lacks_are_bound_to_nothing_rather_than_to_another_tool() {
     // RL is Revit's Reload Latest and SX its Snap to Points, so PyAddins' Reload is LS and its Stop XS.
-    for keys in ["SU", "LI", "SF", "BR", "BS", "RN", "CV", "TF", "DA", "FD", "RL", "SX"] {
+    for keys in ["SU", "LI", "SF", "BR", "BS", "RN", "CV", "DA", "FD", "RL", "SX"] {
         let mut app = BimApp::new(Session::new());
         app.typed = keys.into();
         assert!(!app.shortcut(), "{keys}");

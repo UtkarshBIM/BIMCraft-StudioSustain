@@ -152,9 +152,9 @@ const FIXTURE_TOOLS: &[FixtureTool] = &[
         key: "fitting",
         context: "Modify | Place Pipe Fitting",
         letters: "PF",
-        listed: "Tee: 50",
+        listed: "Coupling: 50",
         not_listed: "WC: 400 x 650",
-        first: "Elbow 90",
+        first: "Cap",
     },
     FixtureTool {
         tab: "Plumbing",
@@ -483,6 +483,23 @@ fn revits_shortcuts_pick_the_tools_of_the_discipline_tabs() {
     }
 }
 
+/// `text` typed into Edit Type's field `label`, which the run's own Properties may have too (a pipe's Diameter): the dialog's,
+/// over them.
+fn in_dialog(h: &mut Harness<BimApp>, label: &str, text: &str) {
+    // Properties docked at the left, the dialog in the middle of the window.
+    let xs: Vec<f32> = h.query_all_by_label(label).map(|n| n.rect().min.x).collect();
+    let Some(i) = (0..xs.len()).max_by(|a, b| xs[*a].total_cmp(&xs[*b])) else { panic!("{label}") };
+    if let Some(n) = h.query_all_by_label(label).nth(i) {
+        n.focus();
+    }
+    h.run();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    if let Some(n) = h.query_all_by_label(label).nth(i) {
+        n.type_text(text);
+    }
+    h.run();
+}
+
 #[test]
 fn a_selected_run_of_the_mep_has_its_palette_and_edit_type_changes_its_round_section_and_material() {
     for c in RUN_TOOLS {
@@ -490,7 +507,22 @@ fn a_selected_run_of_the_mep_has_its_palette_and_edit_type_changes_its_round_sec
         let a = ids(&h, c.category)[0];
         click(&mut h, P2(3000.0, 1000.0));
         assert_eq!(h.state().selection, [a]);
-        for row in ["Reference Level", "Start Level Offset", "End Level Offset", "Z Justification", "System", "Length"] {
+        // A pipe, a conduit or a tray has Revit's rows: its elevations, its slope and its size; a wire its level offsets.
+        let rows: &[&str] = if bimcraft_core::run_props::sectioned(c.category) {
+            &[
+                "Reference Level",
+                "Vertical Justification",
+                "Middle Elevation",
+                "Top Elevation",
+                "Bottom Elevation",
+                "Size",
+                "System",
+                "Length",
+            ]
+        } else {
+            &["Reference Level", "Start Level Offset", "End Level Offset", "Z Justification", "System", "Length"]
+        };
+        for row in rows {
             assert!(h.query_by_label(row).is_some(), "{row}");
         }
         type_into(&mut h, "System", "Esgoto");
@@ -500,8 +532,8 @@ fn a_selected_run_of_the_mep_has_its_palette_and_edit_type_changes_its_round_sec
         // material can change.
         press(&mut h, "Edit Type");
         let (size, depth) = if c.round { ("Diameter", "Depth") } else { ("Width", "Diameter") };
-        assert!(h.query_by_label(size).is_some() && h.query_by_label(depth).is_none(), "{}", c.category);
-        type_into(&mut h, size, "63");
+        assert!(h.query_all_by_label(size).count() > 0 && h.query_by_label(depth).is_none(), "{}", c.category);
+        in_dialog(&mut h, size, "63");
         h.get_by_role_and_label(Role::ComboBox, "Material").click();
         h.run();
         press(&mut h, "Copper");
@@ -514,9 +546,9 @@ fn a_selected_run_of_the_mep_has_its_palette_and_edit_type_changes_its_round_sec
         press(&mut h, "Edit Type");
         press(&mut h, "Round");
         if c.round {
-            type_into(&mut h, "Depth", "40");
+            in_dialog(&mut h, "Depth", "40");
         } else {
-            type_into(&mut h, "Diameter", "80");
+            in_dialog(&mut h, "Diameter", "80");
         }
         press(&mut h, "OK");
         let t = h.state().session.model.types.runs[c.category][c.default_type].clone();

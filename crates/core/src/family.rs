@@ -222,12 +222,14 @@ impl Category {
                 ("cross", ".JUNCTION."),
                 ("transition", ".TRANSITION."),
                 ("coupling", ".CONNECTOR."),
+                // IFC4 has no cap: the end of the run, its exit.
+                ("cap", ".EXIT."),
             ],
             Category::DuctTerminal => {
                 &[("diffuser", ".DIFFUSER."), ("grille", ".GRILLE."), ("register", ".REGISTER."), ("louvre", ".LOUVRE.")]
             }
             Category::DuctFitting => {
-                &[("bend", ".BEND."), ("tee", ".JUNCTION."), ("transition", ".TRANSITION."), ("coupling", ".CONNECTOR.")]
+                &[("bend", ".BEND."), ("tee", ".JUNCTION."), ("transition", ".TRANSITION."), ("coupling", ".CONNECTOR."), ("cap", ".EXIT.")]
             }
             Category::CableTrayFitting => &[("bend", ".BEND."), ("tee", ".TEE."), ("cross", ".CROSS."), ("transition", ".REDUCER.")],
             Category::MechanicalEquipment => &[
@@ -861,7 +863,8 @@ pub struct Symbol {
 }
 
 /// What a connector joins: `power` carries a load, `switch` only switches one, `pipe` joins a pipe of its `domain`, `data`
-/// a data cable and `earthing` an earthing conductor.
+/// a data cable, `earthing` an earthing conductor, `duct` a duct and `cabletray` a cable tray (of its `size` across, and
+/// with a `height` a rectangular one of `size` by `height`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ConnectorKind {
@@ -871,9 +874,27 @@ pub enum ConnectorKind {
     Pipe,
     Data,
     Earthing,
+    Duct,
+    CableTray,
 }
 
 impl ConnectorKind {
+    /// Whether it joins a run with a section of its own: a pipe, a duct or a cable tray, which need a place, a direction
+    /// and a size.
+    pub fn sectioned(self) -> bool {
+        matches!(self, ConnectorKind::Pipe | ConnectorKind::Duct | ConnectorKind::CableTray)
+    }
+
+    /// The run category it joins, for one that joins a run.
+    pub fn run_category(self) -> Option<&'static str> {
+        match self {
+            ConnectorKind::Pipe => Some("pipe"),
+            ConnectorKind::Duct => Some("duct"),
+            ConnectorKind::CableTray => Some("cabletray"),
+            _ => None,
+        }
+    }
+
     /// Whether it is an electrical device's, which has a `system` and draws (or switches) a load.
     pub fn electrical(self) -> bool {
         matches!(self, ConnectorKind::Power | ConnectorKind::Switch)
@@ -971,6 +992,9 @@ pub struct Connector {
     /// Its size, mm: a pipe connector's nominal diameter, which it has.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<Expr>,
+    /// A rectangular duct's or a cable tray's height, mm, `size` being its width; none on a round one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<Expr>,
     #[serde(default = "one_pole")]
     pub poles: u8,
     /// Volts.
@@ -1012,6 +1036,8 @@ pub struct ConnectorValues {
     pub direction: Option<[f64; 3]>,
     /// mm.
     pub size: Option<f64>,
+    /// A rectangular one's height, mm.
+    pub height: Option<f64>,
     pub poles: u8,
     pub voltage: f64,
     /// The whole load, VA: the phases' sum.
@@ -2626,7 +2652,7 @@ impl Family {
             if c.classification.chars().count() > MAX_TEXT || c.name.chars().count() > MAX_TEXT {
                 return Err(format!("{who}: its name or classification is longer than {MAX_TEXT} characters"));
             }
-            let placed = c.at.iter().flatten().chain(c.direction.iter().flatten()).chain(c.size.iter());
+            let placed = c.at.iter().flatten().chain(c.direction.iter().flatten()).chain(c.size.iter()).chain(c.height.iter());
             if placed.into_iter().any(long) {
                 return Err(format!("{who}: a formula of it is longer than {MAX_FORMULA} characters"));
             }
@@ -2650,6 +2676,17 @@ impl Family {
                 if !matches!(&c.load_va, Load::One(Expr::Number(x)) if *x == 0.0) {
                     return Err(format!("{who}: only a power connector carries a load; leave `load_va` out"));
                 }
+            }
+            if c.height.is_some() && !matches!(c.kind, ConnectorKind::Duct | ConnectorKind::CableTray) {
+                return Err(format!("{who}: a `height` is a rectangular duct's or a cable tray's connector's"));
+            }
+            if matches!(c.kind, ConnectorKind::Duct | ConnectorKind::CableTray) && (c.direction.is_none() || c.size.is_none()) {
+                return Err(format!(
+                    "{who}: a duct or cable tray connector needs its `direction` (the way the run leaves it) and its `size` (its width or diameter, mm)"
+                ));
+            }
+            if c.kind == ConnectorKind::CableTray && c.height.is_none() {
+                return Err(format!("{who}: a cable tray connector needs its `height`, mm"));
             }
             if c.kind == ConnectorKind::Pipe {
                 // A fitting's or a valve's takes the domain of the pipe it joins, as its system is the pipe's.
@@ -2765,6 +2802,16 @@ impl Family {
                     Some(x)
                 }
             };
+            let height = match &c.height {
+                None => None,
+                Some(e) => {
+                    let x = number(e, &values, &mut read).map_err(|e| said("height", e))?;
+                    if x <= 0.0 || x > MAX_CONNECTOR_SIZE {
+                        return Err(format!("{who}: its height is {x} mm; it takes more than 0 and up to {MAX_CONNECTOR_SIZE}"));
+                    }
+                    Some(x)
+                }
+            };
             out.push(ConnectorValues {
                 id: c.id,
                 guid: c.guid,
@@ -2776,6 +2823,7 @@ impl Family {
                 at,
                 direction,
                 size,
+                height,
                 poles: c.poles,
                 voltage,
                 load_va: by_phase.iter().sum(),

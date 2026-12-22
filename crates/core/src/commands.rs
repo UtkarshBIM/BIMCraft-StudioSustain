@@ -1386,7 +1386,7 @@ pub static ALL: &[Command] = &[
          for a single segment, so a drain falls and a riser rises; the same point twice and two heights make one stand upright. \
          `slope` (percent, in place of `end_offset`) makes each segment fall that much along its length from where the one \
          before ended (2: 20 mm a metre; negative rises). `diameter` (mm) is its outside diameter: the project's round pipe type \
-         of that size, or one made for it. `system` names the system it belongs to (\"Água fria\", \"Esgoto\"). `fittings: true` places the fittings where its runs meet each other and the runs of its category already there, sized from them (see `fittings`)",
+         of that size, or one made for it. `system` names the system it belongs to (\"Água fria\", \"Esgoto\"). `fittings: true` places the fittings where its runs meet each other and the runs of its category already there, sized from them (see `fittings`). `connect: true`: started on a component's connector of its kind (an air handler's supply, a fixture's drain), it takes the connector's size and its height; ended on one, its last end goes to the connector's height",
         pipe,
     ),
     edit(
@@ -1397,7 +1397,7 @@ pub static ALL: &[Command] = &[
          segment of the points: its section the type's (category duct: `width` across by `depth` deep, or round, `width` the \
          diameter), its `justify` line (centre by default) `offset` mm over the level at its start (0: at the level) and \
          `end_offset` at its end (the same: level), for a single segment; the same point twice and two heights make one stand \
-         upright. `system` names the system it belongs to (\"Supply air\", \"Exhaust\"). `fittings: true` places the fittings where its runs meet each other and the runs of its category already there, sized from them (see `fittings`)",
+         upright. `system` names the system it belongs to (\"Supply air\", \"Exhaust\"). `fittings: true` places the fittings where its runs meet each other and the runs of its category already there, sized from them (see `fittings`). `connect: true`: started on a component's connector of its kind (an air handler's supply, a fixture's drain), it takes the connector's size and its height; ended on one, its last end goes to the connector's height",
         duct,
     ),
     edit(
@@ -1413,7 +1413,7 @@ pub static ALL: &[Command] = &[
         ui_msg!("Cable Tray"),
         &["CT"],
         "{points: [[x,y],…], closed?, type?, level?, offset?, end_offset?, justify?: top|centre|bottom, system?} a cable tray (eletrocalha) \
-         for each segment of the points, as `pipe` lays them: its section the type's `width` across by `depth` deep. `fittings: true` places the fittings where its runs meet each other and the runs of its category already there, sized from them (see `fittings`)",
+         for each segment of the points, as `pipe` lays them: its section the type's `width` across by `depth` deep. `fittings: true` places the fittings where its runs meet each other and the runs of its category already there, sized from them (see `fittings`). `connect: true`: started on a component's connector of its kind (an air handler's supply, a fixture's drain), it takes the connector's size and its height; ended on one, its last end goes to the connector's height",
         cable_tray,
     ),
     edit(
@@ -2733,8 +2733,11 @@ pub static ALL: &[Command] = &[
          every face; else it stands out along the face's normal (hanging from an underside), and on a wall's side `angle` \
          turns it from the face's level direction, so it turns with the wall. An \
          adaptive family's component is placed by its points (`adaptive`, else the family's test placement) and takes no `host` \
-         plane",
-        work_plane::component,
+         plane. With `on_run: true`, a fitting, an accessory or inline equipment (a family with a pipe, duct or cable tray \
+         connector) put over a run of that kind goes on the run's centre line, at its height, turned along it (`angle` more), \
+         and takes its size: a type of the family whose sizing parameters (those its connector's size and height name) are the \
+         run's, made when it has none",
+        component_cmd,
     )
     .menu("Architecture > Component"),
     edit(
@@ -5647,6 +5650,7 @@ pub fn element_json_with(m: &Model, id: Id, rooms: &crate::rooms::Rooms) -> Valu
                 extra.insert("round".into(), json!(t.round));
                 extra.insert("length".into(), json!(hundredth(g.length())));
                 extra.insert("axis".into(), json!([g.a, g.b].map(|p| p.map(hundredth))));
+                crate::run_props::extras(m, e, &mut extra);
                 if let Some(pr) = &t.profile {
                     // shortcut: a beam of no material is weighed as steel too, until materials carry a density.
                     let steel = t.material.is_empty() || t.material == m.language.word("Metal");
@@ -19642,10 +19646,32 @@ fn chain(s: &mut Session, p: &Value, category: &str) -> R {
         }
         None => p,
     };
+    // Drawn from a component's connector, it takes the connector's size and height; ended on one, its last end goes to its height.
+    let c = command_of(category);
+    let joined;
+    let (p, end_height) = if crate::run_props::sectioned(category) && flag(c, p, "connect")? {
+        let level = level_param(c, &s.model, p, "level")?;
+        let type_name = type_param(c, p, &s.model, category)?;
+        let pts = points(c, p, "points")?;
+        let (q, end) = crate::run_props::connect(s, p, category, level, &pts, &type_name);
+        joined = q;
+        (&joined, end)
+    } else {
+        (p, None)
+    };
     let made = runs_of(&s.model, p, category)?;
     let want_fittings = crate::fittings::category(category).is_some() && flag(command_of(category), p, "fittings")?;
     let m = s.model_mut();
     let ids: Vec<Id> = made.into_iter().map(|e| m.insert(e)).collect();
+    if let (Some(z), Some(&last)) = (end_height, ids.last())
+        && let Some(mut e) = s.model.elements.get(last).cloned()
+    {
+        let start = s.model.run_geom(&e).zip(e.run()).map(|(g, r)| g.a[2] - s.model.elevation(r.level));
+        if let Some(z0) = start {
+            crate::run_props::set_centres(&s.model, &mut e, z0, z);
+            s.model_mut().elements.insert(last, e);
+        }
+    }
     if !want_fittings {
         return Ok(json!({"ids": ids}));
     }
@@ -19658,6 +19684,17 @@ fn chain(s: &mut Session, p: &Value, category: &str) -> R {
         .collect();
     let placed = crate::fittings::place(s, &ids)?;
     Ok(json!({"ids": ids, "fittings": placed.fittings, "notes": placed.notes, "ends": ends}))
+}
+
+/// `component`, with `on_run` first ([`crate::fittings::on_run`]).
+fn component_cmd(s: &mut Session, p: &Value) -> R {
+    let c = "component";
+    let on = flag(c, p, "on_run")?;
+    let mut q = if on { crate::fittings::on_run(s, p).map_err(|e| bad(c, e))? } else { p.clone() };
+    if let Some(o) = q.as_object_mut() {
+        o.remove("on_run");
+    }
+    work_plane::component(s, &q)
 }
 
 fn fittings(s: &mut Session, p: &Value) -> R {
@@ -25498,6 +25535,11 @@ fn layered(
 const PLACED_BY: &[&str] = &[
     "start",
     "end",
+    "top_elevation",
+    "middle_elevation",
+    "bottom_elevation",
+    "start_middle_elevation",
+    "end_middle_elevation",
     "at",
     "point",
     "offset",
@@ -25647,8 +25689,15 @@ fn modify(s: &mut Session, p: &Value) -> R {
     if roof_mode.as_deref() == Some("all") && fields.contains_key("slopes") {
         return Err(bad(c, "give `roof_slope_mode: all` or explicit `slopes`, not both"));
     }
+    let ids = ids_param(c, &s.model, p)?;
+    // A pipe, a duct, a conduit or a cable tray given a size goes on a type of it, made first where the project has none.
+    let mut sized = BTreeMap::new();
+    for &id in &ids {
+        if let Some(t) = crate::run_props::sized_type(s, id, fields).map_err(|e| bad(c, e))? {
+            sized.insert(id, t);
+        }
+    }
     let m = &s.model;
-    let ids = ids_param(c, m, p)?;
     let mut edited = Vec::new();
     let mut rescaled = Vec::new();
     // Footings the command changes itself, and the ones that follow their wall's base as it goes up or down.
@@ -25694,6 +25743,8 @@ fn modify(s: &mut Session, p: &Value) -> R {
         for (k, val) in fields {
             let val = match k.as_str() {
                 "id" | "ids" | "roof_slope_mode" | "allow_eave_change" => continue,
+                // A run's size and heights, worked out after the rest ([`crate::run_props`]).
+                key if crate::run_props::sectioned(e.category()) && crate::run_props::is_key(key) => continue,
                 // A wall put on another of its lines: what stays where it is ([`modify`]'s notes).
                 "keep" if matches!(e, Element::Wall(_)) => match val.as_str() {
                     Some("line" | "body") => continue,
@@ -25747,7 +25798,13 @@ fn modify(s: &mut Session, p: &Value) -> R {
                 }
             }
         }
+        if let Some(t) = sized.get(&id)
+            && let Some(o) = v.as_object_mut()
+        {
+            o.insert("type".into(), json!(t));
+        }
         let mut e2 = serde_json::from_value::<Element>(v).map_err(|e| bad(c, format!("element {id}: {e}")))?;
+        crate::run_props::heights(m, &mut e2, fields).map_err(|e| bad(c, format!("{} {id}: {e}", e2.category())))?;
         // A Framing System put on another of its types takes the type's kind and rule; its contour and members stay.
         if let (Element::FramingSystem(old), Element::FramingSystem(new)) = (e, &mut e2)
             && (old.type_name != new.type_name || fields.contains_key("type"))

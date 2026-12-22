@@ -4000,6 +4000,7 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
                     at: None,
                     direction: None,
                     size: None,
+                    height: None,
                     poles: c.poles,
                     voltage: Expr::Number(c.voltage),
                     load_va,

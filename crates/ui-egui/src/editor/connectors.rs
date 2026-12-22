@@ -19,6 +19,8 @@ pub(crate) struct ConnectorText {
     /// The way it faces, out of the family; all three blank, none.
     direction: [String; 3],
     size: String,
+    /// A rectangular duct's or a cable tray's height; blank, a round one.
+    height: String,
     voltage: String,
     /// Its load in VA, or one for each pole, by commas.
     load: String,
@@ -26,8 +28,18 @@ pub(crate) struct ConnectorText {
 }
 
 /// The kinds Create > Connectors places, each with its button's name and tip.
-pub(crate) const KINDS: [(ConnectorKind, &str, &str); 5] = [
+pub(crate) const KINDS: [(ConnectorKind, &str, &str); 7] = [
     (ConnectorKind::Pipe, msg!("Pipe Connector"), msg!("Pipe Connector: where a pipe meets the family, its domain, flow and size")),
+    (
+        ConnectorKind::Duct,
+        msg!("Duct Connector"),
+        msg!("Duct Connector: where a duct meets the family, its flow and size (width and height, or a diameter)"),
+    ),
+    (
+        ConnectorKind::CableTray,
+        msg!("Cable Tray Connector"),
+        msg!("Cable Tray Connector: where a cable tray meets the family, its width and height"),
+    ),
     (ConnectorKind::Power, msg!("Power Connector"), msg!("Power Connector: what an electrical device draws, its voltage and load")),
     (ConnectorKind::Switch, msg!("Switch Connector"), msg!("Switch Connector: what a switch controls")),
     (ConnectorKind::Data, msg!("Data Connector"), msg!("Data Connector: where a data cable meets the family")),
@@ -51,6 +63,7 @@ impl ConnectorText {
             at: xyz(&c.at),
             direction: xyz(&c.direction),
             size: c.size.as_ref().map(expr_text).unwrap_or_default(),
+            height: c.height.as_ref().map(expr_text).unwrap_or_default(),
             voltage: expr_text(&c.voltage),
             load,
             power_factor: expr_text(&c.power_factor),
@@ -70,8 +83,18 @@ impl ConnectorText {
             },
             domain: (kind == ConnectorKind::Pipe && !fitting).then_some(Domain::Cold),
             at: Some([Expr::Number(0.0), Expr::Number(0.0), Expr::Number(0.0)]),
-            direction: (kind == ConnectorKind::Pipe).then_some([Expr::Number(0.0), Expr::Number(0.0), Expr::Number(-1.0)]),
-            size: (kind == ConnectorKind::Pipe).then_some(Expr::Number(15.0)),
+            direction: kind.sectioned().then_some([Expr::Number(0.0), Expr::Number(0.0), Expr::Number(-1.0)]),
+            size: match kind {
+                ConnectorKind::Pipe => Some(Expr::Number(15.0)),
+                ConnectorKind::Duct => Some(Expr::Number(400.0)),
+                ConnectorKind::CableTray => Some(Expr::Number(300.0)),
+                _ => None,
+            },
+            height: match kind {
+                ConnectorKind::Duct => Some(Expr::Number(300.0)),
+                ConnectorKind::CableTray => Some(Expr::Number(100.0)),
+                _ => None,
+            },
             poles: 1,
             voltage: Expr::Number(if kind.electrical() { 220.0 } else { 0.0 }),
             power_factor: Expr::Number(1.0),
@@ -94,6 +117,8 @@ impl ConnectorText {
             at: xyz(&self.at),
             direction: xyz(&self.direction),
             size: (!electrical && !self.size.trim().is_empty()).then(|| text_expr(&self.size)),
+            height: (matches!(self.base.kind, ConnectorKind::Duct | ConnectorKind::CableTray) && !self.height.trim().is_empty())
+                .then(|| text_expr(&self.height)),
             voltage: text_expr(&self.voltage),
             load_va: load,
             power_factor: if self.power_factor.trim().is_empty() { Expr::Number(1.0) } else { text_expr(&self.power_factor) },
@@ -119,6 +144,7 @@ fn connector_default() -> Connector {
         at: None,
         direction: None,
         size: None,
+        height: None,
         poles: 1,
         voltage: Expr::Number(0.0),
         load_va: Load::One(Expr::Number(0.0)),
@@ -149,8 +175,10 @@ pub(crate) fn connector_text(c: &Connector) -> String {
     if c.flow != Flow::Both {
         parts.push(word(json!(c.flow)));
     }
-    if let Some(e) = &c.size {
-        parts.push(format!("{} {}", t("Size"), expr_text(e)));
+    match (&c.size, &c.height) {
+        (Some(w), Some(h)) => parts.push(format!("{} {} x {}", t("Size"), expr_text(w), expr_text(h))),
+        (Some(e), None) => parts.push(format!("{} {}", t("Size"), expr_text(e))),
+        _ => {}
     }
     if let Some(p) = &c.at {
         parts.push(format!("{} {}", t("at"), xyz(p)));
@@ -230,7 +258,7 @@ pub(crate) fn connector_properties(ed: &mut FamilyEditor, ui: &mut Ui, i: usize)
         ui.end_row();
     });
     // What it carries, as Revit's connector shows it: a pipe's Mechanical rows, another's its system.
-    let carries = if kind == ConnectorKind::Pipe { msg!("Mechanical") } else { msg!("System") };
+    let carries = if kind.sectioned() { msg!("Mechanical") } else { msg!("System") };
     document::group(ui, carries, |ui| {
         ui.label(t("Kind"));
         ui.label(t(kind_name(kind)));
@@ -281,9 +309,19 @@ pub(crate) fn connector_properties(ed: &mut FamilyEditor, ui: &mut Ui, i: usize)
                 c.base.flow = f;
             }
             ui.end_row();
-            ui.label(t("Size"));
-            field(ui, format!("{} {n}", t("Connector Size")), &mut c.size, w);
-            ui.end_row();
+            if matches!(kind, ConnectorKind::Duct | ConnectorKind::CableTray) {
+                // A duct's or a tray's width and height; a round duct's diameter, its height left blank.
+                ui.label(t("Width"));
+                field(ui, format!("{} {n}", t("Connector Size")), &mut c.size, w);
+                ui.end_row();
+                ui.label(t("Height"));
+                field(ui, format!("{} {n}", t("Connector Height")), &mut c.height, w);
+                ui.end_row();
+            } else {
+                ui.label(t("Size"));
+                field(ui, format!("{} {n}", t("Connector Size")), &mut c.size, w);
+                ui.end_row();
+            }
         }
     });
     // Its place and the way it faces, in the family's axes: x along it, y to its left, z up from its base.

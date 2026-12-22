@@ -653,7 +653,17 @@ impl<'a> Scene<'a> {
                     s.lines.push((r.start, r.end, of));
                 }
                 // Its outline and symbols were added above, among the nearest; its insertion point always.
-                Element::Component(c) if c.level == level => s.points.push((c.at, Kind::Centre, of)),
+                // And where a pipe, a duct or a cable tray joins it: its connectors, which a run is drawn from.
+                Element::Component(c) if c.level == level => {
+                    s.points.push((c.at, Kind::Centre, of));
+                    if m.families.get(&c.family).is_some_and(|f| f.connectors.iter().any(|k| k.kind.sectioned())) {
+                        for (k, at, _) in m.component_connectors(c) {
+                            if let (true, Some(at)) = (k.kind.sectioned(), at) {
+                                s.points.push((P2(at[0], at[1]), Kind::Endpoint, of));
+                            }
+                        }
+                    }
+                }
                 Element::Floor(f) if f.level == level => {
                     s.points.extend(ring(&f.boundary));
                     f.openings.iter().for_each(|o| s.points.extend(ring(o)));

@@ -103,6 +103,17 @@ pub(crate) fn paint(
             ConnectorKind::Pipe => {
                 painter.circle(c, R, back, stroke);
             }
+            // A duct's: a square with its diagonals; a cable tray's: a square with a bar across.
+            ConnectorKind::Duct | ConnectorKind::CableTray => {
+                let r = Rect::from_center_size(c, vec2(2.0 * R, 2.0 * R));
+                painter.rect(r, 0.0, back, stroke, egui::StrokeKind::Middle);
+                if m.kind == ConnectorKind::Duct {
+                    painter.line_segment([r.left_top(), r.right_bottom()], stroke);
+                    painter.line_segment([r.right_top(), r.left_bottom()], stroke);
+                } else {
+                    painter.line_segment([r.left_center(), r.right_center()], stroke);
+                }
+            }
             ConnectorKind::Power | ConnectorKind::Switch | ConnectorKind::Data => {
                 let r = Rect::from_center_size(c, vec2(2.0 * R, 2.0 * R));
                 painter.rect(r, 0.0, back, stroke, egui::StrokeKind::Middle);

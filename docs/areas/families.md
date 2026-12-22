@@ -251,11 +251,11 @@ the selection go. A reference plane selected in a plan or an elevation, and Work
 marks depth tested as the project's work plane is (`view3d::PlaneMark`); a reference line selected, as a strip a few pixels wide.
 The connectors' symbols, the sketch and its padlocks are drawn over it through the `Orbit`'s camera.
 
-A family's connectors (#269) are elements of its document, as Revit's: Create > Connectors places a pipe, power, switch, data
-or earthing one at the origin, selected; the browser lists them under Connectors, and a selected one's Properties type its name,
-domain, flow, size, place and direction (numbers or formulas), and a device's poles, voltage, load, power factor and
+A family's connectors (#269) are elements of its document, as Revit's: Create > Connectors places a pipe, duct, cable tray, power, switch,
+data or earthing one at the origin, selected; the browser lists them under Connectors, and a selected one's Properties type its name,
+domain, flow, size, place and direction (numbers or formulas; a duct's or a tray's Width and Height, a round duct's none), and a device's poles, voltage, load, power factor and
 classification. Each with a place is drawn over {3D}, the plans and the elevations as a symbol the same size on screen at any
-zoom (a pipe's a circle, a power, switch or data connector's a square, an earthing one's the earthing sign) and an arrow the
+zoom (a pipe's a circle, a duct's a square with its diagonals, a tray's a square with a bar, a power, switch or data connector's a square, an earthing one's the earthing sign) and an arrow the
 way it faces (none where it faces the eye), in amber; the one under the pointer lit in the hover colour and a click selecting
 it, before what lies behind it; the selected one in the selection's (`editor/connector_marks.rs`). It is an overlay drawn
 through the view's projection alone, so it is not hidden by the forms in front of it.

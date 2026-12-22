@@ -323,6 +323,9 @@ mod room_of_tests;
 pub mod rooms;
 #[cfg(test)]
 mod run_join_tests;
+pub mod run_props;
+#[cfg(test)]
+mod run_props_tests;
 pub mod runs;
 pub mod sample;
 pub mod scale;

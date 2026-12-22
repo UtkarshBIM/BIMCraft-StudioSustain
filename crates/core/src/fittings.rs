@@ -446,45 +446,82 @@ fn cross_at(s: &mut Session, category: Category, a: Id, b: Id, t: f64, u: f64) -
     let geom = |id: Id| m.elements.get(id).and_then(|e| m.run_geom(e)).ok_or_else(|| format!("there's no run {id}"));
     let (ga, gb) = (geom(a)?, geom(b)?);
     let (la, lb) = (ga.length(), gb.length());
-    let x = mul(sub(ga.a, ga.b), -1.0 / la);
-    let y = mul(sub(gb.b, gb.a), 1.0 / lb);
+    let x = mul(sub(ga.b, ga.a), 1.0 / la);
     let at = add(ga.a, mul(x, t));
+    let before = [a, b].map(|id| s.model.elements.get(id).cloned());
+    let m = s.model_mut();
+    let rest_a = split(m, a, t / la).ok_or_else(|| format!("{a} could not be split"))?;
+    let rest_b = split(m, b, u / lb).ok_or_else(|| format!("{b} could not be split"))?;
+    crate::run_props::put_end(m, b, true, at);
+    crate::run_props::put_end(m, rest_b, false, at);
+    let pieces = [(a, true), (rest_a, false), (b, true), (rest_b, false)];
+    let found: Option<Vec<End>> = pieces.iter().map(|(id, e)| end_of(&s.model, *id, *e)).collect();
+    let made = found.ok_or_else(|| format!("{a} and {b} could not be split")).and_then(|v| match v.as_slice() {
+        [ea, eb, ec, ed] => cross_node(s, category, ea, eb, ec, ed, at),
+        _ => Err(format!("{a} and {b} could not be split")),
+    });
+    match made {
+        Ok(made) => Ok((made, rest_a)),
+        Err(why) => {
+            // Put back as they were: the parts taken away, the runs whole.
+            let m = s.model_mut();
+            m.elements.remove(rest_a);
+            m.elements.remove(rest_b);
+            for (id, e) in [a, b].into_iter().zip(before) {
+                if let Some(e) = e {
+                    m.elements.insert(id, e);
+                }
+            }
+            Err(why)
+        }
+    }
+}
+
+/// A cross at `at` where ends `a` and `b` (one run's, going on through it) and `c` and `d` (the other's) meet there: each cut
+/// back as far as the cross reaches.
+fn cross_node(s: &mut Session, category: Category, a: &End, b: &End, c: &End, d: &End, at: P3) -> Result<Id, String> {
+    let x = unit(sub(b.away, a.away)).ok_or_else(|| format!("{} and {} don't go on through each other", a.id, b.id))?;
+    let y = unit(sub(d.away, c.away)).ok_or_else(|| format!("{} and {} don't go on through each other", c.id, d.id))?;
     let angle = dot(x, y).clamp(-1.0, 1.0).acos().to_degrees();
     if !(20.0..=160.0).contains(&angle) {
-        return Err(format!("{a} and {b}: they cross at {angle:.0}°, too near along each other for a cross"));
+        return Err(format!("{} and {}: they cross at {angle:.0}°, too near along each other for a cross", a.id, c.id));
     }
-    let z = unit(cross(x, y)).ok_or_else(|| format!("{a} runs along {b}"))?;
-    let (main, br) = (ends(a, &ga)[0].section(z), ends(b, &gb)[0].section(z));
+    let z = unit(cross(x, y)).ok_or_else(|| format!("{} runs along {}", a.id, c.id))?;
+    let (main, br) = (a.section(z), c.section(z));
     let angle = (angle * 100.0).round() / 100.0;
     let half = tee_reach(&main, &br, angle).0;
     let out = tee_reach(&br, &main, angle).0;
-    if t - half < JOINT || la - t - half < JOINT || u - out < JOINT || lb - u - out < JOINT {
-        return Err(format!("{a} and {b}: too short where they cross for a cross of {}", main.label()));
+    if [a.length, b.length].iter().any(|l| l - half < JOINT) || [c.length, d.length].iter().any(|l| l - out < JOINT) {
+        return Err(format!("{} and {}: too short where they cross for a cross of {}", a.id, c.id, main.label()));
     }
     let size = if main == br { main.label() } else { format!("{} - {}", main.label(), br.label()) };
     let name = format!("{} Cross {} × {}°", word(category), size, num(angle));
     let r = angle.to_radians();
-    let (c, sn) = (r.cos(), r.sin());
+    let (co, sn) = (r.cos(), r.sin());
     let ports = [
-        ([-half, 0.0, 0.0], [-1.0, 0.0, 0.0], main.p),
-        ([half, 0.0, 0.0], [1.0, 0.0, 0.0], main.p),
-        ([-out * c, -out * sn, 0.0], [-c, -sn, 0.0], br.p),
-        ([out * c, out * sn, 0.0], [c, sn, 0.0], br.p),
+        ([-half, 0.0, 0.0], [-1.0, 0.0, 0.0], main),
+        ([half, 0.0, 0.0], [1.0, 0.0, 0.0], main),
+        ([-out * co, -out * sn, 0.0], [-co, -sn, 0.0], br),
+        ([out * co, out * sn, 0.0], [co, sn, 0.0], br),
     ];
     let sizes = sizes_of(&main, &br);
-    let mat = material(s, a);
+    let mat = material(s, a.id);
     // A duct fitting has no cross of its own kind: it is a junction, as a tee is.
     let kind = if category == Category::DuctFitting { "tee" } else { "cross" };
     family(s, &name, category, kind, cross_mesh(main, br, angle, half, out), &mat, &sizes, &ports)?;
-    let made = put(s, &name, a, at, x, z)?;
+    let made = put(s, &name, a.id, at, x, z)?;
     let m = s.model_mut();
-    let rest_a = split(m, a, t / la).ok_or_else(|| format!("{a} could not be split"))?;
-    let rest_b = split(m, b, u / lb).ok_or_else(|| format!("{b} could not be split"))?;
-    trim(m, a, true, half);
-    trim(m, rest_a, false, half);
-    trim(m, b, true, out);
-    trim(m, rest_b, false, out);
-    Ok((made, rest_a))
+    trim(m, a.id, a.at_end, half);
+    trim(m, b.id, b.at_end, half);
+    trim(m, c.id, c.at_end, out);
+    trim(m, d.id, d.at_end, out);
+    Ok(made)
+}
+
+/// Run `id`'s end (its start, or with `at_end` its end), worked out.
+fn end_of(m: &crate::model::Model, id: Id, at_end: bool) -> Option<End> {
+    let g = m.elements.get(id).and_then(|e| m.run_geom(e))?;
+    (g.length() > JOINT).then(|| ends(id, &g)[usize::from(at_end)])
 }
 
 /// A cross in its own axes: its main along x from `-half` to `half`, of section `main`, and its other run through the origin
@@ -534,7 +571,7 @@ fn family(
     tris: Vec<[P3; 3]>,
     material: &str,
     sizes: &[(&str, f64)],
-    ports: &[(P3, P3, f64)],
+    ports: &[(P3, P3, Section)],
 ) -> Result<(), String> {
     if s.model.families.contains_key(name) {
         return Ok(());
@@ -543,14 +580,16 @@ fn family(
     let tris: Vec<[P3; 3]> = tris.into_iter().map(|t| t.map(r)).collect();
     let word = |w: &str| s.model.language.word(w).to_string();
     let parameters: Vec<Value> = sizes.iter().map(|(n, v)| json!({"name": word(n), "value": (v * 100.0).round() / 100.0})).collect();
-    let connectors: Vec<Value> = if category == Category::PipeFitting {
-        ports
-            .iter()
-            .map(|(at, way, size)| json!({"kind": "pipe", "at": r(*at), "direction": r(*way), "size": (size * 100.0).round() / 100.0}))
-            .collect()
-    } else {
-        Vec::new()
-    };
+    let h = |x: f64| (x * 100.0).round() / 100.0;
+    let connectors: Vec<Value> = ports
+        .iter()
+        .map(|(at, way, sec)| match category {
+            Category::PipeFitting => json!({"kind": "pipe", "at": r(*at), "direction": r(*way), "size": h(sec.p)}),
+            Category::DuctFitting if sec.round => json!({"kind": "duct", "at": r(*at), "direction": r(*way), "size": h(sec.p)}),
+            Category::DuctFitting => json!({"kind": "duct", "at": r(*at), "direction": r(*way), "size": h(sec.p), "height": h(sec.q)}),
+            _ => json!({"kind": "cabletray", "at": r(*at), "direction": r(*way), "size": h(sec.p), "height": h(sec.q)}),
+        })
+        .collect();
     let mut f: Family = serde_json::from_value(json!({
         "category": category,
         "kind": kind,
@@ -622,7 +661,7 @@ fn joint(s: &mut Session, category: Category, from: &End, to: &End) -> Result<Op
             return Err(format!("{} and {}: too short for a transition from {} to {}", from.id, to.id, a.label(), bs.label()));
         }
         let name = format!("{} Transition {} - {}", word(category), a.label(), bs.label());
-        let ports = [([-length / 2.0, 0.0, 0.0], [-1.0, 0.0, 0.0], a.p), ([length / 2.0, 0.0, 0.0], [1.0, 0.0, 0.0], bs.p)];
+        let ports = [([-length / 2.0, 0.0, 0.0], [-1.0, 0.0, 0.0], a), ([length / 2.0, 0.0, 0.0], [1.0, 0.0, 0.0], bs)];
         let sizes = sizes_of(&a, &bs);
         let mat = material(s, from.id);
         family(s, &name, category, "transition", transition(a, bs, length), &mat, &sizes, &ports)?;
@@ -651,7 +690,7 @@ fn joint(s: &mut Session, category: Category, from: &End, to: &End) -> Result<Op
     let size = if a == bs { a.label() } else { format!("{} - {}", a.label(), bs.label()) };
     let name = format!("{} Elbow {} × {}° R{}", word(category), size, num(turn), num(r));
     let th = turn.to_radians();
-    let ports = [([-t, 0.0, 0.0], [-1.0, 0.0, 0.0], a.p), ([t * th.cos(), t * th.sin(), 0.0], [th.cos(), th.sin(), 0.0], bs.p)];
+    let ports = [([-t, 0.0, 0.0], [-1.0, 0.0, 0.0], a), ([t * th.cos(), t * th.sin(), 0.0], [th.cos(), th.sin(), 0.0], bs)];
     let sizes = sizes_of(&a, &bs);
     let mat = material(s, from.id);
     family(s, &name, category, "bend", elbow(a, bs, turn, r), &mat, &sizes, &ports)?;
@@ -680,40 +719,386 @@ fn branch(s: &mut Session, category: Category, host: Id, along: f64, me: &End) -
     let l = g.length();
     let x = mul(sub(g.b, g.a), 1.0 / l);
     let at = add(g.a, mul(x, along));
-    let b = me.away;
-    let angle = dot(x, b).clamp(-1.0, 1.0).acos().to_degrees();
+    let angle = dot(x, me.away).clamp(-1.0, 1.0).acos().to_degrees();
     if !(20.0..=160.0).contains(&angle) {
         return Err(format!("{}: it meets {host} at {angle:.0}°, too near along it for a tee", me.id));
     }
-    let z = unit(cross(x, b)).ok_or_else(|| format!("{}: it runs along {host}", me.id))?;
-    let main_end = ends(host, &g)[0];
-    let (main, br) = (main_end.section(z), me.section(z));
-    let angle = (angle * 100.0).round() / 100.0;
-    let (half, out) = tee_reach(&main, &br, angle);
-    if along - half < JOINT || l - along - half < JOINT || out > SHARE * me.length + len(sub(me.point, at)) {
-        return Err(format!("{}: too short where it meets {host} for a tee of {}", me.id, main.label()));
-    }
-    let size = if main == br { main.label() } else { format!("{} - {}", main.label(), br.label()) };
-    let name = format!("{} Tee {} × {}°", word(category), size, num(angle));
-    let a = angle.to_radians();
-    let ports = [
-        ([-half, 0.0, 0.0], [-1.0, 0.0, 0.0], main.p),
-        ([half, 0.0, 0.0], [1.0, 0.0, 0.0], main.p),
-        ([out * a.cos(), out * a.sin(), 0.0], [a.cos(), a.sin(), 0.0], br.p),
-    ];
-    let sizes = sizes_of(&main, &br);
-    let mat = material(s, host);
-    family(s, &name, category, "tee", tee(main, br, angle, half, out), &mat, &sizes, &ports)?;
-    let made = put(s, &name, host, at, x, z)?;
+    let before = [host, me.id].map(|id| s.model.elements.get(id).cloned());
     let m = s.model_mut();
-    let Some(rest) = split(m, host, along / l) else { return Ok(made) };
-    trim(m, host, true, half);
-    trim(m, rest, false, half);
-    // The branch's end brought onto the host's centre line, then cut back.
-    if let Some(r) = m.elements.get_mut(me.id).and_then(Element::run_mut) {
-        let p = P2(at[0], at[1]);
-        if me.at_end { r.end = p } else { r.start = p }
+    let rest = split(m, host, along / l).ok_or_else(|| format!("{host} could not be split"))?;
+    // The branch's end brought onto the host's centre line.
+    crate::run_props::put_end(m, me.id, me.at_end, at);
+    let found = (end_of(&s.model, host, true), end_of(&s.model, rest, false), end_of(&s.model, me.id, me.at_end));
+    let made = match found {
+        (Some(a), Some(b), Some(br)) => tee_node(s, category, &a, &b, &br, at),
+        _ => Err(format!("{}: too short where it meets {host} for a tee", me.id)),
+    };
+    made.inspect_err(|_| {
+        let m = s.model_mut();
+        m.elements.remove(rest);
+        for (id, e) in [host, me.id].into_iter().zip(before) {
+            if let Some(e) = e {
+                m.elements.insert(id, e);
+            }
+        }
+    })
+}
+
+/// A tee at `at` where ends `a` and `b` (the main, going on through it) and `br` (the branch) meet there: each cut back as far
+/// as the tee reaches.
+fn tee_node(s: &mut Session, category: Category, a: &End, b: &End, br: &End, at: P3) -> Result<Id, String> {
+    let x = unit(sub(b.away, a.away)).ok_or_else(|| format!("{} and {} don't go on through each other", a.id, b.id))?;
+    let angle = dot(x, br.away).clamp(-1.0, 1.0).acos().to_degrees();
+    if !(20.0..=160.0).contains(&angle) {
+        return Err(format!("{}: it meets {} at {angle:.0}°, too near along it for a tee", br.id, a.id));
     }
-    trim(m, me.id, me.at_end, out);
+    let z = unit(cross(x, br.away)).ok_or_else(|| format!("{}: it runs along {}", br.id, a.id))?;
+    let (main, bs) = (a.section(z), br.section(z));
+    let angle = (angle * 100.0).round() / 100.0;
+    let (half, out) = tee_reach(&main, &bs, angle);
+    if a.length - half < JOINT || b.length - half < JOINT || out > SHARE * 2.0 * br.length {
+        return Err(format!("{}: too short where it meets {} for a tee of {}", br.id, a.id, main.label()));
+    }
+    let size = if main == bs { main.label() } else { format!("{} - {}", main.label(), bs.label()) };
+    let name = format!("{} Tee {} × {}°", word(category), size, num(angle));
+    let r = angle.to_radians();
+    let ports = [
+        ([-half, 0.0, 0.0], [-1.0, 0.0, 0.0], main),
+        ([half, 0.0, 0.0], [1.0, 0.0, 0.0], main),
+        ([out * r.cos(), out * r.sin(), 0.0], [r.cos(), r.sin(), 0.0], bs),
+    ];
+    let sizes = sizes_of(&main, &bs);
+    let mat = material(s, a.id);
+    family(s, &name, category, "tee", tee(main, bs, angle, half, out), &mat, &sizes, &ports)?;
+    let made = put(s, &name, a.id, at, x, z)?;
+    let m = s.model_mut();
+    trim(m, a.id, a.at_end, half);
+    trim(m, b.id, b.at_end, half);
+    trim(m, br.id, br.at_end, out);
     Ok(made)
+}
+
+/// Whether family `name` is a fitting this module made: `Pipe Elbow …`, `Duct Transition …`, `Cable Tray Tee …`, `… Cross …`.
+pub fn made_here(name: &str) -> bool {
+    ["Pipe ", "Duct ", "Cable Tray "]
+        .iter()
+        .filter_map(|w| name.strip_prefix(w))
+        .any(|rest| ["Elbow ", "Transition ", "Tee ", "Cross "].iter().any(|k| rest.starts_with(k)))
+}
+
+/// How far from a fitting's insertion point its ends may be, mm: past the biggest one's reach.
+const FITTING_REACH: f64 = 20000.0;
+
+/// The fittings made here, on `level`, with a connector at `p` (within a millimetre), in `m`.
+fn fittings_at(m: &crate::model::Model, level: crate::ids::Guid, p: P3) -> Vec<Id> {
+    m.lookup()
+        .components_near(level, P2(p[0], p[1]), FITTING_REACH)
+        .into_iter()
+        .filter(|id| {
+            let Some(Element::Component(c)) = m.elements.get(*id) else { return false };
+            made_here(&c.family) && m.component_connectors(c).iter().any(|(_, at, _)| at.is_some_and(|q| len(sub(q, p)) <= JOINT))
+        })
+        .collect()
+}
+
+/// The runs' fittings following what the command did to them, as Revit's do: a fitting at an end of a run the command changed
+/// (resized, moved, turned, its other end dragged) is made again from where its runs are now, the same element, sized from
+/// them; one whose run's end was dragged off it is taken away, the runs it joined that stayed going on to where it was.
+pub(crate) fn follow(s: &mut Session, before: &crate::model::Model) -> Result<(), String> {
+    // The elements the command changed, also when it changed the library (a run resized to a type made for it).
+    let crate::ids::Changed::Ids(changed) = s.model.elements.changed_since(&before.elements) else { return Ok(()) };
+    let mut fits = std::collections::BTreeSet::new();
+    for id in &changed {
+        let Some(old) = before.elements.get(*id) else { continue };
+        if category(old.category()).is_none() || s.model.elements.get(*id) == Some(old) {
+            continue;
+        }
+        let (Some(g), Some(r)) = (before.run_geom(old), old.run()) else { continue };
+        for p in [g.a, g.b] {
+            fits.extend(fittings_at(before, r.level, p));
+        }
+    }
+    for f in fits {
+        // One the command changed or took away itself is as the command left it.
+        if s.model.elements.get(f) == before.elements.get(f) {
+            refit(s, before, f);
+        }
+    }
+    Ok(())
+}
+
+/// Fitting `f` made again from where the runs it joined in `before` are now ([`follow`]).
+fn refit(s: &mut Session, before: &crate::model::Model, f: Id) {
+    let Some(Element::Component(c)) = before.elements.get(f) else { return };
+    let Some(fc) = before.families.get(&c.family).map(|fam| fam.category) else { return };
+    let run_category = match fc {
+        Category::PipeFitting => "pipe",
+        Category::DuctFitting => "duct",
+        Category::CableTrayFitting => "cabletray",
+        _ => return,
+    };
+    let ports: Vec<P3> = before.component_connectors(c).into_iter().filter_map(|(_, at, _)| at).collect();
+    // The run end at each port, as it was.
+    let mut joined: Vec<(Id, bool, P3)> = Vec::new();
+    for port in &ports {
+        let found = runs(before, run_category, *port)
+            .into_iter()
+            .flat_map(|(id, g)| ends(id, &g))
+            .find(|e| len(sub(e.point, *port)) <= JOINT && !joined.iter().any(|(j, at_end, _)| *j == e.id && *at_end == e.at_end));
+        if let Some(e) = found {
+            joined.push((e.id, e.at_end, *port));
+        }
+    }
+    if joined.len() < 2 {
+        return;
+    }
+    // Where each is now: the same end where it was, or another run's end there (a run split), or the run moved whole with it.
+    let mut now: Vec<(Id, bool)> = Vec::new();
+    let mut gone = false;
+    for (id, at_end, port) in &joined {
+        let here = |m: &crate::model::Model, id: Id, at_end: bool| end_of(m, id, at_end).is_some_and(|e| len(sub(e.point, *port)) <= JOINT);
+        if here(&s.model, *id, *at_end) {
+            now.push((*id, *at_end));
+            continue;
+        }
+        let other = runs(&s.model, run_category, *port)
+            .into_iter()
+            .flat_map(|(id, g)| ends(id, &g))
+            .find(|e| len(sub(e.point, *port)) <= JOINT && !now.contains(&(e.id, e.at_end)));
+        if let Some(e) = other {
+            now.push((e.id, e.at_end));
+            continue;
+        }
+        let (Some(old), Some(new)) = (end_of(before, *id, *at_end), end_of(&s.model, *id, *at_end)) else {
+            // The run is gone: the fitting stays, its end open.
+            return;
+        };
+        let (old_far, new_far) = (end_of(before, *id, !*at_end), end_of(&s.model, *id, !*at_end));
+        let whole = old_far.zip(new_far).is_some_and(|(a, b)| len(sub(sub(b.point, a.point), sub(new.point, old.point))) <= JOINT);
+        if whole {
+            now.push((*id, *at_end));
+        } else {
+            gone = true;
+        }
+    }
+    let centre = [c.at.0, c.at.1, before.elevation(c.level) + c.offset];
+    if gone {
+        // Dragged off it: the fitting goes, and the runs still on it go on to where its joint was.
+        let m = s.model_mut();
+        m.elements.remove(f);
+        for (id, at_end) in now {
+            crate::run_props::put_end(m, id, at_end, centre);
+        }
+        return;
+    }
+    let ends_now: Option<Vec<End>> = now.iter().map(|(id, at_end)| end_of(&s.model, *id, *at_end)).collect();
+    let Some(ends_now) = ends_now else { return };
+    let Some((order, at)) = node(&ends_now, c) else { return };
+    // Tried on a copy of the runs: kept only if the fitting can be made.
+    let kept: Vec<(Id, Option<Element>)> = now.iter().map(|(id, _)| (*id, s.model.elements.get(*id).cloned())).collect();
+    {
+        let m = s.model_mut();
+        for (id, at_end) in &now {
+            crate::run_props::put_end(m, *id, *at_end, at);
+        }
+    }
+    let placed: Option<Vec<End>> = order.iter().map(|&i| now.get(i).and_then(|(id, at_end)| end_of(&s.model, *id, *at_end))).collect();
+    let made = match placed.as_deref() {
+        Some([a, b]) => joint(s, fc, a, b),
+        Some([a, b, br]) => tee_node(s, fc, a, b, br, at).map(Some),
+        Some([a, b, x, y]) => cross_node(s, fc, a, b, x, y, at).map(Some),
+        _ => Err(String::new()),
+    };
+    let m = s.model_mut();
+    match made {
+        Ok(Some(new)) => {
+            // The same fitting, made again: it keeps its id and GUID.
+            if let Some(e) = m.elements.remove(new) {
+                m.elements.insert(f, e);
+            }
+        }
+        // They go straight on in one size now: no fitting.
+        Ok(None) => {
+            m.elements.remove(f);
+        }
+        Err(_) => {
+            for (id, e) in kept {
+                if let Some(e) = e {
+                    m.elements.insert(id, e);
+                }
+            }
+        }
+    }
+}
+
+/// Where ends `e` meet now and in what order a fitting takes them, as fitting `c` took them: two, the one it came from first;
+/// three, the main's two (the one it came from first) then the branch; four, one run's two then the other's. None where their
+/// lines don't meet.
+fn node(e: &[End], c: &Component) -> Option<(Vec<usize>, P3)> {
+    let x = match c.tilt {
+        Some([x, _]) => x,
+        None => {
+            let a = c.angle.to_radians();
+            [a.cos(), a.sin(), 0.0]
+        }
+    };
+    // The end it came from: the one leaving most against its x.
+    let first = |idx: &[usize]| idx.iter().copied().min_by(|i, j| dot(e[*i].away, x).total_cmp(&dot(e[*j].away, x)));
+    let opposite = |i: usize, among: &[usize]| {
+        among.iter().copied().filter(|j| *j != i).min_by(|p, q| dot(e[i].away, e[*p].away).total_cmp(&dot(e[i].away, e[*q].away)))
+    };
+    let all: Vec<usize> = (0..e.len()).collect();
+    let order = match e.len() {
+        2 => {
+            let a = first(&all)?;
+            vec![a, 1 - a]
+        }
+        3 => {
+            // The main: the two most nearly opposite.
+            let (i, j) = [(0, 1), (0, 2), (1, 2)]
+                .into_iter()
+                .min_by(|p, q| dot(e[p.0].away, e[p.1].away).total_cmp(&dot(e[q.0].away, e[q.1].away)))?;
+            let a = first(&[i, j])?;
+            let b = if a == i { j } else { i };
+            vec![a, b, 3 - i - j]
+        }
+        4 => {
+            let a = first(&all)?;
+            let b = opposite(a, &all)?;
+            let rest: Vec<usize> = all.iter().copied().filter(|k| *k != a && *k != b).collect();
+            let (c0, c1) = (*rest.first()?, *rest.get(1)?);
+            vec![a, b, c0, c1]
+        }
+        _ => return None,
+    };
+    // Where they meet: where the lines of the first and of the last cross; two going straight on, half way between their ends.
+    let (p, q) = (&e[order[0]], &e[order[order.len() - 1]]);
+    let (dp, dq) = (mul(p.away, -1.0), mul(q.away, -1.0));
+    let w = sub(p.point, q.point);
+    let (cc, d1, d2) = (dot(dp, dq), dot(dp, w), dot(dq, w));
+    let den = 1.0 - cc * cc;
+    if den < 1e-6 {
+        // Parallel: straight on, the two lines one.
+        let off = sub(w, mul(dq, dot(w, dq)));
+        return (len(off) <= JOINT).then(|| (order, mul(add(p.point, q.point), 0.5)));
+    }
+    let t = (cc * d2 - d1) / den;
+    let u = (d2 - cc * d1) / den;
+    let (a, b) = (add(p.point, mul(dp, t)), add(q.point, mul(dq, u)));
+    if len(sub(a, b)) > JOINT {
+        return None;
+    }
+    // The others meet there too.
+    let at = mul(add(a, b), 0.5);
+    let on_line = |k: &End| {
+        let v = sub(at, k.point);
+        len(sub(v, mul(k.away, dot(v, k.away)))) <= JOINT.max(1.0)
+    };
+    order.iter().all(|i| on_line(&e[*i])).then_some((order, at))
+}
+
+/// A pipe's, a duct's or a cable tray's fitting, accessory or inline equipment placed by hand (`component` with `on_run`) where
+/// its kind of run is under `at`: on that run's centre line, at its height, turned along it (and `angle` more), and of its
+/// size, a type of the family whose sizing parameters (the ones its connector's size and height name) are the run's, made
+/// after the type asked for when the family has none. Params as they were where no run is there.
+pub fn on_run(s: &mut Session, p: &Value) -> Result<Value, String> {
+    use crate::family::Expr;
+    let mut out = p.clone();
+    if let Some(o) = out.as_object_mut() {
+        o.remove("on_run");
+    }
+    let m = &s.model;
+    let Some(name) = p.get("family").and_then(Value::as_str) else { return Ok(out) };
+    let Some(fam) = m.families.get(name) else { return Ok(out) };
+    let Some(k) = fam.connectors.iter().find(|k| k.kind.sectioned()) else { return Ok(out) };
+    let Some(run_category) = k.kind.run_category() else { return Ok(out) };
+    let at = p.get("at").and_then(Value::as_array).and_then(|a| Some(P2(a.first()?.as_f64()?, a.get(1)?.as_f64()?)));
+    let Some(at) = at.filter(|q| q.0.is_finite() && q.1.is_finite()) else { return Ok(out) };
+    let big = crate::model::MAX_COORD;
+    // The run under it: the nearest whose section it is in.
+    let mut best: Option<(f64, Id, crate::runs::Geom, f64)> = None;
+    for id in crate::walls::RunsNear::new(m).runs_near(at, -big, big) {
+        let Some(e) = m.elements.get(id).filter(|e| e.category() == run_category) else { continue };
+        let Some(g) = m.run_geom(e) else { continue };
+        let (a, b) = (P2(g.a[0], g.a[1]), P2(g.b[0], g.b[1]));
+        let l2 = (b.0 - a.0).powi(2) + (b.1 - a.1).powi(2);
+        if l2 < 1.0 {
+            continue;
+        }
+        let t = (((at.0 - a.0) * (b.0 - a.0) + (at.1 - a.1) * (b.1 - a.1)) / l2).clamp(0.0, 1.0);
+        let d = P2(a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t).dist(at);
+        if d <= g.width / 2.0 + JOINT && best.as_ref().is_none_or(|(bd, ..)| d < *bd) {
+            best = Some((d, id, g, t));
+        }
+    }
+    let Some((_, rid, g, t)) = best else { return Ok(out) };
+    let Some(level) = m.elements.get(rid).and_then(Element::run).map(|r| r.level) else { return Ok(out) };
+    let foot = add(g.a, mul(sub(g.b, g.a), t));
+    let h = |x: f64| (x * 100.0).round() / 100.0 + 0.0;
+    out["at"] = json!([h(foot[0]), h(foot[1])]);
+    if let Some(l) = m.elements.id(level) {
+        out["level"] = json!(l);
+    }
+    out["offset"] = json!(h(foot[2] - m.elevation(level)));
+    let along = (g.b[1] - g.a[1]).atan2(g.b[0] - g.a[0]).to_degrees();
+    let turn = p.get("angle").and_then(Value::as_f64).filter(|x| x.is_finite()).unwrap_or(0.0);
+    out["angle"] = json!(h(crate::model::normalize_angle(along + turn)));
+    // Its size: the parameters its connector's size and height are, set to the run's.
+    let named = |e: &Option<Expr>| match e {
+        Some(Expr::Formula(f)) => fam.parameters.iter().find(|q| q.name == f.trim()),
+        _ => None,
+    };
+    let want: Vec<(&crate::family::Parameter, f64)> = match (named(&k.size), named(&k.height)) {
+        (Some(w), Some(d)) if !g.round => vec![(w, g.width), (w, g.width), (d, g.depth)],
+        (Some(w), None) if g.round => vec![(w, g.width)],
+        _ => Vec::new(),
+    };
+    if want.is_empty() {
+        return Ok(out);
+    }
+    let mut instance = serde_json::Map::new();
+    let mut by_type: Vec<(String, f64)> = Vec::new();
+    for (q, v) in want {
+        if q.instance {
+            instance.insert(q.name.clone(), json!(h(v)));
+        } else if !by_type.iter().any(|(n, _)| *n == q.name) {
+            by_type.push((q.name.clone(), h(v)));
+        }
+    }
+    if !instance.is_empty() {
+        let mut params = out.get("params").and_then(Value::as_object).cloned().unwrap_or_default();
+        params.extend(instance);
+        out["params"] = Value::Object(params);
+    }
+    if by_type.is_empty() {
+        return Ok(out);
+    }
+    let default_of = |n: &str| fam.parameters.iter().find(|q| q.name == n).and_then(|q| q.value.as_f64());
+    let value_in = |values: &BTreeMap<String, Value>, n: &str| values.get(n).and_then(Value::as_f64).or_else(|| default_of(n));
+    let fits = |values: &BTreeMap<String, Value>| by_type.iter().all(|(n, v)| value_in(values, n).is_some_and(|x| (x - v).abs() < 0.01));
+    if let Some((t, _)) = fam.types.iter().find(|(_, values)| fits(values)) {
+        out["type"] = json!(t);
+        return Ok(out);
+    }
+    if fam.types.len() >= crate::family::MAX_TYPES {
+        return Ok(out);
+    }
+    let asked = p.get("type").and_then(Value::as_str).filter(|t| fam.types.contains_key(*t));
+    let mut values =
+        asked.or_else(|| fam.types.keys().next().map(String::as_str)).and_then(|t| fam.types.get(t)).cloned().unwrap_or_default();
+    for (n, v) in &by_type {
+        values.insert(n.clone(), json!(v));
+    }
+    let label = if g.round { format!("Ø{}", num(g.width)) } else { format!("{} x {}", num(g.width), num(g.depth)) };
+    let mut type_name = label.clone();
+    let mut n = 2;
+    while fam.types.contains_key(&type_name) {
+        type_name = format!("{label} ({n})");
+        n += 1;
+    }
+    if let Some(f) = s.model_mut().families.get_mut(name) {
+        f.types.insert(type_name.clone(), values);
+    }
+    out["type"] = json!(type_name);
+    Ok(out)
 }

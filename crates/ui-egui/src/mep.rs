@@ -41,7 +41,9 @@ pub(crate) const FIXTURES: &[FixtureTool] = &[
         letters: "PF",
         label: msg!("Pipe Fitting"),
         title: msg!("Place Pipe Fitting"),
-        tip: msg!("Pipe Fitting (PF): an elbow or a tee, where you click on a pipe's height; Space turns it"),
+        tip: msg!(
+            "Pipe Fitting (PF): an elbow, a tee, a cross, a reducer, a coupling or a cap; clicked on a pipe, it goes on it at its height and of its size; Space turns it"
+        ),
         icon: Icon::Fitting,
     },
     FixtureTool {
@@ -50,7 +52,7 @@ pub(crate) const FIXTURES: &[FixtureTool] = &[
         letters: "PA",
         label: msg!("Pipe Accessory"),
         title: msg!("Place Pipe Accessory"),
-        tip: msg!("Pipe Accessory (PA): a valve, where you click on a pipe's height; Space turns it"),
+        tip: msg!("Pipe Accessory (PA): a valve; clicked on a pipe, it goes on it at its height and of its size; Space turns it"),
         icon: Icon::Accessory,
     },
     FixtureTool {
@@ -68,8 +70,21 @@ pub(crate) const FIXTURES: &[FixtureTool] = &[
         letters: "DF",
         label: msg!("Duct Fitting"),
         title: msg!("Place Duct Fitting"),
-        tip: msg!("Duct Fitting (DF): an elbow, where you click on a duct's height; Space turns it"),
+        tip: msg!(
+            "Duct Fitting (DF): an elbow, a tee, a cross, a transition, an end cap, rectangular or round; clicked on a duct, it goes on it at its height and of its size; Space turns it"
+        ),
         icon: Icon::DuctFitting,
+    },
+    FixtureTool {
+        key: "cabletrayfitting",
+        kinds: &[Category::CableTrayFitting],
+        letters: "TF",
+        label: msg!("Cable Tray Fitting"),
+        title: msg!("Place Cable Tray Fitting"),
+        tip: msg!(
+            "Cable Tray Fitting (TF): an elbow, a tee or a cross; clicked on a tray, it goes on it at its height and of its size; Space turns it"
+        ),
+        icon: Icon::CableTray,
     },
     FixtureTool {
         key: "mechanical",
@@ -258,7 +273,7 @@ impl BimApp {
                 msg!("Wire (EW): click its start and its end; a chain of clicks makes a wire for each step"),
                 Tool::Run("wire", None),
             );
-            self.buttons(ui, &[conduit, tray, wire]);
+            self.buttons(ui, &[conduit, tray, Self::fixture_button("cabletrayfitting"), wire]);
         });
     }
 

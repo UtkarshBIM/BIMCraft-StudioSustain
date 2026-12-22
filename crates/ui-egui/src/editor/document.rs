@@ -1371,7 +1371,12 @@ impl BimApp {
         }
         // A connector selected (#269): its own rows, as Revit's Connector Element shows them.
         if let Some(i) = ed.selected_connector() {
-            let icon = if ed.connectors[i].kind() == bimcraft_core::family::ConnectorKind::Pipe { Icon::Pipe } else { Icon::Device };
+            let icon = match ed.connectors[i].kind() {
+                bimcraft_core::family::ConnectorKind::Pipe => Icon::Pipe,
+                bimcraft_core::family::ConnectorKind::Duct => Icon::Duct,
+                bimcraft_core::family::ConnectorKind::CableTray => Icon::CableTray,
+                _ => Icon::Device,
+            };
             selector(ui, icon, t(super::connectors::kind_name(ed.connectors[i].kind())));
             ui.add_space(6.0);
             super::connectors::connector_properties(&mut ed, ui, i);
@@ -2719,10 +2724,11 @@ fn on_pane(cam: bimcraft_core::view3d::Camera, size: [u32; 2], pane: Rect) -> im
     }
 }
 
-/// Create > Connectors: one Connector button whose list places a pipe, power, switch, data or earthing connector.
+/// Create > Connectors: one Connector button whose list places a pipe, duct, cable tray, power, switch, data or earthing
+/// connector.
 fn connectors_panel(ui: &mut Ui, ed: &mut FamilyEditor) {
     ribbon::panel(ui, msg!("Connectors"), |ui| {
-        let tip = msg!("Connector: a pipe, power, switch, data or earthing connector, where the family joins a system");
+        let tip = msg!("Connector: a pipe, duct, cable tray, power, switch, data or earthing connector, where the family joins a system");
         let r = big_button(ui, Icon::Connector, msg!("Connector"), false, tip);
         ribbon::choices(ui, &r, false, |ui| {
             for (kind, label, tip) in super::connectors::KINDS {

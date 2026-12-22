@@ -151,6 +151,10 @@ fn field_of(e: &Value, key: &str, kind: Kind) -> Value {
 /// for an arc or a circle, its Revision for a cloud; on any other line they would only be switches that do nothing.
 fn relevant(e: &Value, key: &str) -> bool {
     match (e["shape"].as_str(), key) {
+        // A round pipe's or duct's size is its diameter, a rectangular one's its width and height.
+        (_, "width" | "height") if !e["size"].is_null() => e["round"] != true,
+        // An upright run has no slope.
+        (_, "slope") if !e["size"].is_null() => !e["slope"].is_null(),
         (Some(shape), "centre_mark") => matches!(shape, "arc" | "circle"),
         (Some(_), "revision") => !e["cloud"].is_null(),
         // A wall's Top Offset is from its top constraint: an unconnected wall stands `height` tall and has none.
@@ -474,6 +478,26 @@ fn rows(category: &str) -> &'static [Row] {
             ("Dimensions", "formwork_m2", msg!("Formwork Area"), AreaShown),
             ("Quantities", "rebar_kg", msg!("Rebar Weight"), Weight),
             ("Quantities", "rebar_ratio", msg!("Rebar Ratio"), Ratio),
+        ],
+        // A pipe, a duct, a conduit and a cable tray, as Revit's: its elevations at its middle, its slope, and its size, each
+        // typed (`run_props`).
+        "pipe" | "duct" | "conduit" | "cabletray" => &[
+            ("Constraints", "level", msg!("Reference Level"), Level),
+            ("Constraints", "justify", msg!("Vertical Justification"), Justification),
+            ("Constraints", "top_elevation", msg!("Top Elevation"), Length),
+            ("Constraints", "middle_elevation", msg!("Middle Elevation"), Length),
+            ("Constraints", "bottom_elevation", msg!("Bottom Elevation"), Length),
+            ("Constraints", "start_middle_elevation", msg!("Start Middle Elevation"), Length),
+            ("Constraints", "end_middle_elevation", msg!("End Middle Elevation"), Length),
+            ("Dimensions", "slope", msg!("Slope (%)"), Number),
+            ("Dimensions", "size", msg!("Size"), Shown),
+            ("Dimensions", "diameter", msg!("Diameter"), LengthIf),
+            ("Dimensions", "width", msg!("Width"), LengthIf),
+            ("Dimensions", "height", msg!("Height"), LengthIf),
+            ("Dimensions", "length", "Length", LengthShown),
+            ("Identity Data", "system", "System", Text),
+            ("Other", "start", "Start", Point),
+            ("Other", "end", "End", Point),
         ],
         run if bimcraft_core::model::RUN_CATEGORIES.contains(&run) => &[
             ("Constraints", "level", msg!("Reference Level"), Level),

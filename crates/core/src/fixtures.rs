@@ -263,6 +263,64 @@ pub fn pipework(language: Language) -> Vec<(String, Value)> {
             }),
         ),
         (
+            w(msg!("Cross")),
+            json!({
+                "category": "pipefitting",
+                "kind": "cross",
+                "parameters": [size(&diameter, 50.0), material(&mat, &pvc)],
+                "types": sizes(&["25", "50", "110"]),
+                "forms": [along_x(&neg(&hub), &hub, &mat), along_y(&neg(&hub), &hub, &mat)],
+                "connectors": [
+                    end([f(neg(&hub)), zero(), zero()], [-1.0, 0.0, 0.0]),
+                    end([f(hub.clone()), zero(), zero()], [1.0, 0.0, 0.0]),
+                    end([zero(), f(neg(&hub)), zero()], [0.0, -1.0, 0.0]),
+                    end([zero(), f(hub.clone()), zero()], [0.0, 1.0, 0.0])
+                ]
+            }),
+        ),
+        (w(msg!("Reducer")), {
+            // From its diameter at -x to the second at +x, each half its length, a step where they meet.
+            let (d2, length) = (w(msg!("Diameter 2")), w("Length"));
+            let r2 = format!("{d2} / 2");
+            let half_l = format!("{length} / 2");
+            json!({
+                "category": "pipefitting",
+                "kind": "transition",
+                "parameters": [size(&diameter, 110.0), size(&d2, 50.0), size(&length, 150.0), material(&mat, &pvc)],
+                "types": {"110 - 50": {}, "50 - 25": {&diameter: 50, &d2: 25, &length: 100}, "110 - 75": {&d2: 75}},
+                "forms": [
+                    {"plane": "yz", "circle": {"centre": [0, 0], "radius": r}, "from": neg(&half_l), "to": "0", "material": mat},
+                    {"plane": "yz", "circle": {"centre": [0, 0], "radius": r2}, "from": "0", "to": half_l, "material": mat}
+                ],
+                "connectors": [
+                    end([f(neg(&half_l)), zero(), zero()], [-1.0, 0.0, 0.0]),
+                    {"kind": "pipe", "at": [f(half_l.clone()), zero(), zero()], "direction": [1.0, 0.0, 0.0], "size": d2}
+                ]
+            })
+        }),
+        (
+            w(msg!("Coupling")),
+            json!({
+                "category": "pipefitting",
+                "kind": "coupling",
+                "parameters": [size(&diameter, 50.0), material(&mat, &pvc)],
+                "types": sizes(&["25", "50", "110"]),
+                "forms": [{"plane": "yz", "circle": {"centre": [0, 0], "radius": format!("{diameter} / 2 + 4")}, "from": neg(&diameter), "to": diameter, "material": mat}],
+                "connectors": [end([f(neg(&diameter)), zero(), zero()], [-1.0, 0.0, 0.0]), end([f(diameter.clone()), zero(), zero()], [1.0, 0.0, 0.0])]
+            }),
+        ),
+        (
+            w(msg!("Cap")),
+            json!({
+                "category": "pipefitting",
+                "kind": "cap",
+                "parameters": [size(&diameter, 50.0), material(&mat, &pvc)],
+                "types": sizes(&["25", "50", "110"]),
+                "forms": [{"plane": "yz", "circle": {"centre": [0, 0], "radius": format!("{diameter} / 2 + 4")}, "from": "0", "to": format!("{diameter} * 0.6 + 10"), "material": mat}],
+                "connectors": [end([zero(), zero(), zero()], [-1.0, 0.0, 0.0])]
+            }),
+        ),
+        (
             w(msg!("Gate Valve")),
             json!({
                 "category": "pipeaccessory",
@@ -475,8 +533,6 @@ fn hvac(language: Language) -> Vec<(String, Value)> {
     let up = |d: f64| f(format!("{mounting} + ({d})"));
     // A size times `k`, the sign written ahead of it.
     let half = |e: &str, k: f64| if k < 0.0 { f(format!("-({e}) * {}", -k)) } else { f(format!("({e}) * {k}")) };
-    // A multiple of a size: zero, the size, or the size times the number.
-    let times = |e: &str, k: f64| if k == 0.0 { json!(0) } else { half(e, k) };
     let mut out = Vec::new();
 
     // A square ceiling diffuser: its face plate under the ceiling, a smaller core in it, and its square neck above.
@@ -516,18 +572,8 @@ fn hvac(language: Language) -> Vec<(String, Value)> {
         }),
     ));
 
-    // A rectangular elbow, 90 degrees, turning in plan: the quarter ring from its duct's underside to its top.
-    let ring: Vec<Value> = ELBOW_RING.iter().map(|(x, y)| json!([times(&width, *x), times(&width, *y)])).collect();
-    out.push((
-        w(msg!("Rectangular Elbow 90")),
-        json!({
-            "category": "ductfitting",
-            "kind": "bend",
-            "parameters": [size(&width, 300.0), size(&depth, 200.0), material(&mat, &metal)],
-            "types": {"300 x 200": {}, "600 x 300": {&width: 600, &depth: 300}, "1000 x 400": {&width: 1000, &depth: 400}},
-            "forms": [{"profile": ring, "from": f(format!("-({depth}) / 2")), "to": f(format!("({depth}) / 2")), "material": mat}]
-        }),
-    ));
+    out.extend(duct_fittings(language));
+    out.extend(cable_tray_fittings(language));
     out.extend(mechanical(language));
     out
 }
@@ -558,6 +604,20 @@ fn mechanical(language: Language) -> Vec<(String, Value)> {
                     f(format!("{height} + 150")),
                     &mat
                 )
+            ],
+            // Its supply air up out of the collar, its return air into its left end, and its chilled water in and out and its
+            // condensate at its right end.
+            "connectors": [
+                {"kind": "duct", "name": w(msg!("Supply Air")), "flow": "out", "at": [json!(0), f(format!("-({depth}) / 2")), f(format!("{height} + 150"))],
+                 "direction": [0.0, 0.0, 1.0], "size": f(format!("({width}) / 2")), "height": f(format!("({depth}) / 2"))},
+                {"kind": "duct", "name": w(msg!("Return Air")), "flow": "in", "at": [f(minus_half_w.clone()), f(format!("-({depth}) / 2")), f(format!("({height}) / 2 + 50"))],
+                 "direction": [-1.0, 0.0, 0.0], "size": f(format!("({depth}) * 0.6")), "height": f(format!("({height}) / 2"))},
+                {"kind": "pipe", "name": w(msg!("Chilled Water Supply")), "domain": "cold", "flow": "in",
+                 "at": [f(half_w.clone()), f(format!("-({depth}) * 0.3")), json!(400)], "direction": [1.0, 0.0, 0.0], "size": 50},
+                {"kind": "pipe", "name": w(msg!("Chilled Water Return")), "domain": "cold", "flow": "out",
+                 "at": [f(half_w.clone()), f(format!("-({depth}) * 0.7")), json!(400)], "direction": [1.0, 0.0, 0.0], "size": 50},
+                {"kind": "pipe", "name": w(msg!("Condensate")), "domain": "waste", "flow": "out",
+                 "at": [f(half_w.clone()), f(format!("-({depth}) / 2")), json!(180)], "direction": [1.0, 0.0, 0.0], "size": 32}
             ]
         }),
     ));
@@ -579,6 +639,58 @@ fn mechanical(language: Language) -> Vec<(String, Value)> {
                     f(format!("{mounting} + 40")),
                     &mat
                 )
+            ],
+            // Its condensate down out of its right end.
+            "connectors": [
+                {"kind": "pipe", "name": w(msg!("Condensate")), "domain": "waste", "flow": "out",
+                 "at": [f(format!("{half_w} - 60")), f(format!("-({depth}) / 2")), f(mounting.clone())], "direction": [0.0, 0.0, -1.0], "size": 20}
+            ]
+        }),
+    ));
+
+    // A fan coil unit in the ceiling void: its casing hung at its height, its supply air out of its front and its return air
+    // into its back, its chilled water and condensate at its right end.
+    let (supply_w, supply_h) = (format!("({width}) * 0.7"), format!("({height}) * 0.6"));
+    out.push((
+        w(msg!("Fan Coil Unit")),
+        json!({
+            "category": "mechanicalequipment",
+            "kind": "airconditioningunit",
+            "parameters": [size(&width, 1000.0), size(&depth, 600.0), size(&height, 300.0), size(&mounting, 2800.0), material(&mat, &metal)],
+            "types": {"1000 x 600": {}, "1400 x 700": {&width: 1400, &depth: 700, &height: 320}},
+            "forms": [block([f(minus_half_w.clone()), f(format!("-({depth})")), f(half_w.clone()), json!(0)], f(mounting.clone()), f(format!("{mounting} + {height}")), &mat)],
+            "connectors": [
+                {"kind": "duct", "name": w(msg!("Supply Air")), "flow": "out", "at": [json!(0), f(format!("-({depth})")), f(format!("{mounting} + ({height}) / 2"))],
+                 "direction": [0.0, -1.0, 0.0], "size": f(supply_w.clone()), "height": f(supply_h.clone())},
+                {"kind": "duct", "name": w(msg!("Return Air")), "flow": "in", "at": [json!(0), json!(0), f(format!("{mounting} + ({height}) / 2"))],
+                 "direction": [0.0, 1.0, 0.0], "size": f(supply_w), "height": f(supply_h)},
+                {"kind": "pipe", "name": w(msg!("Chilled Water Supply")), "domain": "cold", "flow": "in",
+                 "at": [f(half_w.clone()), f(format!("-({depth}) * 0.3")), f(format!("{mounting} + ({height}) * 0.6"))], "direction": [1.0, 0.0, 0.0], "size": 20},
+                {"kind": "pipe", "name": w(msg!("Chilled Water Return")), "domain": "cold", "flow": "out",
+                 "at": [f(half_w.clone()), f(format!("-({depth}) * 0.6")), f(format!("{mounting} + ({height}) * 0.6"))], "direction": [1.0, 0.0, 0.0], "size": 20},
+                {"kind": "pipe", "name": w(msg!("Condensate")), "domain": "waste", "flow": "out",
+                 "at": [f(half_w.clone()), f(format!("-({depth}) * 0.8")), f(mounting.clone())], "direction": [1.0, 0.0, 0.0], "size": 20}
+            ]
+        }),
+    ));
+
+    // An inline duct fan: a box on its duct's line, centred on it, its duct in at -x and out at +x.
+    let (duct_w, duct_h) = (w(msg!("Duct Width")), w(msg!("Duct Height")));
+    out.push((
+        w(msg!("Inline Duct Fan")),
+        json!({
+            "category": "mechanicalequipment",
+            "parameters": [size(&width, 700.0), size(&height, 500.0), size(&duct_w, 400.0), size(&duct_h, 300.0), size(&mounting, 2800.0), material(&mat, &metal)],
+            "types": {"400 x 300": {}, "600 x 400": {&width: 900, &height: 600, &duct_w: 600, &duct_h: 400}},
+            "forms": [block(
+                [f(format!("-({width}) / 2")), f(format!("-({height}) / 2")), f(format!("({width}) / 2")), f(format!("({height}) / 2"))],
+                f(format!("{mounting} - ({height}) / 2")),
+                f(format!("{mounting} + ({height}) / 2")),
+                &mat
+            )],
+            "connectors": [
+                {"kind": "duct", "flow": "in", "at": [f(format!("-({width}) / 2")), json!(0), f(mounting.clone())], "direction": [-1.0, 0.0, 0.0], "size": duct_w, "height": duct_h},
+                {"kind": "duct", "flow": "out", "at": [f(format!("({width}) / 2")), json!(0), f(mounting.clone())], "direction": [1.0, 0.0, 0.0], "size": duct_w, "height": duct_h}
             ]
         }),
     ));
@@ -651,6 +763,259 @@ fn telecom(language: Language) -> Vec<(String, Value)> {
                         f(format!("{height} - 40")),
                         &plaster
                     )
+                ]
+            }),
+        ),
+    ]
+}
+
+/// A duct's or a cable tray's connector at `at` facing `direction`, `size` wide and `height` high (none: round, `size` across).
+fn sectioned(kind: &str, at: [Value; 3], direction: [f64; 3], size: &str, height: Option<&str>) -> Value {
+    match height {
+        Some(h) => json!({"kind": kind, "at": at, "direction": direction, "size": size, "height": h}),
+        None => json!({"kind": kind, "at": at, "direction": direction, "size": size}),
+    }
+}
+
+/// Duct fittings, each centred on its duct (so placed at a duct's middle elevation they line up) with a duct connector at each
+/// end: rectangular elbows of 90 and 45 degrees, a tee, a cross, a transition and an end cap, and round ones: an elbow, a tee
+/// and a reducer. A rectangular one's `Width` lies in plan and its `Depth` is its height.
+fn duct_fittings(language: Language) -> Vec<(String, Value)> {
+    let w = |s: &str| language.word(s).to_string();
+    let (width, depth, diameter, length) = (w("Width"), w("Depth"), w("Diameter"), w("Length"));
+    let (width2, depth2, diameter2) = (w(msg!("Width 2")), w(msg!("Depth 2")), w(msg!("Diameter 2")));
+    let (mat, metal) = (w("Material"), w("Metal"));
+    let k = |e: &str, x: f64| {
+        if x == 0.0 {
+            json!(0)
+        } else if x < 0.0 {
+            f(format!("-({e}) * {}", -x))
+        } else {
+            f(format!("({e}) * {x}"))
+        }
+    };
+    let (zlo, zhi) = (f(format!("-({depth}) / 2")), f(format!("({depth}) / 2")));
+    // A box in plan from (x0, y0) to (x1, y1), as multiples of the width, through the duct's depth.
+    let bx = |x0: f64, y0: f64, x1: f64, y1: f64| {
+        block([k(&width, x0), k(&width, y0), k(&width, x1), k(&width, y1)], zlo.clone(), zhi.clone(), &mat)
+    };
+    let poly = |pts: &[(f64, f64)]| {
+        let profile: Vec<Value> = pts.iter().map(|(x, y)| json!([k(&width, *x), k(&width, *y)])).collect();
+        json!({"profile": profile, "from": zlo.clone(), "to": zhi.clone(), "material": mat})
+    };
+    let rect = |x: f64, y: f64, d: [f64; 3]| sectioned("duct", [k(&width, x), k(&width, y), json!(0)], d, &width, Some(&depth));
+    let rect_types = json!({"300 x 200": {}, "600 x 300": {&width: 600, &depth: 300}, "1000 x 400": {&width: 1000, &depth: 400}});
+    let rect_params = vec![size(&width, 300.0), size(&depth, 200.0), material(&mat, &metal)];
+    let s45 = std::f64::consts::FRAC_1_SQRT_2;
+    let mut out = Vec::new();
+
+    // A rectangular elbow, 90 degrees, turning in plan: the quarter ring from its duct's underside to its top.
+    let ring: Vec<Value> = ELBOW_RING.iter().map(|(x, y)| json!([k(&width, *x), k(&width, *y)])).collect();
+    out.push((
+        w(msg!("Rectangular Elbow 90")),
+        json!({
+            "category": "ductfitting",
+            "kind": "bend",
+            "parameters": rect_params,
+            "types": rect_types,
+            "forms": [{"profile": ring, "from": zlo, "to": zhi, "material": mat}],
+            "connectors": [rect(-1.0, 0.0, [-1.0, 0.0, 0.0]), rect(0.0, 1.0, [0.0, 1.0, 0.0])]
+        }),
+    ));
+    // A rectangular elbow, 45 degrees: a straight piece in along x, one out at 45° toward +y, and the wedge at the heel.
+    let (a, b) = (0.5 * s45, s45 + 0.5 * s45);
+    out.push((
+        w(msg!("Rectangular Elbow 45")),
+        json!({
+            "category": "ductfitting",
+            "kind": "bend",
+            "parameters": rect_params,
+            "types": rect_types,
+            "forms": [bx(-1.0, -0.5, 0.0, 0.5), poly(&[(a, -a), (b, a), (a, b), (-a, a)]), poly(&[(0.0, -0.5), (a, -a), (0.0, 0.0)])],
+            "connectors": [rect(-1.0, 0.0, [-1.0, 0.0, 0.0]), rect(s45, s45, [s45, s45, 0.0])]
+        }),
+    ));
+    // A rectangular tee: its main along x and its branch toward +y, all of its size.
+    out.push((
+        w(msg!("Rectangular Tee")),
+        json!({
+            "category": "ductfitting",
+            "kind": "tee",
+            "parameters": rect_params,
+            "types": rect_types,
+            "forms": [bx(-1.0, -0.5, 1.0, 0.5), bx(-0.5, 0.0, 0.5, 1.0)],
+            "connectors": [rect(-1.0, 0.0, [-1.0, 0.0, 0.0]), rect(1.0, 0.0, [1.0, 0.0, 0.0]), rect(0.0, 1.0, [0.0, 1.0, 0.0])]
+        }),
+    ));
+    // A rectangular cross: two ducts of its size through each other.
+    out.push((
+        w(msg!("Rectangular Cross")),
+        json!({
+            "category": "ductfitting",
+            "kind": "tee",
+            "parameters": rect_params,
+            "types": rect_types,
+            "forms": [bx(-1.0, -0.5, 1.0, 0.5), bx(-0.5, -1.0, 0.5, 1.0)],
+            "connectors": [
+                rect(-1.0, 0.0, [-1.0, 0.0, 0.0]),
+                rect(1.0, 0.0, [1.0, 0.0, 0.0]),
+                rect(0.0, -1.0, [0.0, -1.0, 0.0]),
+                rect(0.0, 1.0, [0.0, 1.0, 0.0])
+            ]
+        }),
+    ));
+    // A rectangular transition: from its width and depth at -x to the second ones at +x, its sides tapering in plan.
+    let half_l = format!("{length} / 2");
+    let deepest = format!("if({depth} > {depth2}, {depth}, {depth2}) / 2");
+    out.push((
+        w(msg!("Rectangular Transition")),
+        json!({
+            "category": "ductfitting",
+            "kind": "transition",
+            "parameters": [size(&width, 600.0), size(&depth, 300.0), size(&width2, 400.0), size(&depth2, 300.0), size(&length, 400.0), material(&mat, &metal)],
+            "types": {"600 x 300 - 400 x 300": {}, "1000 x 400 - 600 x 300": {&width: 1000, &depth: 400, &width2: 600, &depth2: 300, &length: 600}},
+            "forms": [{
+                "profile": [
+                    [f(format!("-({half_l})")), f(format!("-({width}) / 2"))],
+                    [f(half_l.clone()), f(format!("-({width2}) / 2"))],
+                    [f(half_l.clone()), f(format!("({width2}) / 2"))],
+                    [f(format!("-({half_l})")), f(format!("({width}) / 2"))]
+                ],
+                "from": f(format!("-({deepest})")),
+                "to": f(deepest),
+                "material": mat
+            }],
+            "connectors": [
+                sectioned("duct", [f(format!("-({half_l})")), json!(0), json!(0)], [-1.0, 0.0, 0.0], &width, Some(&depth)),
+                sectioned("duct", [f(half_l.clone()), json!(0), json!(0)], [1.0, 0.0, 0.0], &width2, Some(&depth2))
+            ]
+        }),
+    ));
+    // A rectangular end cap: a plate closing its duct's end.
+    out.push((
+        w(msg!("Rectangular End Cap")),
+        json!({
+            "category": "ductfitting",
+            "kind": "cap",
+            "parameters": rect_params,
+            "types": rect_types,
+            "forms": [block([json!(0), k(&width, -0.5), json!(25), k(&width, 0.5)], zlo.clone(), zhi.clone(), &mat)],
+            "connectors": [rect(0.0, 0.0, [-1.0, 0.0, 0.0])]
+        }),
+    ));
+
+    // Round ones: legs of its diameter along x and along y, a diameter long each, meeting at its origin.
+    let r = format!("{diameter} / 2");
+    let neg = |e: &str| format!("-({e})");
+    let along_x = |a: &str, b: &str| json!({"plane": "yz", "circle": {"centre": [0, 0], "radius": r}, "from": a, "to": b, "material": mat});
+    let along_y = |a: &str, b: &str| json!({"plane": "xz", "circle": {"centre": [0, 0], "radius": r}, "from": a, "to": b, "material": mat});
+    let round = |at: [Value; 3], d: [f64; 3]| sectioned("duct", at, d, &diameter, None);
+    let round_types = json!({"200": {}, "300": {&diameter: 300}, "500": {&diameter: 500}});
+    let round_params = vec![size(&diameter, 200.0), material(&mat, &metal)];
+    out.push((
+        w(msg!("Round Elbow 90")),
+        json!({
+            "category": "ductfitting",
+            "kind": "bend",
+            "parameters": round_params,
+            "types": round_types,
+            "forms": [along_x(&neg(&diameter), &r), along_y(&neg(&r), &diameter)],
+            "connectors": [round([f(neg(&diameter)), json!(0), json!(0)], [-1.0, 0.0, 0.0]), round([json!(0), f(diameter.clone()), json!(0)], [0.0, 1.0, 0.0])]
+        }),
+    ));
+    out.push((
+        w(msg!("Round Tee")),
+        json!({
+            "category": "ductfitting",
+            "kind": "tee",
+            "parameters": round_params,
+            "types": round_types,
+            "forms": [along_x(&neg(&diameter), &diameter), along_y("0", &diameter)],
+            "connectors": [
+                round([f(neg(&diameter)), json!(0), json!(0)], [-1.0, 0.0, 0.0]),
+                round([f(diameter.clone()), json!(0), json!(0)], [1.0, 0.0, 0.0]),
+                round([json!(0), f(diameter.clone()), json!(0)], [0.0, 1.0, 0.0])
+            ]
+        }),
+    ));
+    let r2 = format!("{diameter2} / 2");
+    out.push((
+        w(msg!("Round Reducer")),
+        json!({
+            "category": "ductfitting",
+            "kind": "transition",
+            "parameters": [size(&diameter, 300.0), size(&diameter2, 200.0), size(&length, 300.0), material(&mat, &metal)],
+            "types": {"300 - 200": {}, "500 - 300": {&diameter: 500, &diameter2: 300, &length: 400}},
+            "forms": [
+                {"plane": "yz", "circle": {"centre": [0, 0], "radius": r}, "from": neg(&half_l), "to": "0", "material": mat},
+                {"plane": "yz", "circle": {"centre": [0, 0], "radius": r2}, "from": "0", "to": half_l, "material": mat}
+            ],
+            "connectors": [
+                round([f(neg(&half_l)), json!(0), json!(0)], [-1.0, 0.0, 0.0]),
+                sectioned("duct", [f(half_l.clone()), json!(0), json!(0)], [1.0, 0.0, 0.0], &diameter2, None)
+            ]
+        }),
+    ));
+    out
+}
+
+/// Cable tray fittings, centred on their tray, with a cable tray connector at each end: a horizontal elbow, a tee and a cross.
+/// `Width` lies in plan, `Height` is the tray's.
+fn cable_tray_fittings(language: Language) -> Vec<(String, Value)> {
+    let w = |s: &str| language.word(s).to_string();
+    let (width, height, mat, metal) = (w("Width"), w("Height"), w("Material"), w("Metal"));
+    let k = |e: &str, x: f64| {
+        if x == 0.0 {
+            json!(0)
+        } else if x < 0.0 {
+            f(format!("-({e}) * {}", -x))
+        } else {
+            f(format!("({e}) * {x}"))
+        }
+    };
+    let (zlo, zhi) = (f(format!("-({height}) / 2")), f(format!("({height}) / 2")));
+    let bx = |x0: f64, y0: f64, x1: f64, y1: f64| {
+        block([k(&width, x0), k(&width, y0), k(&width, x1), k(&width, y1)], zlo.clone(), zhi.clone(), &mat)
+    };
+    let end = |x: f64, y: f64, d: [f64; 3]| sectioned("cabletray", [k(&width, x), k(&width, y), json!(0)], d, &width, Some(&height));
+    let params = vec![size(&width, 300.0), size(&height, 100.0), material(&mat, &metal)];
+    let types = json!({"300 x 100": {}, "450 x 100": {&width: 450}, "600 x 150": {&width: 600, &height: 150}});
+    vec![
+        (
+            w(msg!("Cable Tray Horizontal Elbow 90")),
+            json!({
+                "category": "cabletrayfitting",
+                "kind": "bend",
+                "parameters": params,
+                "types": types,
+                "forms": [bx(-1.0, -0.5, 0.5, 0.5), bx(-0.5, 0.5, 0.5, 1.0)],
+                "connectors": [end(-1.0, 0.0, [-1.0, 0.0, 0.0]), end(0.0, 1.0, [0.0, 1.0, 0.0])]
+            }),
+        ),
+        (
+            w(msg!("Cable Tray Tee")),
+            json!({
+                "category": "cabletrayfitting",
+                "kind": "tee",
+                "parameters": params,
+                "types": types,
+                "forms": [bx(-1.0, -0.5, 1.0, 0.5), bx(-0.5, 0.5, 0.5, 1.0)],
+                "connectors": [end(-1.0, 0.0, [-1.0, 0.0, 0.0]), end(1.0, 0.0, [1.0, 0.0, 0.0]), end(0.0, 1.0, [0.0, 1.0, 0.0])]
+            }),
+        ),
+        (
+            w(msg!("Cable Tray Cross")),
+            json!({
+                "category": "cabletrayfitting",
+                "kind": "cross",
+                "parameters": params,
+                "types": types,
+                "forms": [bx(-1.0, -0.5, 1.0, 0.5), bx(-0.5, -1.0, 0.5, -0.5), bx(-0.5, 0.5, 0.5, 1.0)],
+                "connectors": [
+                    end(-1.0, 0.0, [-1.0, 0.0, 0.0]),
+                    end(1.0, 0.0, [1.0, 0.0, 0.0]),
+                    end(0.0, -1.0, [0.0, -1.0, 0.0]),
+                    end(0.0, 1.0, [0.0, 1.0, 0.0])
                 ]
             }),
         ),
