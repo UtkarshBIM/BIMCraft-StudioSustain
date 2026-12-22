@@ -3565,7 +3565,11 @@ impl BimApp {
             }
             self.run("section_box", params);
         }
-        if let Some((command, params)) = handled {
+        if let Some((command, mut params)) = handled {
+            // A run's end dragged gets its fittings where it now meets others, as one drawn does.
+            if self.auto_fittings && matches!(command, "move" | "run_end") && params.get("end").is_some() {
+                params["fittings"] = json!(true);
+            }
             self.run(command, params);
         }
         // This view's drag's preview, while it lasts; a plan's is its own.

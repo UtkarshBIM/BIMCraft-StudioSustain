@@ -191,3 +191,54 @@ fn fittings_are_drawn_in_plan_where_their_runs_are() {
         assert!(count(fitting) > 0, "its fitting is drawn with it");
     }
 }
+
+#[test]
+fn two_pipes_crossing_at_one_height_get_a_cross_and_at_two_heights_none() {
+    let mut s = Session::new();
+    let first = ids(&run(&mut s, "pipe", json!({"points": [[0, 0], [6000, 0]], "diameter": 100, "offset": 2500})), "ids");
+    let v = run(&mut s, "pipe", json!({"points": [[3000, -3000], [3000, 3000]], "diameter": 100, "offset": 2500, "fittings": true}));
+    let fittings = ids(&v, "fittings");
+    assert_eq!(fittings.len(), 1, "{v}");
+    let (name, category) = fitting(&s, fittings[0]);
+    assert_eq!(category, Category::PipeFitting);
+    assert!(name.starts_with("Pipe Cross Ø100 × 90°"), "{name}");
+    let pipes = s.model.elements.iter().filter(|(_, e)| e.category() == "pipe").count();
+    assert_eq!(pipes, 4, "both split at the cross");
+    assert!(ends(&s, first[0]).1[0] < 3000.0 - 50.0, "{:?}", ends(&s, first[0]));
+    // One network through it, four open ends.
+    let n = run(&mut s, "network", json!({}));
+    assert_eq!(n["groups"].as_array().map(Vec::len), Some(1), "{n}");
+    assert_eq!(n["open"].as_array().map(Vec::len), Some(4), "{n}");
+    // A pipe crossing under another passes it by.
+    let v = run(&mut s, "pipe", json!({"points": [[1000, -3000], [1000, 3000]], "diameter": 100, "offset": 1000, "fittings": true}));
+    assert!(ids(&v, "fittings").is_empty(), "{v}");
+}
+
+#[test]
+fn a_duct_crossing_two_others_gets_a_cross_at_each() {
+    let mut s = Session::new();
+    for y in [0, 3000] {
+        run(&mut s, "duct", json!({"points": [[0, y], [8000, y]], "offset": 3000}));
+    }
+    let v = run(&mut s, "duct", json!({"points": [[4000, -2000], [4000, 5000]], "offset": 3000, "fittings": true}));
+    assert_eq!(ids(&v, "fittings").len(), 2, "{v}");
+    assert_eq!(s.model.elements.iter().filter(|(_, e)| e.category() == "duct").count(), 7);
+}
+
+#[test]
+fn a_ducts_end_dragged_onto_anothers_gets_an_elbow() {
+    let mut s = Session::new();
+    let a = ids(&run(&mut s, "duct", json!({"points": [[0, 0], [4000, 0]], "offset": 3000})), "ids")[0];
+    let b = ids(&run(&mut s, "duct", json!({"points": [[4000, 500], [4000, 4000]], "offset": 3000})), "ids")[0];
+    let v = run(&mut s, "move", json!({"ids": [b], "by": [0, -500], "end": "start", "fittings": true}));
+    let fittings = ids(&v, "fittings");
+    assert_eq!(fittings.len(), 1, "{v}");
+    assert!(fitting(&s, fittings[0]).0.starts_with("Duct Elbow 400 x 300 × 90°"));
+    assert!(ends(&s, a).1[0] < 4000.0 - 100.0, "cut back: {:?}", ends(&s, a));
+    // Without it, a drag only moves the end.
+    let c = ids(&run(&mut s, "duct", json!({"points": [[0, 8000], [4000, 8000]], "offset": 3000})), "ids")[0];
+    let d = ids(&run(&mut s, "duct", json!({"points": [[4000, 8500], [4000, 12000]], "offset": 3000})), "ids")[0];
+    let v = run(&mut s, "move", json!({"ids": [d], "by": [0, -500], "end": "start"}));
+    assert!(v.get("fittings").is_none(), "{v}");
+    let _ = c;
+}

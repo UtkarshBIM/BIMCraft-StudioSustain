@@ -2839,7 +2839,8 @@ pub static ALL: &[Command] = &[
          or down, and unhosted non-adaptive components in world coordinates. Other model kinds and `end` are refused in this mode. \
          Without `view`, moves elements in plan; walls joined to a moved wall stretch to stay \
          joined, and doors and windows slide along their walls. With `end`, only that end of one wall, one run or one grid \
-         moves (a grid's other end stays, and it keeps some length). One \
+         moves (a grid's other end stays, and it keeps some length); `fittings: true` then places the fittings where a pipe, \
+         a duct or a cable tray moved now meets or crosses others (see `fittings`). One \
          section or elevation takes `end` as the part its grips in plan move: `line` (the line it starts at, the way it \
          looks), `start` or `end` (an end along the line, while it is cropped), `far` (its far clip, changing `depth`) and, \
          an elevation, `mark` (its mark alone, anywhere: past its reference it turns round and its line comes over)",
@@ -2991,7 +2992,8 @@ pub static ALL: &[Command] = &[
         ui_msg!("Move Run End"),
         &[],
         "{id, end: start|end, at: [x, y], z} moves one end of a run (a beam, a pipe, a duct, a conduit, a cable tray, …) to `at` \
-         in plan and `z` mm up in the model (its justification line's height), the other end staying: a grip dragged in a section",
+         in plan and `z` mm up in the model (its justification line's height), the other end staying: a grip dragged in a section. \
+         `fittings: true` then places the fittings where a pipe, a duct or a cable tray now meets or crosses others",
         run_end,
     ),
     edit(
@@ -27920,7 +27922,24 @@ fn move_elements(s: &mut Session, p: &Value) -> R {
             level.elevation += dz;
         }
     }
-    Ok(json!({"moved": ids}))
+    fittings_after(c, s, p, &ids, json!({"moved": ids}))
+}
+
+/// `done` with, where `fittings` is true, the fittings placed on the pipes, ducts and cable trays among `ids` where they now
+/// meet or cross others (`fittings`), as a run drawn gets them.
+fn fittings_after(c: &str, s: &mut Session, p: &Value, ids: &[Id], mut done: Value) -> R {
+    if !flag(c, p, "fittings")? {
+        return Ok(done);
+    }
+    let runs: Vec<Id> = ids
+        .iter()
+        .copied()
+        .filter(|id| s.model.elements.get(*id).is_some_and(|e| crate::fittings::category(e.category()).is_some()))
+        .collect();
+    let placed = crate::fittings::place(s, &runs)?;
+    done["fittings"] = json!(placed.fittings);
+    done["notes"] = json!(placed.notes);
+    Ok(done)
 }
 
 fn copy(s: &mut Session, p: &Value) -> R {
@@ -28428,7 +28447,7 @@ fn split_run(s: &mut Session, id: Id, e: Element, at: P2, z: Option<f64>) -> R {
 /// dragged. The other end stays where it is.
 fn run_end(s: &mut Session, p: &Value) -> R {
     let c = "run_end";
-    only(c, p, &["id", "end", "at", "z"])?;
+    only(c, p, &["id", "end", "at", "z", "fittings"])?;
     let id = id_opt(c, p, "id")?.and_then(|g| s.model.elements.id(g)).ok_or_else(|| bad(c, "`id`, a run, is required"))?;
     refuse_pinned(c, &s.model, &[id], "move")?;
     let Some(mut e) = s.model.elements.get(id).filter(|e| e.run().is_some()).cloned() else {
@@ -28459,7 +28478,7 @@ fn run_end(s: &mut Session, p: &Value) -> R {
         r.imported = None;
     }
     s.model_mut().elements.insert(id, e);
-    Ok(json!({"id": id}))
+    fittings_after(c, s, p, &[id], json!({"id": id}))
 }
 
 /// Upright run `id` (a riser) split in two at height `z` (mm, in the model): the lower piece keeps its id.

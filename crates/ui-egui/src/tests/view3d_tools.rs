@@ -427,6 +427,8 @@ fn split_element_cuts_a_pipe_in_3d() {
 fn the_pipe_tool_connects_two_pipe_ends_in_3d_with_a_riser() {
     let mut h = app(r#"pipe {"points": [[0, 0], [2000, 0]], "offset": 2000}
 pipe {"points": [[5000, 3000], [8000, 3000]], "offset": 3000}"#);
+    // The ends checked exactly: no fittings cutting them back.
+    h.state_mut().auto_fittings = false;
     press(&mut h, "Default 3D View");
     h.state_mut().set_tool(Tool::Run("pipe", None));
     h.run();

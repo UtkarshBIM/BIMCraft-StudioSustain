@@ -5882,7 +5882,11 @@ impl BimApp {
                 self.snap_once = None;
                 let by = to - if start { ends.0 } else { ends.1 };
                 if by.length() > 1e-6 {
-                    self.run("move", json!({"ids": [id], "by": point(by), "end": if start { "start" } else { "end" }}));
+                    let mut p = json!({"ids": [id], "by": point(by), "end": if start { "start" } else { "end" }});
+                    if self.auto_fittings {
+                        p["fittings"] = json!(true);
+                    }
+                    self.run("move", p);
                 }
             }
         }

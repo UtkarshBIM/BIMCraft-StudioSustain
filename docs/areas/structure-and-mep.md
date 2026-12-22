@@ -838,13 +838,18 @@ Use `conduit` (CN) and `cable_tray` (CT) to place the elements.
 
 Pipes, ducts and cable trays get their fittings as they are drawn, as in Revit: `pipe`, `duct` and `cable_tray` with
 `fittings: true` (the desktop's Options Bar has **Fittings**, on by default), or `fittings {ids}` (Systems > Generate
-Fittings) for runs already drawn. `fittings.rs` places them:
+Fittings) for runs already drawn. A run's end dragged (`move` with `end`, a section's `run_end`; the desktop's grips in a
+plan, a section and the 3D view) takes `fittings: true` too, so an end let go on another's gets its elbow. `fittings.rs`
+places them:
 
 - an **elbow** where two ends meet and turn (1° to 150°); a round one turns on one and a half diameters, a rectangular one on
   its width in the plane it turns in, less where a run is too short for it (a fitting takes at most 45% of a run, so there is
   room for one at its other end); where the sizes differ it is a reducing elbow;
 - a **transition** (a reducer) where they go straight on in two sizes, its sides tapering at 15°, at least 100 mm long;
-- a **tee** where an end meets another run along its length, within its section: the other run is split there.
+- a **tee** where an end meets another run along its length, within its section: the other run is split there;
+- a **cross** where a run passes through another along both their lengths at one height (their centre lines within half
+  the smaller section): both are split there; a run crossing several gets one at each, and one passing over or under
+  another gets none. A duct's cross is a junction, as IFC has no cross of a duct.
 
 Each is sized from the runs it joins, never a family's default: a 150 mm pipe's elbow is 150 across, a 600 x 300 duct's is 600
 by 300. A fitting is a component of a family made for its shape and size, named for them (`Pipe Elbow Ø150 × 90° R225`,

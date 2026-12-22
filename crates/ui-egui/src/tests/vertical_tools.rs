@@ -115,6 +115,8 @@ fn vertical_tools_screenshots_in_both_profiles_and_three_looks() {
 fn a_section_draws_risers_from_a_pipes_end_and_pipes_across() {
     let mut h = app(r#"section {"name":"Along", "start":[0,1000], "end":[8000,1000]}
 pipe {"points": [[2000, 3000], [2000, 6000]], "offset": 2700}"#);
+    // The ends checked exactly: no fittings cutting them back.
+    h.state_mut().auto_fittings = false;
     let view = ids(&h, "section")[0];
     h.state_mut().open_sheet(Sheet::Section(view));
     h.run();

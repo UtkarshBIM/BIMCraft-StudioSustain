@@ -312,7 +312,31 @@ pub struct Placed {
 /// another run along its length (which is split there). Runs already joined by a fitting are left as they are.
 pub fn place(s: &mut Session, ids: &[Id]) -> Result<Placed, String> {
     let mut out = Placed::default();
-    for &id in ids {
+    let mut queue: std::collections::VecDeque<Id> = ids.iter().copied().collect();
+    let mut rounds = 0;
+    while let Some(id) = queue.pop_front() {
+        rounds += 1;
+        if rounds > 10_000 {
+            break;
+        }
+        // Where it crosses another at one height: a cross, and its part past the cross looked at again.
+        let fitting_category = s.model.elements.get(id).and_then(|e| category(e.category()));
+        if let Some(fc) = fitting_category
+            && let Some((other, t, u)) = crossing(&s.model, id)
+        {
+            let pinned = [id, other].iter().any(|i| s.model.elements.guid(*i).is_some_and(|g| s.model.pinned.contains(&g)));
+            if !pinned {
+                match cross_at(s, fc, id, other, t, u) {
+                    Ok((f, rest)) => {
+                        out.fittings.push(f);
+                        queue.push_front(rest);
+                        queue.push_front(id);
+                        continue;
+                    }
+                    Err(why) => out.notes.push(why),
+                }
+            }
+        }
         for at_end in [false, true] {
             let m = &s.model;
             let Some(e) = m.elements.get(id) else { continue };
@@ -359,6 +383,121 @@ pub fn place(s: &mut Session, ids: &[Id]) -> Result<Placed, String> {
         }
     }
     Ok(out)
+}
+
+/// Run `host` split at `t` of its length: its first part keeps it, the rest is a new run of it, which is returned.
+fn split(m: &mut crate::model::Model, host: Id, t: f64) -> Option<Id> {
+    let mut rest = m.elements.get(host).cloned()?;
+    let r = m.elements.get_mut(host).and_then(Element::run_mut)?;
+    let (s0, e0, z0, z1) = (r.start, r.end, r.offset, r.end_offset);
+    let mid = P2(s0.0 + (e0.0 - s0.0) * t, s0.1 + (e0.1 - s0.1) * t);
+    r.end = mid;
+    if let Some(z1) = z1 {
+        r.end_offset = Some(z0 + (z1 - z0) * t);
+    }
+    let rr = rest.run_mut()?;
+    rr.start = mid;
+    if let Some(z1) = z1 {
+        rr.offset = z0 + (z1 - z0) * t;
+    }
+    Some(m.insert(rest))
+}
+
+/// Where run `a` crosses another run of its category along both their lengths, at one height (their centre lines within
+/// half the smaller section of each other), far enough from both their ends for a cross: the other run, and how far along
+/// each from its start. None where it crosses none.
+fn crossing(m: &crate::model::Model, a: Id) -> Option<(Id, f64, f64)> {
+    let e = m.elements.get(a)?;
+    let ga = m.run_geom(e)?;
+    let category = e.category();
+    let (lo, hi) = ga.z_span();
+    let b = [ga.a[0].min(ga.b[0]), ga.a[1].min(ga.b[1]), ga.a[0].max(ga.b[0]), ga.a[1].max(ga.b[1])];
+    let near = crate::walls::RunsNear::new(m).runs_near_box(b, ga.width / 2.0 + JOINT, lo, hi);
+    let la = ga.length();
+    let da = mul(sub(ga.b, ga.a), 1.0 / la);
+    near.into_iter().filter(|o| *o != a).find_map(|o| {
+        let oe = m.elements.get(o)?;
+        (oe.category() == category).then_some(())?;
+        let gb = m.run_geom(oe)?;
+        let lb = gb.length();
+        (lb > JOINT).then_some(())?;
+        let db = mul(sub(gb.b, gb.a), 1.0 / lb);
+        // The nearest points of the two centre lines.
+        let w = sub(ga.a, gb.a);
+        let (c, dd, ee) = (dot(da, db), dot(da, w), dot(db, w));
+        let den = 1.0 - c * c;
+        if den < 0.03 {
+            return None;
+        }
+        let t = (c * ee - dd) / den;
+        let u = (ee - c * dd) / den;
+        let gap = len(sub(add(ga.a, mul(da, t)), add(gb.a, mul(db, u))));
+        let reach = ga.depth.min(gb.depth).min(ga.width).min(gb.width) / 2.0;
+        let margin_a = gb.width.max(gb.depth);
+        let margin_b = ga.width.max(ga.depth);
+        (gap <= reach.max(JOINT) && t > margin_a && t < la - margin_a && u > margin_b && u < lb - margin_b).then_some((o, t, u))
+    })
+}
+
+/// A cross where run `a` crosses run `b`, `t` mm along `a` and `u` along `b`: both split there, each part cut back as far as
+/// the cross reaches. The cross and the part of `a` past it, which may cross more.
+fn cross_at(s: &mut Session, category: Category, a: Id, b: Id, t: f64, u: f64) -> Result<(Id, Id), String> {
+    let m = &s.model;
+    let geom = |id: Id| m.elements.get(id).and_then(|e| m.run_geom(e)).ok_or_else(|| format!("there's no run {id}"));
+    let (ga, gb) = (geom(a)?, geom(b)?);
+    let (la, lb) = (ga.length(), gb.length());
+    let x = mul(sub(ga.a, ga.b), -1.0 / la);
+    let y = mul(sub(gb.b, gb.a), 1.0 / lb);
+    let at = add(ga.a, mul(x, t));
+    let angle = dot(x, y).clamp(-1.0, 1.0).acos().to_degrees();
+    if !(20.0..=160.0).contains(&angle) {
+        return Err(format!("{a} and {b}: they cross at {angle:.0}°, too near along each other for a cross"));
+    }
+    let z = unit(cross(x, y)).ok_or_else(|| format!("{a} runs along {b}"))?;
+    let (main, br) = (ends(a, &ga)[0].section(z), ends(b, &gb)[0].section(z));
+    let angle = (angle * 100.0).round() / 100.0;
+    let half = tee_reach(&main, &br, angle).0;
+    let out = tee_reach(&br, &main, angle).0;
+    if t - half < JOINT || la - t - half < JOINT || u - out < JOINT || lb - u - out < JOINT {
+        return Err(format!("{a} and {b}: too short where they cross for a cross of {}", main.label()));
+    }
+    let size = if main == br { main.label() } else { format!("{} - {}", main.label(), br.label()) };
+    let name = format!("{} Cross {} × {}°", word(category), size, num(angle));
+    let r = angle.to_radians();
+    let (c, sn) = (r.cos(), r.sin());
+    let ports = [
+        ([-half, 0.0, 0.0], [-1.0, 0.0, 0.0], main.p),
+        ([half, 0.0, 0.0], [1.0, 0.0, 0.0], main.p),
+        ([-out * c, -out * sn, 0.0], [-c, -sn, 0.0], br.p),
+        ([out * c, out * sn, 0.0], [c, sn, 0.0], br.p),
+    ];
+    let sizes = sizes_of(&main, &br);
+    let mat = material(s, a);
+    // A duct fitting has no cross of its own kind: it is a junction, as a tee is.
+    let kind = if category == Category::DuctFitting { "tee" } else { "cross" };
+    family(s, &name, category, kind, cross_mesh(main, br, angle, half, out), &mat, &sizes, &ports)?;
+    let made = put(s, &name, a, at, x, z)?;
+    let m = s.model_mut();
+    let rest_a = split(m, a, t / la).ok_or_else(|| format!("{a} could not be split"))?;
+    let rest_b = split(m, b, u / lb).ok_or_else(|| format!("{b} could not be split"))?;
+    trim(m, a, true, half);
+    trim(m, rest_a, false, half);
+    trim(m, b, true, out);
+    trim(m, rest_b, false, out);
+    Ok((made, rest_a))
+}
+
+/// A cross in its own axes: its main along x from `-half` to `half`, of section `main`, and its other run through the origin
+/// toward `angle` degrees off x, from `-out` to `out`, of section `branch`.
+pub fn cross_mesh(main: Section, branch: Section, angle: f64, half: f64, out: f64) -> Vec<[P3; 3]> {
+    let n = sides(&main, &main);
+    let ring = |sec: &Section, c: P3, u: P3, n: usize| -> Vec<P3> { (0..n).map(|i| sec.point(i, n, c, u, [0.0, 0.0, 1.0])).collect() };
+    let mut tris = skin(&[ring(&main, [-half, 0.0, 0.0], [0.0, 1.0, 0.0], n), ring(&main, [half, 0.0, 0.0], [0.0, 1.0, 0.0], n)]);
+    let b = angle.to_radians();
+    let (d, u) = ([b.cos(), b.sin(), 0.0], [-b.sin(), b.cos(), 0.0]);
+    let nb = sides(&branch, &branch);
+    tris.extend(skin(&[ring(&branch, mul(d, -out), u, nb), ring(&branch, mul(d, out), u, nb)]));
+    tris
 }
 
 /// Where end `me` meets run `host` along its length, if it does: how far along the host from its start, mm. It meets it
@@ -566,25 +705,8 @@ fn branch(s: &mut Session, category: Category, host: Id, along: f64, me: &End) -
     let mat = material(s, host);
     family(s, &name, category, "tee", tee(main, br, angle, half, out), &mat, &sizes, &ports)?;
     let made = put(s, &name, host, at, x, z)?;
-    // The host split at the joint: its first part keeps it, the rest is a new run of it.
     let m = s.model_mut();
-    let Some(mut rest) = m.elements.get(host).cloned() else { return Ok(made) };
-    let t = along / l;
-    if let Some(r) = m.elements.get_mut(host).and_then(Element::run_mut) {
-        let (s0, e0, z0, z1) = (r.start, r.end, r.offset, r.end_offset);
-        let mid = P2(s0.0 + (e0.0 - s0.0) * t, s0.1 + (e0.1 - s0.1) * t);
-        r.end = mid;
-        if let Some(z1) = z1 {
-            r.end_offset = Some(z0 + (z1 - z0) * t);
-        }
-        if let Some(rr) = rest.run_mut() {
-            rr.start = mid;
-            if let Some(z1) = z1 {
-                rr.offset = z0 + (z1 - z0) * t;
-            }
-        }
-    }
-    let rest = m.insert(rest);
+    let Some(rest) = split(m, host, along / l) else { return Ok(made) };
     trim(m, host, true, half);
     trim(m, rest, false, half);
     // The branch's end brought onto the host's centre line, then cut back.

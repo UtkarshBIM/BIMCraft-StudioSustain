@@ -1087,3 +1087,19 @@ fn a_pipe_drawn_round_a_corner_gets_an_elbow_of_the_diameter_typed_unless_fittin
     assert_eq!(ids(&h, "pipe").len(), 4, "{:?}", h.state().status);
     assert_eq!(components(&h), before);
 }
+
+#[test]
+fn a_ducts_end_dragged_onto_anothers_end_gets_an_elbow() {
+    let mut h = app("duct {\"points\": [[0,0],[4000,0]], \"offset\": 3000}\nduct {\"points\": [[4000,800],[4000,4000]], \"offset\": 3000}");
+    let fittings = |h: &Harness<BimApp>| {
+        let m = &h.state().session.model;
+        m.elements
+            .iter()
+            .filter(|(_, e)| matches!(e, Element::Component(c) if m.families.get(&c.family).is_some_and(|f| f.category == bimcraft_core::family::Category::DuctFitting)))
+            .count()
+    };
+    assert_eq!(fittings(&h), 0);
+    click(&mut h, P2(4000.0, 2500.0));
+    drag(&mut h, P2(4000.0, 800.0), P2(4000.0, 0.0));
+    assert_eq!(fittings(&h), 1, "{:?}", h.state().status);
+}
