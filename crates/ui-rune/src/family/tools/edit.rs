@@ -302,6 +302,11 @@ pub fn apply_edits(f: &mut Family, values: &BTreeMap<String, Val>, edits: Vec<Ed
                     *turn = Some(Expr::Number(degrees));
                 }
             }
+            Edit::MeshShift(i, d) => {
+                if let Some(form) = f.forms.get_mut(i) {
+                    bimcraft_core::family::constraints::shift_mesh(form, d);
+                }
+            }
             Edit::PivotAngle(..) | Edit::PlaneTurn(..) | Edit::FormShift(..) | Edit::Parameter(..) => {}
         }
     }

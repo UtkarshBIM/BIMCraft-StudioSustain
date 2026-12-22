@@ -30,7 +30,34 @@ pub struct Atom {
     pub omniclass: Option<String>,
     /// Every category's term, in order.
     pub categories: Vec<String>,
+    /// A family's types (`<A:family>`'s `<A:part>`s), each with its parameters' values as the file shows them.
+    pub types: Vec<PartType>,
+    /// A family's own parameters' values (`<A:features>`), the same for every type.
+    pub features: Vec<PartParam>,
 }
+
+/// One of a family's types in its Atom entry: its name and its parameters.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PartType {
+    pub name: String,
+    pub params: Vec<PartParam>,
+}
+
+/// A parameter's value in an Atom entry, as Revit shows it (`0' - 1 11/16"`, `125 V`, `Yes`): its name (`displayName`, else
+/// the tag's), whether it is `custom`, `shared` or `system`, what kind (`typeOfParameter`: `Length`, `Number`, `Yes/No`…,
+/// empty where none is said) and its units where the entry says them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PartParam {
+    pub name: String,
+    pub origin: String,
+    pub kind: String,
+    pub units: String,
+    pub value: String,
+}
+
+/// The most types and parameters one entry is read for.
+const MAX_TYPES: usize = 5_000;
+const MAX_PARAMS: usize = 2_000;
 
 impl Atom {
     pub fn parse(xml: &[u8]) -> Result<Self> {
@@ -41,6 +68,8 @@ impl Atom {
         let xml = std::str::from_utf8(xml).map_err(|_| bad("is not UTF-8"))?;
         let mut atom = Atom::default();
         let mut stack: Vec<&str> = Vec::new();
+        // Each open element's tag, its attributes with it.
+        let mut bodies: Vec<&str> = Vec::new();
         let mut text = String::new();
         let mut rest = xml;
         let mut tags = 0;
@@ -73,6 +102,8 @@ impl Atom {
                 if stack.pop() != Some(name) {
                     return Err(bad(&format!("closes `{name}` where it is not open")));
                 }
+                let body = bodies.pop().unwrap_or_default();
+                atom.part_ended(&stack, name, body, &decode(text.trim()));
                 atom.element_ended(&stack, name, &decode(text.trim()));
                 text.clear();
                 continue;
@@ -91,6 +122,10 @@ impl Atom {
                     return Err(bad(&format!("nests deeper than {MAX_DEPTH} levels")));
                 }
                 stack.push(name);
+                bodies.push(body);
+                if name == "A:part" && stack.len() >= 2 && stack[stack.len() - 2] == "A:family" && atom.types.len() < MAX_TYPES {
+                    atom.types.push(PartType::default());
+                }
             }
         }
         if !stack.is_empty() {
@@ -117,6 +152,31 @@ impl Atom {
                 self.product_version.get_or_insert_with(|| text.to_string());
             }
             ("term", [.., "category"]) => self.category(text),
+            _ => {}
+        }
+    }
+
+    /// An element of a family's types or features ended: a type's name, or a parameter's value.
+    fn part_ended(&mut self, parents: &[&str], name: &str, body: &str, text: &str) {
+        let param = || PartParam {
+            name: attribute(body, "displayName").unwrap_or_else(|| name.replace('_', " ")),
+            origin: attribute(body, "type").unwrap_or_default(),
+            kind: attribute(body, "typeOfParameter").unwrap_or_default(),
+            units: attribute(body, "units").unwrap_or_default(),
+            value: text.chars().take(1000).collect(),
+        };
+        match parents {
+            [.., "A:family", "A:part"] => {
+                let Some(t) = self.types.last_mut() else { return };
+                if name == "title" {
+                    t.name = text.chars().take(200).collect();
+                } else if !name.contains(':') && t.params.len() < MAX_PARAMS {
+                    t.params.push(param());
+                }
+            }
+            [.., "A:features", "A:feature", "A:group"] if !name.contains(':') && self.features.len() < MAX_PARAMS => {
+                self.features.push(param())
+            }
             _ => {}
         }
     }
@@ -230,5 +290,34 @@ impl crate::Revit {
             return project_information(&stored, MAX_ATOM).map(Some);
         }
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod part_tests {
+    use super::Atom;
+
+    /// An entry written for this test, in the shape a family's has: its features, and two types with their values.
+    const ENTRY: &str = r#"<entry xmlns="http://www.w3.org/2005/Atom" xmlns:A="urn:schemas-autodesk-com:partatom"><title>Valve</title>
+<category><term>Pipe Accessories</term><scheme>adsk:revit:grouping</scheme></category>
+<A:features><A:feature><A:title>Family Parameters</A:title><A:group><A:title>Other</A:title>
+<Body_Colour displayName="Body Colour" type="custom" typeOfParameter="Text">Red</Body_Colour></A:group></A:feature></A:features>
+<A:family type="user"><A:variationCount>2</A:variationCount>
+<A:part type="user"><title>DN 50</title><Nominal_Diameter displayName="Nominal Diameter" type="custom" typeOfParameter="Length">50 mm</Nominal_Diameter><Voltage type="shared" typeOfParameter="Electrical Potential" units="V">24 V</Voltage></A:part>
+<A:part type="user"><title>DN 100</title><Nominal_Diameter displayName="Nominal Diameter" type="custom" typeOfParameter="Length">0' - 4"</Nominal_Diameter></A:part>
+</A:family></entry>"#;
+
+    #[test]
+    fn a_familys_types_and_their_values_are_read_with_its_features() {
+        let a = Atom::parse(ENTRY.as_bytes()).unwrap();
+        assert_eq!(a.types.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["DN 50", "DN 100"]);
+        let first = &a.types[0].params;
+        assert_eq!((first[0].name.as_str(), first[0].kind.as_str(), first[0].value.as_str()), ("Nominal Diameter", "Length", "50 mm"));
+        // No displayName: the tag's name, its underscores spaces.
+        assert_eq!((first[1].name.as_str(), first[1].origin.as_str(), first[1].units.as_str()), ("Voltage", "shared", "V"));
+        assert_eq!(a.features.len(), 1);
+        assert_eq!(a.features[0].value, "Red");
+        assert!(a.categories.iter().any(|c| c == "Pipe Accessories"));
     }
 }

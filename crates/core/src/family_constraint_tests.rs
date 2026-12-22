@@ -575,3 +575,17 @@ fn a_file_with_two_dimensions_reporting_one_parameter_still_opens_and_warns() {
         .unwrap_err();
     assert!(e.contains("reports `Span` already"), "{e}");
 }
+
+#[test]
+fn a_mesh_form_moves_by_the_drag_itself() {
+    use crate::family::Form;
+    use crate::family::constraints::{Moving, shift_mesh};
+    let tri = [[0.0, 0.0, 0.0], [100.0, 0.0, 0.0], [0.0, 100.0, 0.0]];
+    let mut f = Family { forms: vec![Form { mesh: std::sync::Arc::new(vec![tri]), ..Form::default() }], ..Family::default() };
+    f.types.insert("A".into(), BTreeMap::new());
+    let v = f.values("A", &BTreeMap::new()).unwrap();
+    let edits = f.move_by(&v, &Moving { forms: vec![0], ..Moving::default() }, [250.0, 0.0, 50.0]).unwrap();
+    assert_eq!(edits, vec![Edit::MeshShift(0, [250.0, 0.0, 50.0])]);
+    shift_mesh(&mut f.forms[0], [250.0, 0.0, 50.0]);
+    assert_eq!(f.forms[0].mesh[0][1], [350.0, 0.0, 50.0]);
+}

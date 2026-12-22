@@ -171,6 +171,8 @@ impl Family {
         let flexed = self.flexed(values)?;
         let stays = |s: Stays| Err(MoveRefused::Stays(s));
         let mut pins: Vec<Pin> = Vec::new();
+        // A mesh, a file's triangles, has no sketch the constraints hold: it moves by the drag itself.
+        let mut meshes: Vec<Edit> = Vec::new();
         for g in &moving.planes {
             let said = Named::Plane(*g);
             let Some(i) = flexed.planes.iter().position(|p| p.guid == *g && !p.datum()) else { return stays(Stays::Datum(said)) };
@@ -205,7 +207,10 @@ impl Family {
             let (Some(form), Some(drawn)) = (flexed.forms.get(i), self.forms.get(i)) else { continue };
             let said = Named::Form(i);
             if !form.mesh.is_empty() {
-                return stays(Stays::Mesh(said));
+                if d.iter().any(|v| v.abs() > NONE) {
+                    meshes.push(Edit::MeshShift(i, d));
+                }
+                continue;
             }
             if turning(&form.host) {
                 return stays(Stays::Pivot(said));
@@ -225,10 +230,11 @@ impl Family {
             pins.push(Pin::Form(i, by, along));
         }
         if pins.is_empty() {
-            return Ok(Vec::new());
+            return Ok(meshes);
         }
         let s = flexed.solve_with(values, &pins, &[], &mut Meter::default())?;
         let mut out = flexed.edits(&s, values);
+        out.extend(meshes);
         // Its ends: an extrusion's or a blend's moved along its normal, as numbers.
         let mut read = HashMap::new();
         for (i, end, v) in &s.ends {

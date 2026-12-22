@@ -219,6 +219,11 @@ pub fn apply_edits(f: &mut Family, values: &BTreeMap<String, Val>, ty: &str, edi
                 }
             }
             Edit::FormShift(i, by) => shift_form(f, i, by),
+            Edit::MeshShift(i, d) => {
+                if let Some(form) = f.forms.get_mut(i) {
+                    bimcraft_core::family::constraints::shift_mesh(form, d);
+                }
+            }
             Edit::Parameter(name, v) => set_parameter(f, ty, &name, v),
         }
     }

@@ -210,9 +210,21 @@ Moved from the root `CLAUDE.md`, word for word: the root keeps the rules and the
 A Revit family file (`.rfa`) opens in a family document of its own, from File > Open, Open Family, the start page or the
 command line (`revit::is_revit_family`; the desktop attaches `bimcraft_rvt::read_family` as `BimApp::revit_family`). It comes in
 as the shape it was saved with (`family_file.rs`): each element's graphics are read as a project's family types' are, the symbols
-its nested families place drawn in where they are placed, and the triangles become mesh forms, one for each material the file
-names. Its parameters, reference planes, types and formulas are not read, and the notes on the status bar say so, with how many
-of its elements came in; a profile or an annotation family draws no solid and is refused, saying why. The document has no file:
+its nested families place drawn in where they are placed, and the triangles become mesh forms, one for each of its elements and
+material (one for each material where its elements are more than `MAX_FORMS`), so each piece is selected, hidden, given a
+material, deleted or moved on its own: the Family Editor's Move and its drag move a mesh form by the drag itself
+(`Edit::MeshShift`), where a sketched form moves through its constraints. Its **category, types and parameters** come from its
+Atom entry (`PartAtom`, `atom.rs`: `PartType`, `PartParam`): the Revit category it is filed under, where BIMCraft has one
+(Pipe Fittings, Lighting Fixtures, Mechanical Equipment…; else a generic model); a type for each `<A:part>`; and its own
+parameters, custom and shared (never Revit's system ones), up to `MAX_PARAMETERS`, each with each type's value in BIMCraft's
+units (`family_file::value`: a length from `0' - 1 11/16"` or `150 mm` in mm, an angle, a number, a yes/no; a kind BIMCraft
+has none of, such as a voltage or a flow, and a material, as the words Revit shows). Names a family can't take are made ones it
+can (`Weight Net (Kg)`: `Weight Net Kg`; `42 Circuit Height`: `_42 Circuit Height`). Its reference planes, dimensions and
+formulas are not read, so a value changed drives nothing: the shape is the one it was saved with. What a category or a
+parameter refuses brings it in as a generic model, else as its shape alone, and the notes on the status bar say so, with how
+many of its elements, types and parameters came in; a profile or an annotation family draws no solid and is refused, saying why. The document has no file:
 Save asks where its `.bimf` goes, and Load into Project loads it. The test reads the families `BIMCRAFT_RFA` names (parted like
 a `PATH`), never a committed one; of five of the project owner's (a flow switch, a side-wall sprinkler, an axial fan, a water
-curtain nozzle, a mullion profile) four came in, 892 to 11,827 triangles each, and the profile was refused.
+curtain nozzle, a mullion profile) four came in, 892 to 11,827 triangles each, and the profile was refused. Of all 40 of theirs
+(2026-12-22), the 36 with solids came in with their categories, 1 to 14 types and up to 64 parameters each; the four profiles
+were refused.

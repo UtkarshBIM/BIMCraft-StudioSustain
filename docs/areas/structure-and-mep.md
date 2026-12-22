@@ -833,3 +833,27 @@ With a complete section on the type, omit the measurement parameters from
 for one check. Use `clear_section: null` to remove the saved measurements.
 Existing projects can keep using explicit measurements.
 Use `conduit` (CN) and `cable_tray` (CT) to place the elements.
+
+## Fittings
+
+Pipes, ducts and cable trays get their fittings as they are drawn, as in Revit: `pipe`, `duct` and `cable_tray` with
+`fittings: true` (the desktop's Options Bar has **Fittings**, on by default), or `fittings {ids}` (Systems > Generate
+Fittings) for runs already drawn. `fittings.rs` places them:
+
+- an **elbow** where two ends meet and turn (1° to 150°); a round one turns on one and a half diameters, a rectangular one on
+  its width in the plane it turns in, less where a run is too short for it (a fitting takes at most 45% of a run, so there is
+  room for one at its other end); where the sizes differ it is a reducing elbow;
+- a **transition** (a reducer) where they go straight on in two sizes, its sides tapering at 15°, at least 100 mm long;
+- a **tee** where an end meets another run along its length, within its section: the other run is split there.
+
+Each is sized from the runs it joins, never a family's default: a 150 mm pipe's elbow is 150 across, a 600 x 300 duct's is 600
+by 300. A fitting is a component of a family made for its shape and size, named for them (`Pipe Elbow Ø150 × 90° R225`,
+`Duct Transition 600 x 400 - 400 x 300`, `Cable Tray Tee 300 x 100 - 200 x 50 × 90°`), of the category Pipe Fittings, Duct
+Fittings or Cable Tray Fittings (IFC's `IfcPipeFitting`, `IfcDuctFitting`, `IfcCableCarrierFitting`), its sizes its parameters,
+and reused wherever the same one is needed. Its forms are meshes in its own axes; a fitting turning in plan stands turned (or
+mirrored, turning right), one on sloped or rising runs is tilted (`tilt`). A pipe fitting has a pipe connector at each end, so
+`network` runs through it. The runs are cut back as far as the fitting reaches, so an end joined by one meets nothing and a
+second pass leaves it. What gets none says why in `notes` (too short, more than two ends at a point, a turn too sharp).
+
+A fitting is placed once: resizing or moving a run afterwards leaves it as it was, and Generate Fittings places none where the
+runs no longer meet; delete it and draw again.

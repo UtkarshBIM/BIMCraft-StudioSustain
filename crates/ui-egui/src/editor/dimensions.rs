@@ -879,6 +879,13 @@ impl FamilyEditor {
                     }
                 }
                 Edit::FormShift(i, by) => self.shift_sketch(i, by),
+                Edit::MeshShift(i, d) => {
+                    let Some(ft) = self.forms.get(i) else { continue };
+                    let Ok(mut f) = ft.form() else { continue };
+                    bimcraft_core::family::constraints::shift_mesh(&mut f, d);
+                    let tag = ft.tag;
+                    self.forms[i] = FormText::again(&f, tag);
+                }
                 Edit::Parameter(name, v) => {
                     let Some(at) = self.param_at(&name) else { continue };
                     let text = number_text(v);

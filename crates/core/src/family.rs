@@ -77,6 +77,8 @@ pub enum Category {
     DuctTerminal,
     /// A duct fitting: an elbow, a tee, a transition, what joins ducts.
     DuctFitting,
+    /// A cable tray fitting: a bend, a tee, a cross, a reducer, what joins cable trays.
+    CableTrayFitting,
     /// Mechanical equipment: an air handling unit, a split or rooftop air conditioning unit, what moves and treats the air.
     MechanicalEquipment,
     /// A distribution board.
@@ -121,7 +123,7 @@ pub enum Space {
 impl Category {
     /// The categories a component may be of (a door's or a window's family is placed in a wall), in the order an import reads
     /// them.
-    pub const PLACED: [Category; 20] = [
+    pub const PLACED: [Category; 21] = [
         Category::Furniture,
         Category::Plumbing,
         Category::Drain,
@@ -129,6 +131,7 @@ impl Category {
         Category::PipeAccessory,
         Category::DuctTerminal,
         Category::DuctFitting,
+        Category::CableTrayFitting,
         Category::MechanicalEquipment,
         Category::Equipment,
         Category::Outlet,
@@ -159,6 +162,7 @@ impl Category {
                 | Category::PipeFitting
                 | Category::PipeAccessory
                 | Category::DuctFitting
+                | Category::CableTrayFitting
                 | Category::MechanicalEquipment
         )
     }
@@ -175,6 +179,7 @@ impl Category {
             Category::PipeAccessory => ("IFCVALVE", OPEN, None),
             Category::DuctTerminal => ("IFCAIRTERMINAL", OPEN, None),
             Category::DuctFitting => ("IFCDUCTFITTING", OPEN, None),
+            Category::CableTrayFitting => ("IFCCABLECARRIERFITTING", OPEN, None),
             Category::MechanicalEquipment => ("IFCUNITARYEQUIPMENT", OPEN, None),
             Category::Equipment => ("IFCELECTRICDISTRIBUTIONBOARD", ".DISTRIBUTIONBOARD.", None),
             Category::Outlet => ("IFCOUTLET", ".POWEROUTLET.", None),
@@ -224,6 +229,7 @@ impl Category {
             Category::DuctFitting => {
                 &[("bend", ".BEND."), ("tee", ".JUNCTION."), ("transition", ".TRANSITION."), ("coupling", ".CONNECTOR.")]
             }
+            Category::CableTrayFitting => &[("bend", ".BEND."), ("tee", ".TEE."), ("cross", ".CROSS."), ("transition", ".REDUCER.")],
             Category::MechanicalEquipment => &[
                 ("airhandler", ".AIRHANDLER."),
                 ("airconditioningunit", ".AIRCONDITIONINGUNIT."),

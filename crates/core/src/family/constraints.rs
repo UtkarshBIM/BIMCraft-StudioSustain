@@ -689,6 +689,14 @@ pub enum Edit {
     PlaneTurn(Guid, [P3; 3]),
     /// Form `i`'s sketch on a turned plane slid along that plane's axes (x, y), so it keeps its place on it.
     FormShift(usize, [f64; 2]),
+    /// Form `i`, a mesh (a file's triangles, which has no sketch), moved by so much in the family's axes ([`shift_mesh`]).
+    MeshShift(usize, P3),
+}
+
+/// `form`'s triangles, a mesh's, moved by `d` in the family's axes.
+pub fn shift_mesh(form: &mut Form, d: P3) {
+    let moved: Vec<[P3; 3]> = form.mesh.iter().map(|t| t.map(|p| [p[0] + d[0], p[1] + d[1], p[2] + d[2]])).collect();
+    form.mesh = std::sync::Arc::new(moved);
 }
 
 /// What a solve holds where it is told, besides the constraints: a plane at an offset along its normal, or a reference at a

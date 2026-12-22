@@ -1031,6 +1031,8 @@ fn a_pipe_is_drawn_sloped_and_of_the_diameter_typed_on_the_options_bar_and_its_c
     assert!(h.query_by_label("Diameter:").is_some() && h.query_by_label("Slope:").is_some(), "on the Options Bar");
     h.state_mut().pipe_diameter = "110".into();
     h.state_mut().pipe_slope = "2".into();
+    // Its fittings are another test's: here the runs end where they were drawn.
+    h.state_mut().auto_fittings = false;
     // 4 m at 2 %: it falls 80 mm; the next, 3 m on, goes on from there and falls 60 more.
     click(&mut h, P2(1000.0, 1000.0));
     click(&mut h, P2(5000.0, 1000.0));
@@ -1051,4 +1053,37 @@ fn a_pipe_is_drawn_sloped_and_of_the_diameter_typed_on_the_options_bar_and_its_c
     click(&mut h, P2(3000.0, 3000.0));
     assert_eq!(ids(&h, "pipe").len(), 2);
     assert!(h.state().status.error && h.state().status.text.contains("slope"), "{:?}", h.state().status);
+}
+
+#[test]
+fn a_pipe_drawn_round_a_corner_gets_an_elbow_of_the_diameter_typed_unless_fittings_are_off() {
+    let mut h = app(BOX);
+    from_tab(&mut h, "Plumbing", "Pipe");
+    assert!(h.query_by_label("Fittings").is_some(), "on the Options Bar, on");
+    h.state_mut().pipe_diameter = "150".into();
+    click(&mut h, P2(1000.0, 1000.0));
+    click(&mut h, P2(5000.0, 1000.0));
+    click(&mut h, P2(5000.0, 4000.0));
+    assert_eq!(ids(&h, "pipe").len(), 2, "{:?}", h.state().status);
+    let m = &h.state().session.model;
+    let elbows: Vec<String> = m
+        .elements
+        .iter()
+        .map(|(_, e)| e)
+        .filter_map(|e| if let Element::Component(c) = e { Some(c.family.clone()) } else { None })
+        .filter(|f| m.families.get(f).is_some_and(|f| f.category == bimcraft_core::family::Category::PipeFitting))
+        .collect();
+    assert_eq!(elbows.len(), 1, "{elbows:?}");
+    assert!(elbows[0].contains("Ø150") && elbows[0].contains("90°"), "{elbows:?}");
+    // Off, nothing is placed.
+    let components =
+        |h: &Harness<BimApp>| h.state().session.model.elements.iter().filter(|(_, e)| matches!(e, Element::Component(_))).count();
+    let before = components(&h);
+    key(&mut h, Key::Escape);
+    h.state_mut().auto_fittings = false;
+    click(&mut h, P2(1000.0, 6000.0));
+    click(&mut h, P2(4000.0, 6000.0));
+    click(&mut h, P2(4000.0, 8000.0));
+    assert_eq!(ids(&h, "pipe").len(), 4, "{:?}", h.state().status);
+    assert_eq!(components(&h), before);
 }

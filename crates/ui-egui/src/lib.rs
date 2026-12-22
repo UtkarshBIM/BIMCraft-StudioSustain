@@ -934,6 +934,8 @@ pub struct BimApp {
     pub(crate) pipe_slope: String,
     /// Where a sloped run ended, the next one of the chain starting there: its height over the level.
     pub(crate) run_from: Option<f64>,
+    /// Whether a pipe, a duct or a cable tray drawn gets its fittings (elbows, tees, transitions) where it meets others.
+    pub(crate) auto_fittings: bool,
     /// The Options Bar's justification and offset of the run tools not on screen, by category, and whose are.
     run_kept: BTreeMap<&'static str, (Justify, String)>,
     run_loaded: &'static str,
@@ -2165,6 +2167,7 @@ impl BimApp {
             pipe_diameter: String::new(),
             pipe_slope: String::new(),
             run_from: None,
+            auto_fittings: true,
             run_kept: BTreeMap::new(),
             run_loaded: "beam",
             footing_thickness: units.length(400.0),

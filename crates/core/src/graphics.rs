@@ -28,7 +28,7 @@ mod fill_tests;
 /// The categories a plan, a section or a 3D view draws, and so may hide and override: those of the
 /// model, then those of the annotation. A family component is of its family's category (see [`COMPONENTS`]); `component`, which
 /// names them all, is no row of its own (see [`COMPONENT`]).
-pub const MODEL: [&str; 53] = [
+pub const MODEL: [&str; 54] = [
     "wall",
     "floor",
     "ceiling",
@@ -64,6 +64,7 @@ pub const MODEL: [&str; 53] = [
     "pipeaccessory",
     "ductterminal",
     "ductfitting",
+    "cabletrayfitting",
     "mechanicalequipment",
     "equipment",
     "outlet",
@@ -89,7 +90,7 @@ pub const MODEL: [&str; 53] = [
 pub const COMPONENT: &str = "component";
 /// The categories of family components, the names a family's category goes by in a file: one row each in Visibility/Graphics
 /// and Object Styles, in [`MODEL`]. A door's or a window's family is placed in a wall as a door or a window, so it has none.
-pub const COMPONENTS: [&str; 21] = [
+pub const COMPONENTS: [&str; 22] = [
     "furniture",
     "casework",
     "plumbing",
@@ -98,6 +99,7 @@ pub const COMPONENTS: [&str; 21] = [
     "pipeaccessory",
     "ductterminal",
     "ductfitting",
+    "cabletrayfitting",
     "mechanicalequipment",
     "equipment",
     "outlet",
@@ -285,6 +287,7 @@ pub fn component_category(category: crate::family::Category) -> Option<&'static 
         C::PipeAccessory => "pipeaccessory",
         C::DuctTerminal => "ductterminal",
         C::DuctFitting => "ductfitting",
+        C::CableTrayFitting => "cabletrayfitting",
         C::MechanicalEquipment => "mechanicalequipment",
         C::Equipment => "equipment",
         C::Outlet => "outlet",

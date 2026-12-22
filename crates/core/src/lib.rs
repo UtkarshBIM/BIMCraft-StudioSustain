@@ -143,6 +143,9 @@ mod file_extension_tests;
 mod file_tests;
 pub mod files;
 pub mod fills;
+pub mod fittings;
+#[cfg(test)]
+mod fittings_tests;
 mod fixtures;
 #[cfg(test)]
 mod flip_tests;

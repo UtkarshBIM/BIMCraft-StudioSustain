@@ -313,6 +313,10 @@ impl BimApp {
             let l = ui.label(t("Top Offset:"));
             ui.add(TextEdit::singleline(&mut self.footing_top).desired_width(64.0).hint_text(hint)).labelled_by(l.id);
         }
+        if bimcraft_core::fittings::category(category).is_some() {
+            ui.checkbox(&mut self.auto_fittings, t("Fittings"))
+                .on_hover_text(t("Place elbows, tees and transitions where it meets others, sized from them"));
+        }
         ui.checkbox(&mut self.chain, t("Chain"));
     }
 
@@ -366,6 +370,9 @@ impl BimApp {
             }
         } else {
             p["offset"] = json!(height(&self.footing_top)?);
+        }
+        if self.auto_fittings && bimcraft_core::fittings::category(category).is_some() {
+            p["fittings"] = json!(true);
         }
         Ok(self.typed(category, p))
     }
@@ -424,9 +431,12 @@ impl BimApp {
                 let sloped = params.get("slope").is_some();
                 if let Some(made) = self.run(command(category), params) {
                     self.tool = Tool::Run(category, self.chain.then_some(p));
-                    // A sloped run's next one, chained, starts where it ended.
+                    // A sloped run's next one, chained, starts where it ended: before a fitting cut it back, where it was drawn to.
                     let last = made["ids"].as_array().and_then(|ids| ids.last()).and_then(Value::as_u64);
-                    let end = last.and_then(|id| self.session.model.elements.get(id)).and_then(|e| e.run()).and_then(|r| r.end_offset);
+                    let drawn = made["ends"].as_array().and_then(|e| e.last()).and_then(|e| e["end_offset"].as_f64());
+                    let end = drawn.or_else(|| {
+                        last.and_then(|id| self.session.model.elements.get(id)).and_then(|e| e.run()).and_then(|r| r.end_offset)
+                    });
                     self.run_from = if sloped && self.chain { end } else { None };
                 }
             }

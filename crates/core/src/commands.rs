@@ -1386,7 +1386,7 @@ pub static ALL: &[Command] = &[
          for a single segment, so a drain falls and a riser rises; the same point twice and two heights make one stand upright. \
          `slope` (percent, in place of `end_offset`) makes each segment fall that much along its length from where the one \
          before ended (2: 20 mm a metre; negative rises). `diameter` (mm) is its outside diameter: the project's round pipe type \
-         of that size, or one made for it. `system` names the system it belongs to (\"Água fria\", \"Esgoto\")",
+         of that size, or one made for it. `system` names the system it belongs to (\"Água fria\", \"Esgoto\"). `fittings: true` places the fittings where its runs meet each other and the runs of its category already there, sized from them (see `fittings`)",
         pipe,
     ),
     edit(
@@ -1397,7 +1397,7 @@ pub static ALL: &[Command] = &[
          segment of the points: its section the type's (category duct: `width` across by `depth` deep, or round, `width` the \
          diameter), its `justify` line (centre by default) `offset` mm over the level at its start (0: at the level) and \
          `end_offset` at its end (the same: level), for a single segment; the same point twice and two heights make one stand \
-         upright. `system` names the system it belongs to (\"Supply air\", \"Exhaust\")",
+         upright. `system` names the system it belongs to (\"Supply air\", \"Exhaust\"). `fittings: true` places the fittings where its runs meet each other and the runs of its category already there, sized from them (see `fittings`)",
         duct,
     ),
     edit(
@@ -1413,7 +1413,7 @@ pub static ALL: &[Command] = &[
         ui_msg!("Cable Tray"),
         &["CT"],
         "{points: [[x,y],…], closed?, type?, level?, offset?, end_offset?, justify?: top|centre|bottom, system?} a cable tray (eletrocalha) \
-         for each segment of the points, as `pipe` lays them: its section the type's `width` across by `depth` deep",
+         for each segment of the points, as `pipe` lays them: its section the type's `width` across by `depth` deep. `fittings: true` places the fittings where its runs meet each other and the runs of its category already there, sized from them (see `fittings`)",
         cable_tray,
     ),
     edit(
@@ -3673,6 +3673,21 @@ pub static ALL: &[Command] = &[
         morph,
     )
     .menu("Modify > Convert to Morph"),
+    edit(
+        "fittings",
+        ui_msg!("Generate Fittings"),
+        &[],
+        "{ids: [id,…]} places the fittings at the ends of pipes, ducts and cable trays `ids` where they meet others of their \
+         category, as Revit places them while a run is drawn: an elbow where two ends meet and turn (a reducing one where their \
+         sizes differ), a transition where they go straight on in two sizes, and a tee where an end meets another run along its \
+         length, which is split there. Each fitting is sized from the runs it joins (a 150 mm pipe's elbow is 150 across, a \
+         600 x 300 duct's 600 by 300), a component of a pipe, duct or cable tray fitting family made for that shape and size \
+         (`Pipe Elbow Ø150 × 90° R225`) and reused; a pipe fitting has a pipe connector at each end, so `network` runs through \
+         it. The runs are cut back as far as the fitting reaches. Ends already joined by a fitting meet nothing and are left. \
+         Returns {fittings: [ids], notes: [why a joint got none]}",
+        fittings,
+    )
+    .menu("Systems > Generate Fittings"),
     edit(
         "morph_push",
         ui_msg!("Push/Pull"),
@@ -19626,9 +19641,38 @@ fn chain(s: &mut Session, p: &Value, category: &str) -> R {
         None => p,
     };
     let made = runs_of(&s.model, p, category)?;
+    let want_fittings = crate::fittings::category(category).is_some() && flag(command_of(category), p, "fittings")?;
     let m = s.model_mut();
     let ids: Vec<Id> = made.into_iter().map(|e| m.insert(e)).collect();
-    Ok(json!({"ids": ids}))
+    if !want_fittings {
+        return Ok(json!({"ids": ids}));
+    }
+    // Where each run ends, before fittings cut it back: where the next one drawn goes on from.
+    let ends: Vec<Value> = ids
+        .iter()
+        .filter_map(|id| {
+            s.model.elements.get(*id)?.run().map(|r| json!({"end": [r.end.0, r.end.1], "end_offset": r.end_offset.unwrap_or(r.offset)}))
+        })
+        .collect();
+    let placed = crate::fittings::place(s, &ids)?;
+    Ok(json!({"ids": ids, "fittings": placed.fittings, "notes": placed.notes, "ends": ends}))
+}
+
+fn fittings(s: &mut Session, p: &Value) -> R {
+    let c = "fittings";
+    only(c, p, &["ids"])?;
+    let ids = ids_param(c, &s.model, p)?;
+    if ids.is_empty() {
+        return Err(bad(c, "give the pipes, ducts or cable trays to place fittings on: `ids`"));
+    }
+    for id in &ids {
+        let e = s.model.elements.get(*id).ok_or_else(|| bad(c, format!("there's no element {id}")))?;
+        if crate::fittings::category(e.category()).is_none() {
+            return Err(bad(c, format!("{id} is a {}, not a pipe, a duct or a cable tray", e.category())));
+        }
+    }
+    let placed = crate::fittings::place(s, &ids).map_err(|why| bad(c, why))?;
+    Ok(json!({"fittings": placed.fittings, "notes": placed.notes}))
 }
 
 /// `p` with its `type` the round type of `category` that is `d` mm across: one the project has, else one made after the
