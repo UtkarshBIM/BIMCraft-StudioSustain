@@ -832,7 +832,7 @@ fn duct_fittings(language: Language) -> Vec<(String, Value)> {
             "parameters": rect_params,
             "types": rect_types,
             "forms": [bx(-1.0, -0.5, 0.0, 0.5), poly(&[(a, -a), (b, a), (a, b), (-a, a)]), poly(&[(0.0, -0.5), (a, -a), (0.0, 0.0)])],
-            "connectors": [rect(-1.0, 0.0, [-1.0, 0.0, 0.0]), rect(s45, s45, [s45, s45, 0.0])]
+            "connectors": [rect(-1.0, 0.0, [-1.0, 0.0, 0.0]), rect(s45, s45, [1.0, 1.0, 0.0])]
         }),
     ));
     // A rectangular tee: its main along x and its branch toward +y, all of its size.
