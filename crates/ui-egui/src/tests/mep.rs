@@ -520,12 +520,12 @@ fn a_selected_run_of_the_mep_has_its_palette_and_edit_type_changes_its_round_sec
                 "Length",
             ]
         } else {
-            &["Reference Level", "Start Level Offset", "End Level Offset", "Z Justification", "System Type", "Length"]
+            &["Reference Level", "Start Level Offset", "End Level Offset", "Z Justification", "System", "Length"]
         };
         for row in rows {
             assert!(h.query_by_label(row).is_some(), "{row}");
         }
-        type_into(&mut h, "System Type", "Esgoto");
+        type_into(&mut h, if rows.contains(&"System Type") { "System Type" } else { "System" }, "Esgoto");
         key(&mut h, Key::Enter);
         assert_eq!(field(&h, a, "system"), json!("Esgoto"));
         // Edit Type: a round type says its diameter, not a depth; a rectangular one its width and its depth; and its roundness and
@@ -1203,4 +1203,52 @@ wall {\"points\":[[0,6000],[8000,6000]]}");
     click(&mut h, P2(1000.0, 6000.0));
     click(&mut h, P2(6000.0, 3000.0));
     assert!((ends_of(&h, d[1])[1][1] - 6000.0).abs() < 0.1, "{:?} {:?}", ends_of(&h, d[1]), h.state().status);
+}
+
+#[test]
+fn a_run_being_routed_shows_its_angle_from_the_one_before_in_the_plan() {
+    for c in ["pipe", "duct", "cabletray", "beam"] {
+        let mut h = app(&format!(
+            "{} {{\"points\": [[1000, 1000], [4000, 1000]], \"offset\": 500}}",
+            if c == "cabletray" { "cable_tray" } else { c }
+        ));
+        let m = std::sync::Arc::clone(&h.state().session.model);
+        let level = m.levels()[0].0;
+        let turn = |h: &Harness<BimApp>, to: P2| h.state().run_turn(&m, c, level, P2(4000.0, 1000.0), to);
+        assert_eq!(turn(&h, P2(5000.0, 2000.0)), Some((Some(P2(1.0, 0.0)), 45.0)), "{c}");
+        // Drawn with the tool on, the start clicked and the cursor off to a side.
+        h.state_mut().set_tool(Tool::Run(c, Some(P2(4000.0, 1000.0))));
+        let at = h.state().screen(P2(4000.0, 3000.0));
+        h.hover_at(at);
+        h.run();
+        let shown = format!("{:?}", h.output().shapes);
+        assert!(shown.contains("90°"), "{c}: the angle is on the canvas");
+        // `BIMCRAFT_GUIDES_DUMP=<folder>` writes what a person would look at, at 45 degrees.
+        if let Ok(folder) = std::env::var("BIMCRAFT_GUIDES_DUMP") {
+            let at = h.state().screen(P2(5500.0, 2500.0));
+            h.hover_at(at);
+            h.run();
+            h.render().unwrap().save(std::path::Path::new(&folder).join(format!("angle-{c}.png"))).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_run_being_routed_in_the_3d_view_shows_its_angle_from_the_one_before() {
+    let mut h = app("duct {\"points\": [[0, 0], [4000, 0]], \"offset\": 2600}");
+    h.state_mut().open_sheet(Sheet::View3D);
+    h.run();
+    h.state_mut().set_tool(Tool::Run("duct", Some(P2(4000.0, 0.0))));
+    let d = ids(&h, "duct")[0];
+    h.state_mut().run_from3d = Some(ends_of(&h, d)[1]);
+    let r = h.state().orbit.rect;
+    for at in [r.center() + egui::vec2(120.0, 90.0), r.center() + egui::vec2(160.0, -60.0)] {
+        h.hover_at(at);
+        h.run();
+        let shown = format!("{:?}", h.output().shapes);
+        assert!(shown.contains('°'), "the angle is in the view");
+    }
+    if let Ok(folder) = std::env::var("BIMCRAFT_GUIDES_DUMP") {
+        h.render().unwrap().save(std::path::Path::new(&folder).join("angle-3d.png")).unwrap();
+    }
 }

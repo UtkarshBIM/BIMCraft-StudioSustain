@@ -833,6 +833,33 @@ fn split_target(m: &Model, id: Id) -> bool {
     }
 }
 
+/// The way the run that one of `category` from `a` to `q` goes on from carries on (toward `q` along a main), and the angle
+/// between the two, in space.
+fn turned(m: &Model, category: &str, a: P3, q: P3) -> Option<(P3, f64)> {
+    let before = bimcraft_core::runs::before(m, category, P2(a[0], a[1]), a[2], 1000.0)?;
+    let d = carried(q, a, -1.0);
+    let back = before.branch && before.way.iter().zip(&d).map(|(x, y)| x * y).sum::<f64>() < 0.0;
+    Some((if back { before.way.map(|v| -v) } else { before.way }, before.turn(d)?))
+}
+
+/// `a` and `by` times `d`.
+fn carried(a: P3, d: P3, by: f64) -> P3 {
+    [a[0] + d[0] * by, a[1] + d[1] * by, a[2] + d[2] * by]
+}
+
+/// The run before carried on past the joint, dashed to `on`, and the angle to the one drawn from `from` to `to`.
+fn show_turn(p: &egui::Painter, on: Pos2, from: Pos2, to: Pos2, angle: f64) {
+    if !on.is_finite() || !from.is_finite() {
+        return;
+    }
+    p.extend(egui::Shape::dashed_line(&[from, on], egui::Stroke::new(1.0, canvas_pal().accent), 8.0, 4.0));
+    let (a, b) = (on - from, to - from);
+    let middle = a.normalized() + b.normalized();
+    if angle > 0.0 && a.length() > 20.0 && b.length() > 60.0 && middle.length() > 0.1 {
+        crate::canvas::tag(p, from + middle.normalized() * 36.0, egui::Align2::CENTER_CENTER, crate::canvas::degrees(angle));
+    }
+}
+
 impl BimApp {
     /// Split Element's click in the 3D view on `id`, at point `at` of its face: a run cut at the point of its centre line
     /// nearest that (a riser at that height), a wall where the point is over its line, a floor along the line through this
@@ -3180,7 +3207,18 @@ impl BimApp {
             {
                 p.line_segment([from, at], Stroke::new(1.0, pal().accent));
                 let long = P2(b[0], b[1]).dist(P2(q[0], q[1])).hypot(q[2] - b[2]);
-                crate::canvas::tag(&p, at + vec2(12.0, -12.0), egui::Align2::LEFT_BOTTOM, model.with_unit(long));
+                let mut text = model.with_unit(long);
+                if let Tool::Run(category, _) = &self.tool
+                    && self.run_from3d.is_none()
+                    && let Some((way, angle)) = turned(&model, category, b, q)
+                {
+                    show_turn(&p, screen(carried(b, way, long.min(1500.0))), from, at, angle);
+                    text = format!("{text}  {}", crate::canvas::degrees(angle));
+                }
+                // One that goes on from an end of the model says its own, at that end's height, below.
+                if self.run_from3d.is_none() {
+                    crate::canvas::tag(&p, at + vec2(12.0, -12.0), egui::Align2::LEFT_BOTTOM, text);
+                }
             }
             let diamond = [vec2(0.0, -6.0), vec2(6.0, 0.0), vec2(0.0, 6.0), vec2(-6.0, 0.0)].map(|d| at + d).to_vec();
             p.add(egui::Shape::closed_line(diamond, Stroke::new(2.0, pal().accent)));
@@ -3385,8 +3423,24 @@ impl BimApp {
             && let Some(a) = self.run_from3d
             && let Some(at) = hover
         {
-            let to = run_end_at(at).map_or(at, |q| on_screen(&cam, rect, ppp, q));
-            p.line_segment([on_screen(&cam, rect, ppp, a), to], egui::Stroke::new(2.5, canvas_pal().accent));
+            let end = run_end_at(at).or_else(|| cam.on_plane(px(at), a[2]));
+            let to = end.map_or(at, |q| on_screen(&cam, rect, ppp, q));
+            let from = on_screen(&cam, rect, ppp, a);
+            p.line_segment([from, to], egui::Stroke::new(2.5, canvas_pal().accent));
+            // How long it is, and its angle from the run it goes on from.
+            if let Some(q) = end
+                && let Tool::Run(category, _) = &self.tool
+                && to.is_finite()
+            {
+                let d = carried(q, a, -1.0);
+                let long = P2(d[0], d[1]).length().hypot(d[2]);
+                let mut text = model.with_unit(long);
+                if let Some((way, angle)) = turned(&model, category, a, q) {
+                    show_turn(&p, on_screen(&cam, rect, ppp, carried(a, way, long.min(1500.0))), from, to, angle);
+                    text = format!("{text}  {}", crate::canvas::degrees(angle));
+                }
+                crate::canvas::tag(&p, to + vec2(12.0, -12.0), egui::Align2::LEFT_BOTTOM, text);
+            }
         }
         let specify_click = click.filter(|_| specifying).and_then(dim_pick);
         let paste_click = click.filter(|_| pasting).map(paste_point);

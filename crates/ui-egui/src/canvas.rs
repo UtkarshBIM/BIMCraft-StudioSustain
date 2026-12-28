@@ -1875,7 +1875,7 @@ fn norm_turn(a: f64) -> f64 {
 }
 
 /// An angle as a ruler reads it: to the hundredth of a degree.
-fn degrees(a: f64) -> String {
+pub(crate) fn degrees(a: f64) -> String {
     format!("{}°", (a * 100.0).round() / 100.0 + 0.0)
 }
 
@@ -6630,6 +6630,13 @@ impl BimApp {
         }
     }
 
+    /// The angle a run drawn from `start` to `end` makes with the one it goes on from, or the main it branches off, and the way
+    /// that one goes on in plan (none from a riser).
+    pub(crate) fn run_turn(&self, m: &Model, category: &str, level: Id, start: P2, end: P2) -> Option<(Option<P2>, f64)> {
+        let b = bimcraft_core::runs::before(m, category, start, m.elevation(level), 10_000.0)?;
+        Some((b.plan_way(end - start), b.plan_turn(end - start)?))
+    }
+
     /// The listening dimensions of a shape being drawn, with the cursor at `next`: a rectangle's width and height by
     /// their sides, a radius, an angle or a reach by the cursor, each as typed once something is; else the length
     /// from the last point, as a line's. The number Tab is on is boxed.
@@ -7385,7 +7392,29 @@ impl BimApp {
                 for e in self.run_sketch(m, category, level, start, end) {
                     sketched(&e);
                 }
-                label(cursor, m.length(start.dist(end)));
+                let turn = self.run_turn(m, category, level, start, end);
+                label(
+                    cursor,
+                    turn.map_or_else(|| m.length(start.dist(end)), |(_, a)| format!("{}  {}", m.length(start.dist(end)), degrees(a))),
+                );
+                // The run before carried on past the point, dashed, and the angle from it to this one.
+                if let Some((Some(way), angle)) = turn {
+                    let c = sc.screen(start);
+                    let on = |d: P2| {
+                        let (x, y) = sc.v.along(d.unit());
+                        vec2(x as f32, y as f32).normalized()
+                    };
+                    let (a, b) = (on(way), on(end - start));
+                    dashed(c, c + a * 90.0);
+                    let long = sc.screen(end).distance(c);
+                    if long >= 30.0 && angle > 0.0 {
+                        p.extend(corner_arc(c, a * 90.0, b * long, GuideLook::of(p, false)));
+                        let middle = a + b;
+                        // Back over the one before, beside it.
+                        let middle = if middle.length() < 0.1 { a.rot90() } else { middle.normalized() };
+                        tag(p, c + middle * 44.0, Align2::CENTER_CENTER, degrees(angle));
+                    }
+                }
                 return;
             }
             // The framing member a second click would make, from its start to the cursor.

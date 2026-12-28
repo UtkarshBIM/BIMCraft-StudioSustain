@@ -250,7 +250,7 @@ fn a_selected_beams_palette_sets_its_heights_justification_and_system() {
     click(&mut h, P2(3000.0, 1000.0));
     assert_eq!(h.state().selection, [beam]);
     assert!(h.query_by_label("Modify | Beams").is_some());
-    for row in ["Reference Level", "Start Level Offset", "End Level Offset", "Z Justification", "System Type", "Length"] {
+    for row in ["Reference Level", "Start Level Offset", "End Level Offset", "Z Justification", "System", "Length"] {
         assert!(h.query_by_label(row).is_some(), "{row}");
     }
     type_into(&mut h, "Start Level Offset", "3000");
@@ -263,7 +263,7 @@ fn a_selected_beams_palette_sets_its_heights_justification_and_system() {
     h.run();
     press(&mut h, "Centre");
     assert_eq!(field(&h, beam, "justify"), json!("centre"));
-    type_into(&mut h, "System Type", "Frame A");
+    type_into(&mut h, "System", "Frame A");
     key(&mut h, Key::Enter);
     assert_eq!(field(&h, beam, "system"), json!("Frame A"));
     // A length it cannot have is refused in the palette's way, and the beam stays.

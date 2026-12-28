@@ -92,7 +92,7 @@ type Handed = Arc<std::sync::Mutex<Vec<Option<std::path::PathBuf>>>>;
 
 /// An updater of 0.4.0 whose 0.5.0 is downloaded and checked, ready to install; the install writes down what it was given.
 fn ready(scratch: &Scratch, handed: &Handed) -> Updater {
-    let url = format!("https://github.com/IPedrax/BIMCraft/releases/download/v0.5.0/{}", Target::Windows.asset_name("0.5.0"));
+    let url = format!("https://github.com/UtkarshBIM/BIMCraft-StudioSustain/releases/download/v0.5.0/{}", Target::Windows.asset_name("0.5.0"));
     let net = Arc::new(Fake::default().answer(LATEST_URL, release_json("v0.5.0", Some(INSTALLER))).answer(&url, INSTALLER));
     let log = Arc::clone(handed);
     let mut u = Updater::new(net, Version::new(0, 4, 0), Some(scratch.0.join("update.json")), || {})

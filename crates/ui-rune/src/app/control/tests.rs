@@ -256,7 +256,7 @@ fn a_frame_answers_so_many_requests_and_asks_to_come_back_for_the_rest() {
 /// An updater that has downloaded 0.5.0 and been told to install it: the hand-over is a stand-in.
 fn installing(scratch: &Scratch) -> Updater {
     const INSTALLER: &[u8] = b"pretend this is an installer";
-    let url = format!("https://github.com/IPedrax/BIMCraft/releases/download/v0.5.0/{}", Target::Windows.asset_name("0.5.0"));
+    let url = format!("https://github.com/UtkarshBIM/BIMCraft-StudioSustain/releases/download/v0.5.0/{}", Target::Windows.asset_name("0.5.0"));
     let net = Arc::new(Fake::default().answer(LATEST_URL, release_json("v0.5.0", Some(INSTALLER))).answer(&url, INSTALLER));
     let mut u = Updater::new(net, Version::new(0, 4, 0), Some(scratch.0.join("update.json")), || {})
         .inline()

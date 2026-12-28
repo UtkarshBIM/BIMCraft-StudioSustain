@@ -781,7 +781,8 @@ impl BimApp {
         let Some(wall) = wall else { return };
         let on = |tool: &Tool, way: GridWay| matches!(tool, Tool::CurtainGrid { way: w, .. } if *w == way);
         let (vertical, horizontal) = (on(&self.tool, GridWay::Vertical), on(&self.tool, GridWay::Horizontal));
-        crate::ribbon::panel(ui, msg!("Curtain Grid"), |ui| {
+        // Kept whole while the tab makes room: it is what a curtain wall is selected for.
+        crate::ribbon::kept(ui, msg!("Curtain Grid"), |ui| {
             let tip = msg!(
                 "Add Vertical Grid: hover over the curtain wall to see where, click to place it with its mullions. A grid added stays when the pattern changes"
             );

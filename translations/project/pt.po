@@ -70,7 +70,7 @@ msgstr ""
 msgid "Cable Tray Tee"
 msgstr ""
 
-#: crates/core/src/commands.rs:8666
+#: crates/core/src/commands.rs:8667
 msgid "Camera"
 msgstr "Câmera"
 
@@ -583,7 +583,7 @@ msgstr "Largura da perna"
 msgid "Length"
 msgstr "Comprimento"
 
-#: crates/core/src/commands.rs:11762
+#: crates/core/src/commands.rs:11763
 #: crates/core/src/model.rs:6791
 #: crates/core/src/takeoff.rs:314
 msgid "Level"

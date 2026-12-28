@@ -9,6 +9,70 @@ use crate::profiles::Piece;
 use crate::view3d::{P3, add, cross, mul, sub, unit};
 use crate::walls::{self, Axis, Plane};
 
+/// What a run being drawn goes on from: the run that ends where it starts, or the main it branches off.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Before {
+    pub id: Id,
+    /// The way it goes on past the point, a unit vector: up or down where it stands. A main's is the way it was drawn.
+    pub way: P3,
+    /// The point is along it, not at an end of it.
+    pub branch: bool,
+}
+
+impl Before {
+    /// How many degrees a run on by `d` turns from it: 0 straight on, 90 square to it, 180 back over it, as its elbow would be
+    /// named. Off a main, from whichever way along it is nearer: 90 at most. None where `d` goes nowhere.
+    pub fn turn(&self, d: P3) -> Option<f64> {
+        let long = d.iter().map(|v| v * v).sum::<f64>().sqrt();
+        if !long.is_finite() || long <= TOL {
+            return None;
+        }
+        let along = self.way.iter().zip(&d).map(|(a, b)| a * b).sum::<f64>() / long;
+        let a = along.clamp(-1.0, 1.0).acos().to_degrees();
+        let a = if self.branch { a.min(180.0 - a) } else { a };
+        Some((a * 100.0).round() / 100.0 + 0.0)
+    }
+
+    /// The way it goes on in plan, toward `d` where it is a main; none where it stands.
+    pub fn plan_way(&self, d: P2) -> Option<P2> {
+        let w = P2(self.way[0], self.way[1]);
+        (w.length() > 1e-3).then(|| if self.branch && w.dot(d) < 0.0 { w.unit() * -1.0 } else { w.unit() })
+    }
+
+    /// [`Before::turn`] as a plan shows it, slopes apart: from one that stands, square.
+    pub fn plan_turn(&self, d: P2) -> Option<f64> {
+        let flat = self.plan_way(d).map_or([0.0, 0.0, 1.0], |w| [w.0, w.1, 0.0]);
+        Before { way: flat, ..*self }.turn([d.0, d.1, 0.0])
+    }
+}
+
+/// The run of `category` that one drawn from `from`, about `z` high, goes on from: the last made of those that end there in
+/// plan; else the one it starts on the side or the centre line of. `over` is how far from `z` one may be.
+pub fn before(m: &Model, category: &str, from: P2, z: f64, over: f64) -> Option<Before> {
+    const NEAR: f64 = 1.0;
+    let near = walls::RunsNear::new(m).runs_near(from, z - over, z + over);
+    let found = near.into_iter().filter_map(|id| {
+        let e = m.elements.get(id).filter(|e| e.category() == category)?;
+        let g = m.run_geom(e)?;
+        let (a, b) = (P2(g.a[0], g.a[1]), P2(g.b[0], g.b[1]));
+        let way = unit(sub(g.b, g.a));
+        if !way.iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        if g.vertical() {
+            return (a.dist(from) <= NEAR).then_some(Before { id, way, branch: false });
+        }
+        if b.dist(from) <= NEAR {
+            return Some(Before { id, way, branch: false });
+        }
+        if a.dist(from) <= NEAR {
+            return Some(Before { id, way: way.map(|v| -v), branch: false });
+        }
+        (geom::dist_to_segment(from, a, b) <= g.width / 2.0 + NEAR).then_some(Before { id, way, branch: true })
+    });
+    found.max_by_key(|f| (!f.branch, f.id))
+}
+
 /// Sides a round run's tube is drawn with.
 pub const SIDES: usize = 24;
 

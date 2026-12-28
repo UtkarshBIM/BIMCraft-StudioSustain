@@ -604,3 +604,34 @@ pub(crate) fn sweep_payloads(base: &mut Session, dir: &std::path::Path) -> Vec<(
         p("reload", json!({"ids": [link]})),
     ]
 }
+
+#[test]
+fn a_run_being_drawn_says_its_angle_from_the_one_before_or_the_main_it_leaves() {
+    use crate::runs::before;
+    let mut s = Session::new();
+    let a = ids(&run(&mut s, "duct", json!({"points": [[0, 0], [4000, 0]], "type": SMALL, "offset": 2600})), "ids")[0];
+    let turn = |s: &Session, c: &str, from: P2, to: P2| {
+        before(&s.model, c, from, 0.0, 10_000.0).and_then(|b| Some((b.id, b.branch, b.plan_turn(to - from)?)))
+    };
+    let end = P2(4000.0, 0.0);
+    for (to, angle) in [(P2(6000.0, 0.0), 0.0), (P2(5000.0, 1000.0), 45.0), (P2(4000.0, -900.0), 90.0), (P2(0.0, 0.0), 180.0)] {
+        assert_eq!(turn(&s, "duct", end, to), Some((a, false, angle)), "{to:?}");
+    }
+    // From its start it goes on the other way; off its middle, or its side, it is a main.
+    assert_eq!(turn(&s, "duct", P2(0.0, 0.0), P2(-1000.0, 0.0)), Some((a, false, 0.0)));
+    assert_eq!(turn(&s, "duct", P2(2000.0, 0.0), P2(1000.0, 1000.0)), Some((a, true, 45.0)));
+    assert_eq!(turn(&s, "duct", P2(2000.0, 150.0), P2(2000.0, 1000.0)), Some((a, true, 90.0)));
+    // Nothing there, nothing of its kind, and nowhere to go.
+    assert_eq!(turn(&s, "duct", P2(9000.0, 0.0), end), None);
+    assert_eq!(turn(&s, "pipe", end, P2(9000.0, 0.0)), None);
+    assert_eq!(turn(&s, "duct", end, end), None);
+    // On from the second of a chain, whose elbow cut its start back.
+    let v = run(&mut s, "duct", json!({"points": [[4000, 0], [4000, 3000]], "type": SMALL, "offset": 2600, "fittings": true}));
+    let b = ids(&v, "ids")[0];
+    assert_eq!(turn(&s, "duct", P2(4000.0, 3000.0), P2(4500.0, 3500.0)), Some((b, false, 45.0)));
+    // A riser is square to what leaves it; and up from a level one is 90 in space.
+    let up = ids(&run(&mut s, "pipe", json!({"points": [[0, 5000], [0, 5000]], "offset": 0, "end_offset": 2600})), "ids")[0];
+    assert_eq!(turn(&s, "pipe", P2(0.0, 5000.0), P2(1000.0, 5000.0)), Some((up, false, 90.0)));
+    let level = before(&s.model, "duct", P2(4000.0, 3000.0), 2600.0, 1000.0).unwrap();
+    assert_eq!(level.turn([0.0, 0.0, 500.0]), Some(90.0));
+}

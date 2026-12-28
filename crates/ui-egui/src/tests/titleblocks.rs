@@ -134,7 +134,9 @@ fn the_tools_palette_opens_title_blocks_and_the_inspector_picks_a_sheets() {
     let view = h.get_all_by_label("View").map(|n| n.rect()).find(|r| r.left() < 60.0).unwrap();
     click_at(&mut h, view.center());
     assert_eq!(h.state().tab, Tab::View);
-    press(&mut h, "Title Blocks");
+    // Low in the tab's list, which may be longer than the window: by the row itself, not where it stands.
+    h.get_by_label("Title Blocks").click_accesskit();
+    h.run();
     assert!(h.state().title_blocks_dialog.is_some(), "the palette's Title Blocks opens the dialog");
     // A project field's value, typed in the dialog, is the project's on Apply; New and Add Field make another.
     h.state_mut().title_blocks_dialog.as_mut().unwrap().set_value("CLIENTE", "Maria Conceição");

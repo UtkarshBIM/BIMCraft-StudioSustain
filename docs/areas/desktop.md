@@ -1333,3 +1333,10 @@ model's levels are copied into the project, or matched with its own, and each wa
 link, the level's GUID in the linked file, the offset and the name last seen). Reloading the link opens it when a level moved, was
 renamed or is gone: Update Level moves this project's (with what stands on it), Keep Difference makes the difference its offset, Stop
 Monitoring ends it. Deleting the link ends it too.
+
+## The angle while routing
+
+A pipe, a duct, a tray, a beam or another run being drawn says its angle from the run it goes on from, in the plan and the 3D view:
+that one carried on past the joint, dashed, an arc and the degrees (0 straight on, 45 and 90 the elbow it gets), beside the length
+at the cursor. Off the middle of a run it is measured from that main, 90 at most. The core's `runs::before` finds the run and
+`Before::turn` the angle; `BimApp::run_turn` is the plan's.
