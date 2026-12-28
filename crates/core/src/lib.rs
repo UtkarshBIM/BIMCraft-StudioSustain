@@ -228,6 +228,7 @@ mod links_tests;
 pub mod loads;
 #[cfg(test)]
 mod macro_files_tests;
+pub mod made;
 pub mod map;
 pub mod massing;
 #[cfg(test)]
@@ -238,6 +239,8 @@ pub mod mesh_in;
 #[cfg(test)]
 mod mesh_in_tests;
 pub mod model;
+#[cfg(test)]
+mod modelling_tests;
 pub mod monitor;
 pub mod morph;
 #[cfg(test)]
@@ -384,6 +387,7 @@ pub mod titleblock;
 mod titleblock_logos_tests;
 #[cfg(test)]
 mod titleblock_tests;
+pub mod trays;
 pub mod triad;
 pub mod triangulation;
 pub mod underlay;

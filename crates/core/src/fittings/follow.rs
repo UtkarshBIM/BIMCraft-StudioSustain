@@ -33,6 +33,10 @@ fn component(m: &Model, id: Id) -> Option<&Component> {
 
 /// Component `c`'s connectors for runs: the category each joins, where it is and the way it faces.
 pub(super) fn ports(m: &Model, c: &Component) -> Vec<(&'static str, P3, P3)> {
+    // One made for the run it is on follows it ([`crate::made`]), and takes no run along.
+    if c.made.is_some() {
+        return Vec::new();
+    }
     m.component_connectors(c).into_iter().filter_map(|(k, at, way)| Some((k.kind.run_category()?, at?, way?))).collect()
 }
 
@@ -372,7 +376,7 @@ impl Follow {
         }
         let placed: Option<Vec<End>> = order.iter().map(|&i| now.get(i).and_then(|(id, at_end)| end_of(&s.model, *id, *at_end))).collect();
         let made = match placed.as_deref() {
-            Some([a, b]) => joint(s, fc, a, b),
+            Some([a, b]) => joint(s, fc, a, b, c.family.contains(" Union ")),
             Some([a, b, br]) => tee_node(s, fc, a, b, br, at).map(Some),
             Some([a, b, x, y]) => cross_node(s, fc, a, b, x, y, at).map(Some),
             _ => Err(String::new()),

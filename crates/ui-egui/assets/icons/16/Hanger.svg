@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Hanger</title>
+<g transform="translate(0.8 0.8) scale(0.6)">
+<g fill="none" stroke="#353535" stroke-width="1.91" stroke-linecap="round" stroke-linejoin="round">
+<path d="M4 3L20 3" fill="none"/>
+<path d="M12 3L12 9" fill="none"/>
+<path d="M18 15L17.54 17.3L16.24 19.24L14.3 20.54L12 21L9.7 20.54L7.76 19.24L6.46 17.3L6 15L6.46 12.7L7.76 10.76L9.7 9.46L12 9L14.3 9.46L16.24 10.76L17.54 12.7Z" fill="none"/>
+</g>
+</g>
+</svg>

@@ -836,6 +836,7 @@ fn icon(category: &str) -> Icon {
         "duct" => Icon::Duct,
         "ductfitting" => Icon::DuctFitting,
         "cabletrayfitting" => Icon::CableTray,
+        "conduitfitting" => Icon::Conduit,
         "ductterminal" => Icon::Diffuser,
         "mechanicalequipment" => Icon::MechanicalEquipment,
         "conduit" => Icon::Conduit,
@@ -1583,6 +1584,8 @@ pub(crate) struct TypeDialog {
     /// A run type's section: whether it is round (then it has a diameter and no depth) and what it is made of ("" for nothing).
     /// A curtain panel's or a mullion's too, which is never round.
     shape: Option<(bool, String)>,
+    /// A cable tray type's own: what it is made as, and its spacing and thickness as typed.
+    tray: Option<(String, String, String)>,
     /// A room type's own: its rooms' floor and ceiling, and their colour on plans.
     pub(crate) room: Option<RoomRows>,
     /// A framing type's own: its spacing, plates, openings, joins, material and stock.
@@ -2170,6 +2173,13 @@ fn header_editor(ui: &mut Ui, rows: &mut Vec<HeaderRow>, units: Units) {
 /// The groups a room type's parameters are under.
 const ROOM_FINISHES: &str = msg!("Floor and Ceiling");
 const GRAPHICS: &str = msg!("Graphics");
+/// What a cable tray type may be made as, beside a plain box.
+const TRAYS: [bimcraft_core::trays::Kind; 2] = [bimcraft_core::trays::Kind::Ladder, bimcraft_core::trays::Kind::Perforated];
+
+/// What a cable tray that is a plain box is called.
+fn t_solid() -> String {
+    t(msg!("Solid Box")).to_string()
+}
 
 impl TypeDialog {
     pub(crate) fn new(m: &Model, category: &'static str, name: String, elements: Vec<Id>, show_units: bool) -> TypeDialog {
@@ -2185,6 +2195,13 @@ impl TypeDialog {
             "cornermullion" => m.types.corner_mullion.get(&name).map(|t| (false, t.material.clone())),
             _ => shape,
         };
+        let tray = (category == "cabletray").then(|| {
+            let t = m.types.runs.get(category).and_then(|t| t.get(&name)).and_then(|t| t.tray);
+            t.map_or_else(
+                || (t_solid(), String::new(), String::new()),
+                |t| (crate::lang::t(t.kind.label()).to_string(), m.field(t.spacing), m.field(t.thickness)),
+            )
+        });
         let curtain =
             (category == "wall").then(|| m.types.wall.get(&name)).flatten().and_then(|t| t.curtain.clone().map(|l| (l, t.thickness)));
         let railing = (category == "railing").then(|| m.types.railing.get(&name).cloned()).flatten();
@@ -2205,6 +2222,7 @@ impl TypeDialog {
             layers_were: layers.clone(),
             layers,
             shape,
+            tray,
             room: (category == "room").then(|| RoomRows::new(m, &name_of)),
             framing: (category == "framing").then(|| FramingRows::new(m, &name_of)),
             framing_for: None,
@@ -2351,6 +2369,23 @@ impl TypeDialog {
                 p["round"] = json!(round);
             }
             p["material"] = json!(material);
+        }
+        if let Some((kind, spacing, thickness)) = &self.tray {
+            p["tray"] = match TRAYS.iter().find(|k| t(k.label()) == kind) {
+                None => Value::Null,
+                Some(k) => {
+                    let usual = bimcraft_core::trays::Tray::new(*k);
+                    let mm = |label: &str, typed: &str, usual: f64| match typed.trim() {
+                        "" => Ok(usual),
+                        typed => units.parse(typed).ok_or_else(|| tf("{}: `{}` is not a length", &[t(label), typed])),
+                    };
+                    json!({
+                        "kind": k.word(),
+                        "spacing": mm(msg!("Spacing"), spacing, usual.spacing)?,
+                        "thickness": mm(msg!("Sheet Thickness"), thickness, usual.thickness)?,
+                    })
+                }
+            };
         }
         if let Some(room) = &self.room {
             room.params(&mut p, units)?;
@@ -5101,6 +5136,20 @@ impl BimApp {
                             ("Dimensions", Some((round, _))) if !part => tb.check(t("Round"), round),
                             ("Materials and Finishes", Some((_, material))) => tb.pick(t("Material"), material, &materials),
                             _ => {}
+                        }
+                        if g == "Dimensions"
+                            && let Some((kind, spacing, thickness)) = &mut d.tray
+                        {
+                            let kinds: Vec<String> =
+                                std::iter::once(t_solid()).chain(TRAYS.map(|k| t(k.label()).to_string())).collect();
+                            tb.pick(t(msg!("Tray Shape")), kind, &kinds);
+                            if *kind != t_solid() {
+                                let ladder = *kind == t(TRAYS[0].label());
+                                let label = if ladder { msg!("Rung Spacing") } else { msg!("Slot Spacing") };
+                                let usual = |mm: f64| model.units.length(mm);
+                                tb.text(t(label), spacing, &usual(if ladder { 300.0 } else { 100.0 }));
+                                tb.text(t(msg!("Sheet Thickness")), thickness, &usual(if ladder { 2.0 } else { 1.5 }));
+                            }
                         }
                         if let Some(room) = &mut d.room {
                             room.rows(tb, g, &model);

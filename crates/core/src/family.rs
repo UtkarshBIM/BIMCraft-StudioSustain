@@ -79,6 +79,8 @@ pub enum Category {
     DuctFitting,
     /// A cable tray fitting: a bend, a tee, a cross, a reducer, what joins cable trays.
     CableTrayFitting,
+    /// A conduit fitting: a bend, a tee, a junction box, what joins conduits.
+    ConduitFitting,
     /// Mechanical equipment: an air handling unit, a split or rooftop air conditioning unit, what moves and treats the air.
     MechanicalEquipment,
     /// A distribution board.
@@ -123,7 +125,7 @@ pub enum Space {
 impl Category {
     /// The categories a component may be of (a door's or a window's family is placed in a wall), in the order an import reads
     /// them.
-    pub const PLACED: [Category; 21] = [
+    pub const PLACED: [Category; 22] = [
         Category::Furniture,
         Category::Plumbing,
         Category::Drain,
@@ -132,6 +134,7 @@ impl Category {
         Category::DuctTerminal,
         Category::DuctFitting,
         Category::CableTrayFitting,
+        Category::ConduitFitting,
         Category::MechanicalEquipment,
         Category::Equipment,
         Category::Outlet,
@@ -163,6 +166,7 @@ impl Category {
                 | Category::PipeAccessory
                 | Category::DuctFitting
                 | Category::CableTrayFitting
+                | Category::ConduitFitting
                 | Category::MechanicalEquipment
         )
     }
@@ -179,7 +183,7 @@ impl Category {
             Category::PipeAccessory => ("IFCVALVE", OPEN, None),
             Category::DuctTerminal => ("IFCAIRTERMINAL", OPEN, None),
             Category::DuctFitting => ("IFCDUCTFITTING", OPEN, None),
-            Category::CableTrayFitting => ("IFCCABLECARRIERFITTING", OPEN, None),
+            Category::CableTrayFitting | Category::ConduitFitting => ("IFCCABLECARRIERFITTING", OPEN, None),
             Category::MechanicalEquipment => ("IFCUNITARYEQUIPMENT", OPEN, None),
             Category::Equipment => ("IFCELECTRICDISTRIBUTIONBOARD", ".DISTRIBUTIONBOARD.", None),
             Category::Outlet => ("IFCOUTLET", ".POWEROUTLET.", None),
@@ -231,7 +235,9 @@ impl Category {
             Category::DuctFitting => {
                 &[("bend", ".BEND."), ("tee", ".JUNCTION."), ("transition", ".TRANSITION."), ("coupling", ".CONNECTOR."), ("cap", ".EXIT.")]
             }
-            Category::CableTrayFitting => &[("bend", ".BEND."), ("tee", ".TEE."), ("cross", ".CROSS."), ("transition", ".REDUCER.")],
+            Category::CableTrayFitting | Category::ConduitFitting => {
+                &[("bend", ".BEND."), ("tee", ".TEE."), ("cross", ".CROSS."), ("transition", ".REDUCER.")]
+            }
             Category::MechanicalEquipment => &[
                 ("airhandler", ".AIRHANDLER."),
                 ("airconditioningunit", ".AIRCONDITIONINGUNIT."),
@@ -876,13 +882,14 @@ pub enum ConnectorKind {
     Earthing,
     Duct,
     CableTray,
+    Conduit,
 }
 
 impl ConnectorKind {
-    /// Whether it joins a run with a section of its own: a pipe, a duct or a cable tray, which need a place, a direction
+    /// Whether it joins a run with a section of its own: a pipe, a duct, a cable tray or a conduit, which need a place, a direction
     /// and a size.
     pub fn sectioned(self) -> bool {
-        matches!(self, ConnectorKind::Pipe | ConnectorKind::Duct | ConnectorKind::CableTray)
+        matches!(self, ConnectorKind::Pipe | ConnectorKind::Duct | ConnectorKind::CableTray | ConnectorKind::Conduit)
     }
 
     /// The run category it joins, for one that joins a run.
@@ -891,6 +898,7 @@ impl ConnectorKind {
             ConnectorKind::Pipe => Some("pipe"),
             ConnectorKind::Duct => Some("duct"),
             ConnectorKind::CableTray => Some("cabletray"),
+            ConnectorKind::Conduit => Some("conduit"),
             _ => None,
         }
     }
@@ -2680,9 +2688,11 @@ impl Family {
             if c.height.is_some() && !matches!(c.kind, ConnectorKind::Duct | ConnectorKind::CableTray) {
                 return Err(format!("{who}: a `height` is a rectangular duct's or a cable tray's connector's"));
             }
-            if matches!(c.kind, ConnectorKind::Duct | ConnectorKind::CableTray) && (c.direction.is_none() || c.size.is_none()) {
+            if matches!(c.kind, ConnectorKind::Duct | ConnectorKind::CableTray | ConnectorKind::Conduit)
+                && (c.direction.is_none() || c.size.is_none())
+            {
                 return Err(format!(
-                    "{who}: a duct or cable tray connector needs its `direction` (the way the run leaves it) and its `size` (its width or diameter, mm)"
+                    "{who}: a duct, cable tray or conduit connector needs its `direction` (the way the run leaves it) and its `size` (its width or diameter, mm)"
                 ));
             }
             if c.kind == ConnectorKind::CableTray && c.height.is_none() {

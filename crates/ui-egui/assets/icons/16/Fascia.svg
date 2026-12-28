@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Fascia</title>
+<g transform="translate(0.8 0.8) scale(0.6)">
+<g fill="none" stroke="#353535" stroke-width="1.91" stroke-linecap="round" stroke-linejoin="round">
+<path d="M3 5L16 11" fill="none"/>
+<path d="M3 10L16 16" fill="none"/>
+<path d="M16 10L19 10L19 20L16 20Z" fill="none"/>
+</g>
+</g>
+</svg>

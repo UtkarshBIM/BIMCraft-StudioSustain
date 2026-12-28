@@ -87,6 +87,17 @@ pub(crate) const FIXTURES: &[FixtureTool] = &[
         icon: Icon::CableTray,
     },
     FixtureTool {
+        key: "conduitfitting",
+        kinds: &[Category::ConduitFitting],
+        letters: "NF",
+        label: msg!("Conduit Fitting"),
+        title: msg!("Place Conduit Fitting"),
+        tip: msg!(
+            "Conduit Fitting (NF): an elbow or a junction box; clicked on a conduit, it goes on it at its height and of its size; Space turns it"
+        ),
+        icon: Icon::Conduit,
+    },
+    FixtureTool {
         key: "mechanical",
         kinds: &[Category::MechanicalEquipment],
         letters: "MU",
@@ -208,6 +219,11 @@ impl BimApp {
         }
     }
 
+    /// What goes along the runs selected or into them.
+    fn along_panel(&mut self, ui: &mut Ui, commands: &[&str]) {
+        panel(ui, msg!("Along Runs"), |ui| self.modelling_buttons(ui, commands));
+    }
+
     /// The button of the fixture tool `key`.
     fn fixture_button(key: &'static str) -> (Icon, &'static str, &'static str, Tool) {
         let f = fixture(key);
@@ -273,8 +289,12 @@ impl BimApp {
                 msg!("Wire (EW): click its start and its end; a chain of clicks makes a wire for each step"),
                 Tool::Run("wire", None),
             );
-            self.buttons(ui, &[conduit, tray, Self::fixture_button("cabletrayfitting"), wire]);
+            self.buttons(ui, &[conduit, Self::fixture_button("conduitfitting"), tray, Self::fixture_button("cabletrayfitting"), wire]);
         });
+        self.along_panel(
+            ui,
+            &["parallel_runs", "route", "connect_into", "cap_open_ends", "cut_to_lengths", "hanger", "run_openings", "lay_out"],
+        );
     }
 
     /// The Data tab (lógica, dados e voz, NBR 14565): its outlets, its rack and panels, and the trays and cabling between.
@@ -343,7 +363,22 @@ impl BimApp {
                 Tool::Run("pipe", None),
             );
             self.buttons(ui, &[pipe, Self::fixture_button("plumbing"), Self::fixture_button("fitting"), Self::fixture_button("accessory")]);
+            self.modelling_buttons(ui, &["flex_pipe"]);
         });
+        self.along_panel(
+            ui,
+            &[
+                "parallel_runs",
+                "route",
+                "connect_into",
+                "cap_open_ends",
+                "cut_to_lengths",
+                "insulation",
+                "hanger",
+                "run_openings",
+                "lay_out",
+            ],
+        );
     }
 
     /// The HVAC tab: Revit's HVAC panel, a duct, the fittings that join ducts and the air terminals at their ends, and Revit's
@@ -358,7 +393,22 @@ impl BimApp {
                 Tool::Run("duct", None),
             );
             self.buttons(ui, &[duct, Self::fixture_button("ductfitting"), Self::fixture_button("ductterminal")]);
+            self.modelling_buttons(ui, &["flex_duct"]);
         });
+        self.along_panel(
+            ui,
+            &[
+                "parallel_runs",
+                "route",
+                "connect_into",
+                "cap_open_ends",
+                "cut_to_lengths",
+                "insulation",
+                "hanger",
+                "run_openings",
+                "lay_out",
+            ],
+        );
         panel(ui, msg!("Mechanical"), |ui| {
             self.buttons(ui, &[Self::fixture_button("mechanical")]);
         });

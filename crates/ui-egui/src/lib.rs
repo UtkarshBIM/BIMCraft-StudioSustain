@@ -85,6 +85,7 @@ mod materials;
 mod mep;
 mod mesh;
 mod minimap;
+mod modelling;
 mod motion;
 mod notes;
 mod objectstyles;
@@ -207,6 +208,8 @@ pub enum Sheet {
 pub enum Tool {
     /// Select the element under the cursor.
     Modify,
+    /// A tool of `modelling.rs`, by its command, and the points clicked so far.
+    Make(&'static str, Vec<P2>),
     /// Rehost the selected ordinary opening by picking another straight wall in a plan.
     PickNewHost,
     /// The points of the wall chain clicked so far.
@@ -1372,6 +1375,8 @@ pub struct BimApp {
     pub(crate) manage_links: Option<manage_links::ManageLinks>,
     /// Collaborate > Copy/Monitor's window, while it is open.
     pub(crate) copy_monitor: Option<copy_monitor::CopyMonitor>,
+    /// The modelling tools' fields as typed, and their window.
+    pub(crate) modelling: modelling::Modelling,
     coordination: Option<coordination::Coordination>,
     pub(crate) asset_manager: Option<asset_manager::AssetManager>,
     /// Manage > Select by ID and IDs of Selection, while open.
@@ -2431,6 +2436,7 @@ impl BimApp {
             purge_dialog: None,
             manage_links: None,
             copy_monitor: None,
+            modelling: modelling::Modelling::default(),
             coordination: None,
             asset_manager: None,
             select_by_id: None,
@@ -2697,6 +2703,7 @@ impl BimApp {
             Tool::CurtainGrid { .. } => Some(msg!("Place Curtain Grid")),
             Tool::CurtainSegment { .. } => Some(msg!("Add/Remove Segments")),
             Tool::Wall(_) => Some(msg!("Place Wall")),
+            Tool::Make(command, _) => modelling::item(command).map(|i| i.label),
             Tool::Paint => Some("Paint"),
             Tool::Unpaint => Some("Remove Paint"),
             Tool::PickNewHost => Some(msg!("Pick New Host")),
@@ -3298,6 +3305,7 @@ impl BimApp {
             || self.purge_dialog.is_some()
             || self.manage_links.is_some()
             || self.copy_monitor.is_some()
+            || self.modelling.is_open()
             || self.coordination.as_ref().is_some_and(|d| d.visible)
             || self.asset_manager.is_some()
             || self.pdf_page_box.is_some()
@@ -3587,6 +3595,7 @@ impl BimApp {
                 (Tool::Stair(_), true) if self.stair_shape == StairShape::Risers => self.finish_stair_sketch(level),
                 (Tool::Stair(_), true) if self.stair_shape != StairShape::Spiral => self.finish_stair_path(level),
                 (Tool::Mass(_), true) => self.finish_mass(level),
+                (Tool::Make(..), true) => self.finish_modelling(level, false),
                 (Tool::DetailLine(_), true) => self.finish_detail_line(self.plan_key().unwrap_or(level)),
                 (Tool::SketchLine(_), true) if self.shape().open_ended() => self.finish_open_shape(),
                 (_, true) => self.finish_wall(),
@@ -4562,9 +4571,13 @@ impl BimApp {
             | Tool::SlopeArrow(start)
             | Tool::AddSplitLine(start) => *start,
             Tool::Scale(scale::Step::Second(a)) => Some(*a),
-            Tool::Stair(pts) | Tool::Ramp(pts) | Tool::Railing(pts) | Tool::Mass(pts) | Tool::DetailLine(pts) | Tool::SketchLine(pts) => {
-                pts.last().copied()
-            }
+            Tool::Make(_, pts)
+            | Tool::Stair(pts)
+            | Tool::Ramp(pts)
+            | Tool::Railing(pts)
+            | Tool::Mass(pts)
+            | Tool::DetailLine(pts)
+            | Tool::SketchLine(pts) => pts.last().copied(),
             _ => None,
         }
     }
@@ -4716,6 +4729,7 @@ impl BimApp {
                 Tool::Ramp(Vec::new())
             }
             Tool::Railing(pts) if !pts.is_empty() => Tool::Railing(Vec::new()),
+            Tool::Make(command, pts) if !pts.is_empty() => Tool::Make(command, Vec::new()),
             Tool::Mass(pts) if !pts.is_empty() => Tool::Mass(Vec::new()),
             Tool::DetailLine(pts) if !pts.is_empty() => Tool::DetailLine(Vec::new()),
             Tool::Shaft(Some(_)) => Tool::Shaft(None),
@@ -4955,6 +4969,7 @@ impl BimApp {
             Tool::Stair(pts)
             | Tool::Ramp(pts)
             | Tool::Railing(pts)
+            | Tool::Make(_, pts)
             | Tool::ExtrusionRoof(pts)
             | Tool::Mass(pts)
             | Tool::DetailLine(pts) => pts.clear(),
@@ -6015,6 +6030,7 @@ impl BimApp {
                     None => self.status = Status { text: t("Open a plan to sketch a property line in.").into(), error: true },
                 }
             }
+            self.modelling_buttons(ui, &["graded_region"]);
         });
         self.site_panels(ui);
     }
@@ -6075,6 +6091,9 @@ impl BimApp {
                 (Icon::Ceiling, "Ceiling", msg!("Ceiling: click inside a room for a ceiling out to its walls"), Tool::Ceiling),
             ],
         );
+        panel(ui, msg!("Edges & Text"), |ui| {
+            self.modelling_buttons(ui, &["wall_sweep", "slab_edge", "fascia", "gutter", "soffit", "stacked_wall", "model_text"]);
+        });
         self.tools(
             ui,
             msg!("Circulation"),
@@ -7062,6 +7081,7 @@ impl BimApp {
                 (Icon::Delete, "Delete", msg!("Delete (DE) the selection"), None, some),
             ],
         ];
+        panel(ui, msg!("Repeat"), |ui| self.modelling_buttons(ui, &["array", "split_with_gap"]));
         // The Wall tool's and the Detail Line tool's Draw panels: lines, rectangles, polygons, circles, arcs and the rest.
         match self.tool {
             Tool::Wall(_) => self.draw_panel(ui, draw::Target::Wall),
@@ -7410,7 +7430,13 @@ impl BimApp {
                 self.show_palette(dock::Palette::Renovation, !shown);
             }
         });
+        self.made_panel(ui);
         panel(ui, msg!("Geometry"), |ui| {
+            self.modelling_buttons(ui, &["join_geometry"]);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                self.modelling_small(ui, &["unjoin_geometry", "switch_join_order"]);
+            });
             let tip = msg!("Paint (PT): lay a material, and its texture, over the face you click in the 3D view");
             if big_button(ui, Icon::Paint, "Paint", self.tool == Tool::Paint, tip).clicked() {
                 self.set_tool(Tool::Paint);
@@ -7549,6 +7575,7 @@ impl BimApp {
             }
             match self.tool {
                 Tool::Wall(_) => self.wall_options(ui),
+                Tool::Make(command, _) => self.modelling_options(ui, command),
                 Tool::Linework => self.linework_options(ui),
                 Tool::DetailGroup => self.group_options(ui),
                 Tool::ModelGroup => self.model_group_options(ui),
@@ -8242,6 +8269,7 @@ impl BimApp {
             Tool::Table => msg!("Click a sheet to place a TextTable, then edit its Markdown table."),
             Tool::Legend => msg!("Click a sheet to place a legend of a category's types."),
             Tool::NoteBlock => msg!("Click a sheet to place a numbered note block."),
+            Tool::Make(command, pts) => self.modelling_prompt(command, pts.len()),
             Tool::Modify if self.selection_flips() => {
                 msg!("Space flips the hand or facing; the flip controls on the plan do the same.")
             }
@@ -8888,6 +8916,7 @@ impl BimApp {
         self.options_window(ctx);
         self.manage_links_window(ctx);
         self.copy_monitor_window(ctx);
+        self.modelling_window(ctx);
         self.coordination_window(ctx);
         self.asset_manager_window(ctx);
         self.pdf_page_window(ctx);

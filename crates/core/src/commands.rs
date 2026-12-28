@@ -45,6 +45,8 @@ use crate::{pdf, render, schedule, sheet, snap, stairs, view3d};
 mod bars;
 mod carrier;
 mod catalogue;
+mod coordination;
+mod modelling;
 mod quantities;
 mod rebar_detail;
 mod work_plane;
@@ -2157,7 +2159,7 @@ pub static ALL: &[Command] = &[
         &[],
         "{category: wall|floor|ceiling|door|window|column|structuralcolumn|footing|roof|railing|room|toposolid|framing|beam|stripfooting|pipe|duct|conduit|\
          cabletray|wire|downconductor|groundconductor|cable|curtainpanel|mullion|cornermullion, name, thickness? | width?, height?, sill?, operation? | width?, depth?, round?, \
-         material?, profile?, shape?, web?, flange?, radius?, clear_section? | height?, spacing?, rails?, posts?, panel?, transition?, extra?, extension?, plan?, line_visible?, line_hidden? | floor?, floor_offset?, ceiling?, ceiling_offset?, colour?\
+         material?, profile?, shape?, web?, flange?, radius?, clear_section?, tray? | height?, spacing?, rails?, posts?, panel?, transition?, extra?, extension?, plan?, line_visible?, line_hidden? | floor?, floor_offset?, ceiling?, ceiling_offset?, colour?\
          | spacing?, layout?, thickness?, depth?, material?, bottom_plates?, top_plates?, kings?, jacks?, window_rough?, door_rough?, headers?, \
          sill_plates?, corner?, tee?, blocking?, stock?, rim?, lap?, bridging?, trimmers?, under_partitions?, ridge?} creates the type, or \
          changes it everywhere it's used. \
@@ -2196,7 +2198,9 @@ pub static ALL: &[Command] = &[
          which keeps a rotation of 0 square to the corner's diagonal at any angle, and its offsets from the two walls' grid planes. A column's, a structural column's or \
          a footing's type is a `width` by `depth`, or `round` (`width` across); a run's (a beam's, a pipe's, a cable tray's…) too, \
          made of a `material` of the library. Set `clear_section` to {diameter} for a round conduit or {width, depth, enclosure?:blind_box|lidded_box} \
-         for a rectangular cable tray (mm), or null to clear it. Steel beam/structural-column types accept `profile` (IPE 80-600, HEA/HEB 100-600, \
+         for a rectangular cable tray (mm), or null to clear it. A cable tray's `tray` is its shape: `ladder` (side rails and rungs), `perforated` (a slotted \
+         base and flanks), or {kind, spacing?, thickness?} (mm: from rung to rung or slot to slot, and the sheet's), null for a \
+         plain box; its fittings are made to match. Steel beam/structural-column types accept `profile` (IPE 80-600, HEA/HEB 100-600, \
          e.g. IPE 300) or `shape` I/H, U, L, T, RHS/SHS or CHS plus `width`, `depth` and plates. I/U/T take `web`, `flange`, \
          `radius`; L takes `thickness`, `radius`; RHS/CHS take `thickness` (CHS width is its diameter); `turned: true` turns \
          a section half round in its plane (a T's flange below, an inverted T). `shape: rectangle` \
@@ -3706,7 +3710,7 @@ pub static ALL: &[Command] = &[
         "fittings",
         ui_msg!("Generate Fittings"),
         &[],
-        "{ids: [id,…], taper?, branch?} places the fittings at the ends of pipes, ducts and cable trays `ids` where they meet others of their \
+        "{ids: [id,…], taper?, branch?} places the fittings at the ends of pipes, ducts, cable trays and conduits `ids` where they meet others of their \
          category, as Revit places them while a run is drawn: an elbow where two ends meet and turn (a reducing one where their \
          sizes differ), a transition where they go straight on in two sizes, and a tee where an end meets another run along its \
          length, which is split there; a smaller duct on a bigger one's side gets a tap, on that side alone, the main left whole, and \
@@ -3733,6 +3737,278 @@ pub static ALL: &[Command] = &[
          {id, family, normal, moved}",
         morph_push,
     ),
+    edit(
+        "array",
+        ui_msg!("Array"),
+        &[],
+        "{ids, count, mode?: linear|radial, by?: [dx,dy] or [dx,dy,dz], about?: [x,y], angle?, last?, group?} elements `ids` repeated until \
+         there are `count` with the first (2 to 1000), as Revit's Array: linear, each `by` from the one before; radial, each turned \
+         `angle` degrees about `about` from the one before. With `last`, `by` or `angle` is from the first to the last and the rest \
+         are spaced between (360: all the way round). `group` groups them first and repeats the group. Returns {ids, count, group?}",
+        modelling::array,
+    ),
+    edit(
+        "parallel_runs",
+        ui_msg!("Parallel Runs"),
+        &[],
+        "{ids, count?, spacing?, side?: left|right, rows?, row_spacing?, fittings?} more runs beside level pipes, ducts, conduits or cable \
+         trays `ids`, as Revit's Parallel Pipes and Conduits: `count` across with the first (2), `spacing` mm apart centre to centre (500) \
+         to the `side` of the way each runs (right), and `rows` up (1), `row_spacing` apart (500; negative, down). Runs joined end to \
+         end by elbows turn their corners together, with fittings of their own unless `fittings` is false. Returns {ids, fittings, notes}",
+        modelling::parallel_runs,
+    ),
+    edit(
+        "cap_open_ends",
+        ui_msg!("Cap Open Ends"),
+        &[],
+        "{ids} a cap on each end of pipes, ducts or cable trays `ids` that nothing is joined to; a cap goes with its run and is made \
+         again at its size. Returns {ids}",
+        modelling::cap_open_ends,
+    ),
+    edit(
+        "connect_into",
+        ui_msg!("Connect Into"),
+        &[],
+        "{id, run, type?} joins component `id` (a fixture, a terminal, equipment) by its free connector nearest `run`, a pipe, a duct or a \
+         cable tray, to it: out of the connector, up or down to the run's height and square to it, with the elbows and the tee or tap \
+         it needs, of the connector's size (or `type`), in the run's system. Returns {ids, fittings, notes}",
+        modelling::connect_into,
+    ),
+    edit(
+        "hanger",
+        ui_msg!("Hanger"),
+        &[],
+        "{ids, spacing?, first?, shape?: auto|clevis|trapeze, rod?, top?, material?} hangers along pipes, ducts, conduits or cable trays `ids`: \
+         one `first` mm (300) from each end and between them at most `spacing` (1500) apart. `auto` hangs a round run by a clevis and one \
+         rod, others on a trapeze with a rod each side; rods `rod` mm thick (10) go up to the underside of the floor or roof over them, else \
+         the next level, or to `top` (mm in the model). They follow their run and what they hang from. Returns {ids, notes}",
+        modelling::hanger,
+    ),
+    edit(
+        "insulation",
+        ui_msg!("Insulation"),
+        &[],
+        "{ids, thickness?, material?, lining?} insulation `thickness` mm round pipes or ducts `ids` (0 takes it off), of `material`, and a \
+         duct's `lining` inside its walls; the fittings between insulated runs are insulated too. Returns {ids}",
+        modelling::insulation,
+    ),
+    edit(
+        "flex_duct",
+        ui_msg!("Flex Duct"),
+        &["FD"],
+        "{points: [[x,y] or [x,y,z], …], diameter?, level?, offset?, connect?, material?, system?} a flexible round duct, smooth through its \
+         points, `offset` mm over the level where they have no z of their own (mm over the level). Each end within 50 mm of a duct's end \
+         or a duct connector joins it, unless `connect` is false: it takes its size and height, and follows it. Returns {ids, diameter, joined}",
+        modelling::flex_duct,
+    ),
+    edit(
+        "flex_pipe",
+        ui_msg!("Flex Pipe"),
+        &["FP"],
+        "{points, diameter?, level?, offset?, connect?, material?, system?} a flexible pipe, as `flex_duct`",
+        modelling::flex_pipe,
+    ),
+    edit(
+        "wall_sweep",
+        ui_msg!("Wall Sweep"),
+        &[],
+        "{ids, side?: exterior|interior, profile?, width?, depth?, height?, from_top?, out?, material?} a profile run along the faces of walls \
+         `ids` (a skirting, a cornice, a band), mitred round the corners of walls that join and broken at the doors and windows it \
+         meets; its foot `height` mm up from the walls' base, or, `from_top`, from their top (negative, below it), `out` mm from the face. \
+         `profile`: rectangle, cornice or chair_rail, `width` mm out (20) by `depth` mm high (100), or its points [[out, up], …]. It \
+         follows its walls. Returns {ids}",
+        modelling::wall_sweep,
+    ),
+    edit(
+        "slab_edge",
+        ui_msg!("Slab Edge"),
+        &[],
+        "{ids, edges?, profile?, width?, depth?, height?, out?, material?} a profile along the edges of floors `ids` (or those numbered in \
+         `edges`, from 0), its origin on the floor's top edge: slab_edge, `width` mm out (150) by `depth` mm down (300), another \
+         `wall_sweep` names, or its points. It follows its floors. Returns {ids}",
+        modelling::slab_edge,
+    ),
+    edit(
+        "fascia",
+        ui_msg!("Fascia"),
+        &[],
+        "{ids, edges?, profile?, width?, depth?, height?, out?, material?} a board along the edges of roofs `ids`, up their gables too, from \
+         the roof's top edge down: `width` mm thick (20) by `depth` mm (200), or its `profile`. It follows its roofs. Returns {ids}",
+        modelling::fascia,
+    ),
+    edit(
+        "gutter",
+        ui_msg!("Gutter"),
+        &[],
+        "{ids, edges?, profile?, width?, depth?, height?, out?, material?} a gutter along the level edges of roofs `ids`, or those in `edges`: \
+         a box `width` (125) by `depth` mm (125), its back at the roof's top edge, or its `profile`. It follows its roofs. Returns {ids}",
+        modelling::gutter,
+    ),
+    edit(
+        "model_text",
+        ui_msg!("Model Text"),
+        &[],
+        "{text, at: [x,y], level?, offset?, angle?, size?, depth?, font?, bold?, flat?, material?} solid letters `size` mm high (300) and \
+         `depth` deep (50) from `at`, `offset` mm over the level, along `angle` degrees: upright, read looking the way 90° to the left of \
+         it, or `flat`, read from above. Returns {ids}",
+        modelling::model_text,
+    ),
+    edit(
+        "edit_made",
+        ui_msg!("Edit Sweep, Hanger, Flex or Model Text"),
+        &[],
+        "{ids, …fields} changes what `wall_sweep`, `slab_edge`, `fascia`, `gutter`, `hanger`, `flex_duct`, `flex_pipe` or `model_text` \
+         placed, by the fields they take: a sweep's `profile`, `width`, `depth`, `height`, `out`, `from_top`, `edges`, `material`; a \
+         hanger's `at` (mm along its run), `shape`, `rod`, `top`; a flexible run's `points` (from its first, mm), `diameter`; a text's \
+         `text`, `size`, `depth`, `font`, `bold`, `flat`. Returns {ids}",
+        modelling::edit_made,
+    ),
+    edit(
+        "beam_system",
+        ui_msg!("Beam System"),
+        &["BS"],
+        "{boundary | floor, direction?, spacing?, count?, type?, level?, offset?, justify?, group?} parallel beams filling `boundary` [[x,y],…], \
+         or the outline of `floor`, along `direction` degrees (square to its longest side): `spacing` mm apart (1200), centred, or `count` \
+         of them evenly. `group` puts them in a group. Returns {ids, group?}",
+        modelling::beam_system,
+    ),
+    edit(
+        "brace",
+        ui_msg!("Brace"),
+        &["BR"],
+        "{columns: [id,id] | start: [x,y], end: [x,y], bottom?, top?, level?, type?, cross?} a brace from the foot of one column to the head of \
+         another, or from `start` at `bottom` mm over the level (0) to `end` at `top` (the next level); `cross` adds the other diagonal. \
+         `type` is a beam's. Returns {ids}",
+        modelling::brace,
+    ),
+    edit(
+        "truss",
+        ui_msg!("Truss"),
+        &[],
+        "{start, end, height?, rise?, panels?, shape?: pratt|howe|warren, chord?, web?, level?, offset?, group?} a truss of beams from `start` to \
+         `end`, its bottom chord `offset` mm over the level, `height` deep at its ends (a tenth of the span) and `rise` more in the middle, \
+         in `panels` panels; `chord` and `web` are beam types. Returns {ids, group?}",
+        modelling::truss,
+    ),
+    edit(
+        "join_geometry",
+        ui_msg!("Join Geometry"),
+        &["JG"],
+        "{ids} joins the elements of `ids` that overlap, as Revit's Join Geometry: the weaker of each two is cut back to the stronger \
+         (structural column, footing, floor, roof, beam, wall and column, ceiling; of two alike, the later one). Returns {joined: [[cut, by], …]}",
+        modelling::join_geometry,
+    ),
+    edit(
+        "unjoin_geometry",
+        ui_msg!("Unjoin Geometry"),
+        &[],
+        "{ids} undoes `join_geometry` between the elements of `ids`, or of one with all it is joined to. Returns {unjoined}",
+        modelling::unjoin_geometry,
+    ),
+    edit(
+        "switch_join_order",
+        ui_msg!("Switch Join Order"),
+        &[],
+        "{ids} turns round which of joined elements is cut by the other. Returns {switched}",
+        modelling::switch_join_order,
+    ),
+    edit(
+        "split_with_gap",
+        ui_msg!("Split with Gap"),
+        &[],
+        "{id, at: [x,y], gap?} splits a straight wall or a run in two at `at` with `gap` mm between (25), as Revit's Split with Gap. Returns {ids}",
+        modelling::split_with_gap,
+    ),
+    edit(
+        "stacked_wall",
+        ui_msg!("Stacked Wall"),
+        &[],
+        "{points, parts: [{type?, height?}, …], closed?, level?, base_offset?, location?, group?} walls of different types one on another along \
+         `points`, from the bottom up, as a stacked wall: each part `height` mm, the last up to the next level without one. Returns {ids, group?}",
+        modelling::stacked_wall,
+    ),
+    edit(
+        "run_openings",
+        ui_msg!("Openings for Runs"),
+        &[],
+        "{ids?: [id,…], clearance?, join?} opens walls, floors and roofs where pipes, ducts, conduits and cable trays pass through them: in a wall \
+         a Wall Opening, in a slab a shaft through it alone, each `clearance` mm (50) past the run and its insulation all round; in a wall \
+         those less than `join` mm (100) apart share one. `ids` are the runs, the walls and slabs, or both; every one without them. A run \
+         that has its opening already is left, so run it again after a change. The openings are elements of their own and don't follow the \
+         run. Returns {openings: [ids], shafts: [ids], already, notes: [what was left]}",
+        coordination::run_openings,
+    )
+    .menu("Systems > Openings for Runs"),
+    edit(
+        "cut_to_lengths",
+        ui_msg!("Cut to Lengths"),
+        &[],
+        "{ids, length, fittings?} cuts pipes, ducts, conduits, cable trays or beams `ids` into pieces `length` mm long from their start, the last \
+         what is left, as they come from the shop; with `fittings` (true) a union between every two pieces of a pipe, a duct, a tray or a conduit. \
+         Returns {ids, fittings, notes}",
+        coordination::cut_to_lengths,
+    )
+    .menu("Systems > Cut to Lengths"),
+    edit(
+        "route",
+        ui_msg!("Route Between"),
+        &[],
+        "{from, to, type?, category?: pipe|duct|cabletray|conduit} joins two elements by runs in square turns with their fittings, as Revit's Generate \
+         Layout does for one path: from the free end of one to the nearest free end of the other, each a run or a component with a connector \
+         (equipment, a terminal, a fixture), at any heights. A run it starts from grows to the first corner. The fewest corners first, then \
+         the shortest way; it doesn't look for what stands in the way. Returns {ids, fittings, notes}",
+        coordination::route,
+    )
+    .menu("Systems > Route Between"),
+    edit(
+        "lay_out",
+        ui_msg!("Lay Out in Room"),
+        &[],
+        "{family, type?, room | rooms: [id,…] | boundary, level?, rows?, columns?, spacing?, offset?, angle?, group?} places a family (a luminaire, a diffuser, a \
+         sprinkler, a detector) evenly over a room, half as far from the walls as from one another: `rows` by `columns`, or as many as keep \
+         them within `spacing` mm (3000) of each other, along the room's longest side or turned by `angle`. Places outside the outline are \
+         left out. Returns {ids, rows, columns, spacing: [x, y], group?}",
+        coordination::lay_out,
+    )
+    .menu("Systems > Lay Out in Room"),
+    edit(
+        "columns_at_grids",
+        ui_msg!("Columns at Grids"),
+        &[],
+        "{grids?: [id,…], type?, architectural?, angle?, level?, top_level?, top_offset?, height?, base_offset?, group?} a structural column (with \
+         `architectural`, a column) at every crossing of the grids (all, without `grids`), turned with them, as Revit's At Grids; where one \
+         stands on that level already it is left. Returns {ids, standing, group?}",
+        coordination::columns_at_grids,
+    )
+    .menu("Structure > Columns at Grids"),
+    edit(
+        "beams_on_grids",
+        ui_msg!("Beams on Grids"),
+        &[],
+        "{grids?: [id,…], type?, level?, offset?, justify?, group?} a beam along the grids (all, without `grids`) between every two columns next \
+         to each other on them that stand on `level` or reach it, as Revit's On Grids. Returns {ids, standing, group?}",
+        coordination::beams_on_grids,
+    )
+    .menu("Structure > Beams on Grids"),
+    edit(
+        "graded_region",
+        ui_msg!("Graded Region"),
+        &[],
+        "{id, boundary: [[x,y],…], elevation, slope?} levels toposolid `id` to `elevation` (mm in the project) inside `boundary`, a building's pad, \
+         and brings its ground back to where it was in banks of `slope` degrees (45) round it, cut or fill. The points and split lines it had \
+         there go. Returns {id, area_m2, net_m3 (fill less cut), banks_to (mm the furthest bank reaches)}",
+        coordination::graded_region,
+    )
+    .menu("Massing & Site > Graded Region"),
+    edit(
+        "soffit",
+        ui_msg!("Roof Soffit"),
+        &[],
+        "{ids: [id,…] | id, type?, drop?} a level soffit under the eaves of each roof by footprint, from its walls out to its edge: a ceiling of \
+         `type` with its top at the eaves, or `drop` mm lower. The roof needs an `overhang`. Returns {ids, notes}",
+        coordination::soffit,
+    )
+    .menu("Architecture > Roof Soffit"),
     edit(
         "cut_geometry",
         ui_msg!("Cut Geometry"),
@@ -12562,6 +12838,7 @@ fn import_mesh(s: &mut Session, p: &Value) -> R {
             params: BTreeMap::new(),
             host: None,
             panel: None,
+            made: None,
         }));
         families.push(name);
         components.push(id);
@@ -15053,6 +15330,7 @@ fn morph(s: &mut Session, p: &Value) -> R {
             params: BTreeMap::new(),
             host: None,
             panel: None,
+            made: None,
         }));
         delete(s, &json!({"ids": whole}))?;
         gone.extend(whole);
@@ -15224,7 +15502,8 @@ fn wall_opening(s: &mut Session, p: &Value) -> R {
     let mut placed = json!({"family": crate::family::WALL_OPENING, "type": ty, "sill": sill});
     for key in ["at", "level", "host", "offset"] {
         if let Some(v) = p.get(key).filter(|v| !v.is_null()) {
-            placed[key] = v.clone();
+            // `window` calls a wall opening's host its `wall`.
+            placed[if key == "host" { "wall" } else { key }] = v.clone();
         }
     }
     let mut reply = window(s, &placed).map_err(|e| e.replacen("window:", "wall_opening:", 1))?;
@@ -20012,7 +20291,7 @@ fn with_diameter(s: &mut Session, p: &Value, category: &str, d: f64) -> Result<V
             let base = m.default_type(category).and_then(|n| types.and_then(|t| t.get(n))).cloned().unwrap_or_default();
             let word = m.language.word(if category == "pipe" { "Pipe" } else { "Conduit" });
             let name = format!("{word} Ø{d}");
-            let made = crate::model::RunType { width: d, depth: d, round: true, profile: None, clear_section: None, ..base };
+            let made = crate::model::RunType { width: d, depth: d, round: true, profile: None, clear_section: None, tray: None, ..base };
             s.model_mut().types.runs.entry(category.to_string()).or_default().insert(name.clone(), made);
             name
         }
@@ -20054,7 +20333,7 @@ fn from_catalogue(s: &mut Session, p: &Value, category: &str) {
     let m = s.model_mut();
     if category == "beam" {
         let material = steel_material(&m.language, &m.materials).unwrap_or_default();
-        let t = crate::model::RunType { width, depth, round: false, material, profile: Some(profile), clear_section: None };
+        let t = crate::model::RunType { width, depth, round: false, material, profile: Some(profile), clear_section: None, tray: None };
         m.types.runs.entry("beam".into()).or_default().insert(name.to_string(), t);
     } else {
         m.types.structural_column.insert(name.to_string(), ColumnType { width, depth, round: false, profile: Some(profile) });
@@ -20148,6 +20427,7 @@ pub fn runs_of(m: &Model, p: &Value, category: &str) -> Result<Vec<Element>, Str
                     join: true,
                     system: system.clone(),
                     angle,
+                    insulation: None,
                     params: Default::default(),
                 }
             }),
@@ -25117,12 +25397,41 @@ pub(crate) fn colour(v: &Value) -> Option<[u8; 3]> {
     }
 }
 
+/// A cable tray type's `tray`: `ladder`, `perforated`, or an object of a `kind`, `spacing` and `thickness`; null or `none`, a box.
+fn read_tray(c: &str, v: &Value, old: Option<crate::trays::Tray>) -> Result<Option<crate::trays::Tray>, String> {
+    use crate::trays::{Kind, Tray};
+    let kind = |t: &str| Kind::parse(t).ok_or_else(|| bad(c, format!("`tray` is ladder, perforated or none, not `{t}`")));
+    match v {
+        Value::Null => Ok(None),
+        Value::String(t) if t.trim().is_empty() || t == "none" => Ok(None),
+        Value::String(t) => {
+            let kind = kind(t)?;
+            Ok(Some(old.filter(|o| o.kind == kind).unwrap_or_else(|| Tray::new(kind))))
+        }
+        Value::Object(_) => {
+            only(c, v, &["kind", "spacing", "thickness"])?;
+            let kind = match string(c, v, "kind")? {
+                Some(t) => kind(&t)?,
+                None => old.map(|o| o.kind).ok_or_else(|| bad(c, "`tray` needs its `kind`: ladder or perforated"))?,
+            };
+            let base = old.filter(|o| o.kind == kind).unwrap_or_else(|| Tray::new(kind));
+            let spacing = num(c, v, "spacing")?.unwrap_or(base.spacing);
+            let thickness = num(c, v, "thickness")?.unwrap_or(base.thickness);
+            Ok(Some(Tray { kind, spacing, thickness }))
+        }
+        _ => Err(bad(c, "`tray` is ladder, perforated, {kind, spacing?, thickness?}, or null for a plain box")),
+    }
+}
+
 fn edit_type(s: &mut Session, p: &Value) -> R {
     let c = "type";
     let cat = category(&string(c, p, "category")?.ok_or_else(|| bad(c, "`category` is required: wall, floor, ceiling, door or window"))?);
     let name = string(c, p, "name")?.filter(|n| !n.trim().is_empty()).ok_or_else(|| bad(c, "`name` is required"))?;
     if p.get("clear_section").is_some() && !matches!(cat.as_str(), "conduit" | "cabletray") {
         return Err(bad(c, "`clear_section` is for a conduit or cable tray type"));
+    }
+    if p.get("tray").is_some() && cat != "cabletray" {
+        return Err(bad(c, "`tray` is for a cable tray type"));
     }
     let (thickness, width, height, sill) = (num(c, p, "thickness")?, num(c, p, "width")?, num(c, p, "height")?, num(c, p, "sill")?);
     // A stair type's `profile` is its risers' (straight or slanted), not a steel section.
@@ -25304,8 +25613,12 @@ fn edit_type(s: &mut Session, p: &Value) -> R {
                 Some(v) => serde_json::from_value(v.clone()).map_err(|e| bad(c, format!("`clear_section`: {e}")))?,
                 None => old.as_ref().and_then(|t| t.clear_section),
             };
+            let tray = match p.get("tray") {
+                None => old.as_ref().and_then(|t| t.tray),
+                Some(v) => read_tray(c, v, old.as_ref().and_then(|t| t.tray))?,
+            };
             let material = string(c, p, "material")?.or(old.map(|t| t.material)).or(steel_by_default.flatten()).unwrap_or_default();
-            let t = crate::model::RunType { width, depth, round, material, profile, clear_section };
+            let t = crate::model::RunType { width, depth, round, material, profile, clear_section, tray };
             types.insert(name.clone(), t.clone());
             json!(t)
         }
@@ -27509,6 +27822,15 @@ fn duplicate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion) -> R {
         };
         for at in ties {
             *at = at.map(|a| hosts.get(&a).copied().unwrap_or(a));
+        }
+    }
+    // What is made for others is made for their copies, or keeps its shape as it is.
+    for id in &made {
+        let Some(Element::Component(k)) = m.elements.get(*id) else { continue };
+        let Some(was) = &k.made else { continue };
+        let now = was.on_copies(&|g| hosts.get(&g).copied()).or_else(|| was.copied_alone(m, k)).map(Box::new);
+        if let Some(Element::Component(k)) = m.elements.get_mut(*id) {
+            k.made = now;
         }
     }
     for (from, mut e) in notes {

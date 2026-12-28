@@ -155,7 +155,8 @@ const INSTALLER: &[u8] = b"pretend this is an installer";
 
 /// A window whose update is going in: the install is a stand-in, so the updater stays in its `Installing` state.
 fn installing(scratch: &Scratch) -> App {
-    let url = format!("https://github.com/UtkarshBIM/BIMCraft-StudioSustain/releases/download/v0.5.0/{}", Target::Windows.asset_name("0.5.0"));
+    let url =
+        format!("https://github.com/UtkarshBIM/BIMCraft-StudioSustain/releases/download/v0.5.0/{}", Target::Windows.asset_name("0.5.0"));
     let net = Arc::new(Fake::default().answer(LATEST_URL, release_json("v0.5.0", Some(INSTALLER))).answer(&url, INSTALLER));
     let mut u = Updater::new(net, Version::new(0, 4, 0), Some(scratch.0.join("update.json")), || {})
         .inline()

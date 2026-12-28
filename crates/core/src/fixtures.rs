@@ -547,6 +547,11 @@ fn hvac(language: Language) -> Vec<(String, Value)> {
                 block([half(&width, -0.5), half(&width, -0.5), half(&width, 0.5), half(&width, 0.5)], up(-15.0), f(mounting.clone()), &mat),
                 block([half(&width, -0.35), half(&width, -0.35), half(&width, 0.35), half(&width, 0.35)], up(-35.0), up(-15.0), &mat),
                 block([half(&neck, -0.5), half(&neck, -0.5), half(&neck, 0.5), half(&neck, 0.5)], f(mounting.clone()), up(200.0), &mat)
+            ],
+            // Its supply air down into its neck.
+            "connectors": [
+                {"kind": "duct", "name": w(msg!("Supply Air")), "flow": "in", "at": [json!(0), json!(0), up(200.0)], "direction": [0.0, 0.0, 1.0],
+                 "size": f(neck.clone()), "height": f(neck.clone())}
             ]
         }),
     ));
@@ -568,12 +573,17 @@ fn hvac(language: Language) -> Vec<(String, Value)> {
                     up(150.0),
                     &mat
                 )
+            ],
+            "connectors": [
+                {"kind": "duct", "name": w(msg!("Return Air")), "flow": "out", "at": [json!(0), json!(0), up(150.0)], "direction": [0.0, 0.0, 1.0],
+                 "size": f(format!("({width}) - 60")), "height": f(format!("({depth}) - 60"))}
             ]
         }),
     ));
 
     out.extend(duct_fittings(language));
     out.extend(cable_tray_fittings(language));
+    out.extend(conduit_fittings(language));
     out.extend(mechanical(language));
     out
 }
@@ -957,6 +967,52 @@ fn duct_fittings(language: Language) -> Vec<(String, Value)> {
         }),
     ));
     out
+}
+
+/// Conduit fittings, centred on their conduit, with a conduit connector at each end: an elbow, and a junction box open on four sides.
+fn conduit_fittings(language: Language) -> Vec<(String, Value)> {
+    let w = |s: &str| language.word(s).to_string();
+    let (diameter, width, height, mat, metal) = (w("Diameter"), w("Width"), w("Height"), w("Material"), w("Metal"));
+    let r = format!("{diameter} / 2");
+    let leg = format!("{diameter} * 4");
+    let neg = |e: &str| format!("-({e})");
+    let round = |plane: &str, a: &str, b: &str| json!({"plane": plane, "circle": {"centre": [0, 0], "radius": r}, "from": a, "to": b, "material": mat});
+    let end = |at: [Value; 3], d: [f64; 3]| sectioned("conduit", at, d, &diameter, None);
+    let zero = || json!(0);
+    let (half, back) = (format!("{width} / 2"), format!("-({width}) / 2"));
+    vec![
+        (
+            w(msg!("Conduit Elbow 90")),
+            json!({
+                "category": "conduitfitting",
+                "kind": "bend",
+                "parameters": [size(&diameter, 25.0), material(&mat, &metal)],
+                "types": {"20": {&diameter: 20}, "25": {}, "32": {&diameter: 32}, "50": {&diameter: 50}},
+                "forms": [round("yz", &neg(&leg), &r), round("xz", &neg(&r), &leg)],
+                "connectors": [end([f(neg(&leg)), zero(), zero()], [-1.0, 0.0, 0.0]), end([zero(), f(leg.clone()), zero()], [0.0, 1.0, 0.0])]
+            }),
+        ),
+        (
+            w(msg!("Conduit Junction Box")),
+            json!({
+                "category": "conduitfitting",
+                "parameters": [size(&width, 100.0), size(&height, 50.0), size(&diameter, 25.0), material(&mat, &metal)],
+                "types": {"100 x 100 x 50": {}, "150 x 150 x 75": {&width: 150, &height: 75}, "200 x 200 x 100": {&width: 200, &height: 100}},
+                "forms": [block(
+                    [f(back.clone()), f(back.clone()), f(half.clone()), f(half.clone())],
+                    f(format!("-({height}) / 2")),
+                    f(format!("({height}) / 2")),
+                    &mat
+                )],
+                "connectors": [
+                    end([f(back.clone()), zero(), zero()], [-1.0, 0.0, 0.0]),
+                    end([f(half.clone()), zero(), zero()], [1.0, 0.0, 0.0]),
+                    end([zero(), f(back.clone()), zero()], [0.0, -1.0, 0.0]),
+                    end([zero(), f(half.clone()), zero()], [0.0, 1.0, 0.0])
+                ]
+            }),
+        ),
+    ]
 }
 
 /// Cable tray fittings, centred on their tray, with a cable tray connector at each end: a horizontal elbow, a tee and a cross.

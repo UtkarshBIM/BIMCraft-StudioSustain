@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>JoinGeometry</title>
+<g transform="translate(0.8 0.8) scale(0.6)">
+<g fill="none" stroke="#353535" stroke-width="1.91" stroke-linecap="round" stroke-linejoin="round">
+<path d="M3 3L14 3L14 9L21 9L21 21L9 21L9 14L3 14Z" fill="none"/>
+<path d="M9 14L9 9L14 9" fill="none"/>
+</g>
+</g>
+</svg>

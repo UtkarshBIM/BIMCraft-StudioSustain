@@ -1972,7 +1972,7 @@ fn picked(tool: &Tool) -> Vec<P2> {
         Tool::Wall(p) | Tool::Railing(p) | Tool::Mass(p) | Tool::DetailLine(p) | Tool::SketchLine(p) | Tool::Stair(p) | Tool::Ramp(p) => {
             p.clone()
         }
-        Tool::ExtrusionRoof(p) => p.clone(),
+        Tool::ExtrusionRoof(p) | Tool::Make(_, p) => p.clone(),
         Tool::Grid(p)
         | Tool::ReferencePlane(p)
         | Tool::RoomSeparator(p)
@@ -2878,6 +2878,10 @@ impl BimApp {
                     Some(e) => e.run().is_some(),
                     None => false,
                 }),
+                Tool::Make("split_with_gap", _) => {
+                    d.pick_all(q, PICK).into_iter().find(|id| model.wall(*id).is_some() || model.run_of(*id).is_some())
+                }
+                Tool::Make(..) => None,
                 Tool::Trim(_) => d.pick_all(q, PICK).into_iter().find(|id| crate::draw::trims(&model, *id) || model.wall(*id).is_some()),
                 Tool::Offset => d.pick_all(q, PICK).into_iter().find(|id| match model.elements.get(id) {
                     Some(Element::Wall(_) | Element::DetailLine(_)) => true,
@@ -4495,6 +4499,14 @@ impl BimApp {
                 let pts = pts.clone();
                 let p = self.snap_point(m, level, v, at, &pts, mods.shift);
                 self.stair_point(m, level, p);
+            }
+            Tool::Make("split_with_gap", _) => {
+                let at = self.snap_point(m, level, v, at, &[], false);
+                self.gap_click(hovered, at);
+            }
+            &Tool::Make(command, ref path) => {
+                let p = self.snap_point(m, level, v, at, path, mods.shift);
+                self.modelling_point(level, command, p);
             }
             // A stair or a ramp picked: one down each side; else the path's next point.
             Tool::Railing(path) => match (path.is_empty(), hovered) {
@@ -6806,9 +6818,12 @@ impl BimApp {
                 }
                 return;
             }
-            Tool::Wall(chain) | Tool::Railing(chain) | Tool::Mass(chain) | Tool::DetailLine(chain) | Tool::SketchLine(chain) => {
-                chain.as_slice()
-            }
+            Tool::Wall(chain)
+            | Tool::Railing(chain)
+            | Tool::Mass(chain)
+            | Tool::DetailLine(chain)
+            | Tool::SketchLine(chain)
+            | Tool::Make(_, chain) => chain.as_slice(),
             Tool::SketchPick => &[],
             // What a click would paste, its middle at the cursor.
             Tool::Paste => {
@@ -7377,6 +7392,7 @@ impl BimApp {
                         params: Default::default(),
                         host: None,
                         panel: None,
+                        made: None,
                     };
                     let e = Element::Component(c);
                     sketched(&e);

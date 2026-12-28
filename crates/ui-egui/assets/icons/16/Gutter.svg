@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Gutter</title>
+<g transform="translate(0.8 0.8) scale(0.6)">
+<g fill="none" stroke="#353535" stroke-width="1.91" stroke-linecap="round" stroke-linejoin="round">
+<path d="M3 4L13 10" fill="none"/>
+<path d="M3 9L12 14" fill="none"/>
+<path d="M13 11L13 19L21 19L21 12" fill="none"/>
+</g>
+</g>
+</svg>

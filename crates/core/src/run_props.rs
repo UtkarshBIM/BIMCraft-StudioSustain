@@ -137,7 +137,9 @@ pub fn type_for(s: &mut Session, category: &str, (now_name, now): (&str, RunType
         return now_name.to_string();
     }
     let types = m.types.runs.get(category);
-    let have = types.and_then(|ts| ts.iter().find(|(_, t)| fits(t, round, w, d) && t.material == now.material).map(|(n, _)| n.clone()));
+    let have = types.and_then(|ts| {
+        ts.iter().find(|(_, t)| fits(t, round, w, d) && t.material == now.material && t.tray == now.tray).map(|(n, _)| n.clone())
+    });
     if let Some(n) = have {
         return n;
     }
@@ -148,7 +150,10 @@ pub fn type_for(s: &mut Session, category: &str, (now_name, now): (&str, RunType
         _ => "Cable Tray",
     });
     let made = RunType { width: w, depth: d, round, clear_section: None, ..now };
-    let label = size_label(&made);
+    let label = match made.tray {
+        Some(tray) => format!("{} {}", m.language.word(tray.kind.label()), size_label(&made)),
+        None => size_label(&made),
+    };
     let mut name = format!("{word} {label}");
     if !made.material.is_empty() && types.is_some_and(|ts| ts.contains_key(&name)) {
         name = format!("{word} {label} {}", made.material);

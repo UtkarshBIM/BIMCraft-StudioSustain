@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>FlexPipe</title>
+<g transform="translate(0.8 0.8) scale(0.6)">
+<g fill="none" stroke="#353535" stroke-width="1.91" stroke-linecap="round" stroke-linejoin="round">
+<path d="M4 10L5 12.83L6 14L7 12.83L8 10L9 7.17L10 6L11 7.17L12 10L13 12.83L14 14L15 12.83L16 10L17 7.17L18 6L19 7.17L20 10" fill="none"/>
+<path d="M4 15L5 17.83L6 19L7 17.83L8 15L9 12.17L10 11L11 12.17L12 15L13 17.83L14 19L15 17.83L16 15L17 12.17L18 11L19 12.17L20 15" fill="none"/>
+<path d="M4 8L4 17" fill="none"/>
+<path d="M20 8L20 17" fill="none"/>
+</g>
+</g>
+</svg>

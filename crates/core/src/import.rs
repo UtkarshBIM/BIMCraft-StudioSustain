@@ -1611,7 +1611,11 @@ impl<'a> Reader<'a> {
     fn extrusion(&self, product: &Entity) -> Option<P3> {
         let items: Vec<u64> =
             self.reps(product).into_iter().filter(|(i, _)| i.eq_ignore_ascii_case("Body")).flat_map(|(_, it)| it).collect();
-        let [item] = items.as_slice() else { return None };
+        // A cable tray's is its sides and its rungs, all swept along it.
+        let (item, rest) = items.split_first()?;
+        if !rest.is_empty() && product.name != "IFCCABLECARRIERSEGMENT" {
+            return None;
+        }
         let solid = self.get(*item).filter(|s| matches!(s.name.as_str(), "IFCEXTRUDEDAREASOLID" | "IFCEXTRUDEDAREASOLIDTAPERED"))?;
         let along = self.direction(reference(solid.args.get(2))).unwrap_or([0.0, 0.0, 1.0]);
         Some(self.frame(product).dir(self.axes(reference(solid.args.get(1))).dir(along)))
@@ -2658,6 +2662,8 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
 
     // What BIMCraft's property set on a run says: its justification and its category, by product.
     let mut run_props: HashMap<u64, (Option<Justify>, Option<String>)> = HashMap::new();
+    let mut insulated: HashMap<u64, crate::model::Insulation> = HashMap::new();
+    let mut tray_props: HashMap<u64, crate::trays::Tray> = HashMap::new();
     for rel in named(&["IFCRELDEFINESBYPROPERTIES"]).into_iter().filter_map(e) {
         let Some(set) =
             reference(rel.args.get(5)).and_then(e).filter(|x| x.name == "IFCPROPERTYSET" && text(x.args.get(2)) == Some(crate::ifc::RUN))
@@ -2678,8 +2684,29 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
                 })
         };
         let (justify, category) = (said("Justification").and_then(|j| Justify::parse(&j)), said("Category"));
+        // A cable tray's shape: its kind, spacing and thickness.
+        let tray = said("Tray").and_then(|t| {
+            let mut words = t.split_whitespace();
+            let kind = crate::trays::Kind::parse(words.next()?)?;
+            let (spacing, thickness) = (words.next()?.parse().ok()?, words.next()?.parse().ok()?);
+            Some(crate::trays::Tray { kind, spacing, thickness })
+        });
+        // Its insulation and lining, mm, and the insulation's material.
+        let wrap = said("Insulation").and_then(|t| {
+            let mut words = t.splitn(3, ' ');
+            let (thickness, lining) = (words.next()?.parse().ok()?, words.next()?.parse().ok()?);
+            let ok = |v: f64| (0.0..=crate::model::MAX_INSULATION).contains(&v);
+            let material = words.next().unwrap_or_default().to_string();
+            (ok(thickness) && ok(lining)).then_some(crate::model::Insulation { thickness, lining, material })
+        });
         for product in refs(rel.args.get(4)) {
             run_props.insert(product, (justify, category.clone()));
+            if let Some(i) = &wrap {
+                insulated.insert(product, i.clone());
+            }
+            if let Some(tray) = tray {
+                tray_props.insert(product, tray);
+            }
         }
     }
 
@@ -3636,15 +3663,21 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
         let (w, d) = profile.as_ref().map_or((w, d), |(_, sw, sd, _)| (*sw, *sd));
         let profile = profile.map(|(p, ..)| p);
         let round = profile.as_ref().map_or(found.round, |p| p.shape == crate::profiles::Shape::Chs);
+        let tray = tray_props.get(&id).copied().filter(|t| t.check("", category, w, d, round).is_ok());
         let same = |k: &RunType| {
-            k.round == round && (k.width - w).abs() < 0.05 && (k.depth - d).abs() < 0.05 && k.material == material && k.profile == profile
+            k.tray == tray
+                && k.round == round
+                && (k.width - w).abs() < 0.05
+                && (k.depth - d).abs() < 0.05
+                && k.material == material
+                && k.profile == profile
         };
         let types = m.types.runs.entry(category.to_string()).or_default();
         let type_name = kind(
             types,
             &base,
             same,
-            RunType { width: w, depth: d, round, material: material.clone(), profile: profile.clone(), clear_section: None },
+            RunType { width: w, depth: d, round, material: material.clone(), profile: profile.clone(), clear_section: None, tray },
         );
         let height = |z: f64| ((z - elevation(level)) * 1000.0).round() / 1000.0 + 0.0;
         // The body is the centre line; the justification BIMCraft wrote puts the heights back on the line they were typed at.
@@ -3676,6 +3709,12 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
             join: true,
             system,
             angle: 0.0,
+            insulation: insulated.get(&id).cloned().map(|mut i| {
+                if !m.materials.contains_key(&i.material) {
+                    i.material.clear();
+                }
+                i
+            }),
             params: Default::default(),
         };
         let Some(made) = Element::of_run(category, run) else { continue };
@@ -4071,6 +4110,7 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
                 params: BTreeMap::new(),
                 host: None,
                 panel: None,
+                made: None,
             };
             let cid = m.insert(Element::Component(c));
             from.insert(cid, who(id));

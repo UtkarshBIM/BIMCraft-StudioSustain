@@ -1183,6 +1183,38 @@ impl Step {
         self.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))"))
     }
 
+    /// A cable tray's body: its channel, or its two rails and its rungs, each swept along the axes `at`. (A perforated one's
+    /// slots are not written.)
+    fn tray_body(&mut self, tray: &crate::trays::Tray, g: &crate::runs::Geom, at: u64) -> u64 {
+        let length = g.length();
+        let (rings, rungs) = crate::trays::outlines(tray, g.width, g.depth, length);
+        let mut solids = Vec::new();
+        for ring in &rings {
+            let profile = self.profile(ring, &[]);
+            solids.push(self.add(format!("IFCEXTRUDEDAREASOLID(#{profile},#{at},#{},{})", self.z, real(length))));
+        }
+        if let Some((ring, along)) = rungs {
+            let profile = self.profile(&ring, &[]);
+            let axis = crate::view3d::unit(crate::view3d::sub(g.b, g.a));
+            let across = if g.vertical() { g.across() } else { crate::view3d::unit([-axis[1], axis[0], 0.0]) };
+            for s in along {
+                let o = crate::view3d::mul(axis, s);
+                let at = self.aim_at(o, axis, across);
+                solids.push(self.add(format!("IFCEXTRUDEDAREASOLID(#{profile},#{at},#{},{})", self.z, real(crate::trays::RUNG_LENGTH))));
+            }
+        }
+        let rep = self.add(format!("IFCSHAPEREPRESENTATION(#{},'Body','SweptSolid',({}))", self.body, refs(&solids)));
+        self.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))"))
+    }
+
+    /// As [`Step::aim`], from `o`.
+    fn aim_at(&mut self, o: P3, z: P3, x: P3) -> u64 {
+        let o = self.add(format!("IFCCARTESIANPOINT(({},{},{}))", real(o[0]), real(o[1]), real(o[2])));
+        let dir = |w: &mut Step, d: P3| w.add(format!("IFCDIRECTION(({},{},{}))", ratio(d[0]), ratio(d[1]), ratio(d[2])));
+        let (z, x) = (dir(self, z), dir(self, x));
+        self.add(format!("IFCAXIS2PLACEMENT3D(#{o},#{z},#{x})"))
+    }
+
     /// Axes at the origin with the z axis along `z` and the x axis along `x`, which is square to it.
     fn aim(&mut self, z: P3, x: P3) -> u64 {
         let o = self.add("IFCCARTESIANPOINT((0.,0.,0.))");
@@ -2269,7 +2301,14 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                 let axis = crate::view3d::unit(crate::view3d::sub(g.b, g.a));
                 let across = if g.vertical() { g.across() } else { crate::view3d::unit([-axis[1], axis[0], 0.0]) };
                 let along = w.aim(axis, across);
-                let shape = w.body_along(profile, along, g.length());
+                let shape = match t.tray.filter(|_| !g.round) {
+                    Some(tray) => w.tray_body(&tray, &g, along),
+                    None => w.body_along(profile, along, g.length()),
+                };
+                let kind = match t.tray {
+                    Some(tray) if tray.kind == crate::trays::Kind::Ladder => ".CABLELADDERSEGMENT.",
+                    _ => kind,
+                };
                 let ent = w.add(format!(
                     "{class}({},$,{},$,{},#{at},#{shape},'{id}',{kind})",
                     w.guid(ELEMENT, id),
@@ -2313,7 +2352,16 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                     systems.entry(&r.system).or_default().push(ent);
                 }
                 // Where its heights are on its section, and which category it is, for a reader that finds only a class.
-                let props = [w.text_property("Justification", None, r.justify.word()), w.text_property("Category", None, e.category())];
+                let mut props =
+                    vec![w.text_property("Justification", None, r.justify.word()), w.text_property("Category", None, e.category())];
+                if let Some(tray) = &t.tray {
+                    let text = format!("{} {} {}", tray.kind.word(), tray.spacing, tray.thickness);
+                    props.push(w.text_property("Tray", None, &text));
+                }
+                if let Some(i) = &r.insulation {
+                    let text = format!("{} {} {}", i.thickness, i.lining, i.material);
+                    props.push(w.text_property("Insulation", None, text.trim_end()));
+                }
                 w.define(ent, RUN, &props, (RUN_PROPERTIES, RUN_DEFINES), id);
             }
             // A component: its category's element, named by its family and type as Revit names them,

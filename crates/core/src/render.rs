@@ -1149,6 +1149,12 @@ fn stands(m: &Model, id: Id, e: &Element, index: Option<&walls::Index>) -> Optio
     }
     let g = m.run_geom(e)?;
     let (bottom, top) = g.z_span();
+    // A ladder or a perforated tray that stands: its channel, open on one side.
+    if g.vertical()
+        && let Some(tray) = m.run_type(e).and_then(|t| t.tray)
+    {
+        return Some((crate::trays::section(&g, &tray), bottom, top));
+    }
     Some((crate::runs::outline_in(m, id, index), bottom, top))
 }
 
@@ -5243,6 +5249,7 @@ pub(crate) fn plan_raw(
         }
         let ink = INK;
         d.line(&o, BY_CATEGORY, ink, true);
+        run_marks(&mut d, m, id, None);
         // A door or window rising past a wall's top notches it: the notch's sides, seen from above.
         if matches!(m.elements.get(id), Some(Element::Wall(_))) {
             for side in walls::notches(m, id) {
@@ -5805,7 +5812,8 @@ pub(crate) fn plan_raw(
                 if m.run_geom(e).is_some_and(|g| range.cut < g.z_span().0 && g.z_span().0 <= range.top) {
                     let pts = crate::runs::outline_in(m, id, index).iter().map(|p| d.view.px(*p)).collect();
                     let dash = d.dash(&DASHED);
-                    d.stroke(pts, BY_CATEGORY, INK, dash, true);
+                    d.stroke(pts, BY_CATEGORY, INK, dash.clone(), true);
+                    run_marks(&mut d, m, id, dash);
                 }
             }
             _ => {}
@@ -6089,6 +6097,31 @@ fn fill_mark(d: &mut Drawing, m: &Model, rings: &[Vec<P2>], pattern: Option<&str
         }
     }
     d.part = part;
+}
+
+/// What a plan draws besides a run's outline: its insulation round it and its lining in it, a ladder or a perforated cable tray's
+/// sides and rungs, and at Fine its slots; dashed, over the cut plane, without the slots. Nothing at Coarse.
+fn run_marks(d: &mut Drawing, m: &Model, id: Id, dash: Option<Vec<f32>>) {
+    if d.detail == Detail::Coarse {
+        return;
+    }
+    let Some(e) = m.elements.get(id) else { return };
+    let Some(g) = m.run_geom(e) else { return };
+    if let Some(i) = e.run().and_then(|r| r.insulation.as_ref()) {
+        for by in [i.thickness, -i.lining].into_iter().filter(|t| *t != 0.0) {
+            let g = g.grown(by);
+            if g.width > 0.0 && g.depth > 0.0 {
+                let pts = g.footprint().iter().map(|p| d.view.px(*p)).collect();
+                let inside = d.dash(&DASHED);
+                d.stroke(pts, BY_CATEGORY, INK, if by < 0.0 { inside } else { dash.clone() }, true);
+            }
+        }
+    }
+    let Some(tray) = m.run_type(e).and_then(|t| t.tray).filter(|_| !g.vertical()) else { return };
+    for (line, closed) in crate::trays::marks(&g, &tray, d.detail == Detail::Fine && dash.is_none()) {
+        let pts = line.iter().map(|p| d.view.px(*p)).collect();
+        d.stroke(pts, BY_CATEGORY, INK, dash.clone(), closed);
+    }
 }
 
 /// Whether a plan at `detail` cutting at height `cut` draws `p`, as its form's Visibility Settings say (F8): where it has

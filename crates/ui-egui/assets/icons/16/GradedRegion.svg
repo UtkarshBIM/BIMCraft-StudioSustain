@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>GradedRegion</title>
+<g transform="translate(0.8 0.8) scale(0.6)">
+<g fill="none" stroke="#353535" stroke-width="1.91" stroke-linecap="round" stroke-linejoin="round">
+<path d="M2 4L8 8L11 14L18 14L20 10L22 11" fill="none"/>
+<path d="M2 20L22 20" fill="none"/>
+<path d="M11 17L18 17" fill="none"/>
+</g>
+</g>
+</svg>

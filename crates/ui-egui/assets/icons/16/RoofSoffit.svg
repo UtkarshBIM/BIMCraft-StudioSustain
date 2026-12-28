@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>RoofSoffit</title>
+<g transform="translate(0.8 0.8) scale(0.6)">
+<g fill="none" stroke="#353535" stroke-width="1.91" stroke-linecap="round" stroke-linejoin="round">
+<path d="M3 3L20 12" fill="none"/>
+<path d="M20 12L20 16" fill="none"/>
+<path d="M3 13L8 13L8 21L3 21Z" fill="none"/>
+<path d="M8 16L20 16L20 18.5L8 18.5Z" fill="none"/>
+</g>
+</g>
+</svg>

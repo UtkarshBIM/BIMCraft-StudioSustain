@@ -119,3 +119,29 @@ type {"category":"roof","name":"2x10 Framed","layers":[{"function":"substrate","
 @rafted = roof {"boundary":[[0,40000],[8000,40000],[8000,46000],[0,46000]],"gables":[1,3],"slope":30,"type":"2x10 Framed","level":100000,"offset":2400,"overhang":0,"openings":[[[1000,41000],[2000,41000],[2000,42200],[1000,42200]]]}
 beam {"points":[[0,41500],[8000,41500]],"type":"3-2x10","level":100000,"offset":3266.03}
 frame {"id":"@rafted"}
+
+# The modelling tools: ladder and perforated trays with their fittings, a run in pieces with unions and insulation, caps, hangers, a
+# flexible duct, openings for runs, a sweep, a slab edge, a fascia, a gutter, a soffit, a beam system, a brace, a truss, a stacked
+# wall and model text.
+cable_tray {"points":[[0,60000],[4000,60000],[4000,63000]],"offset":2800,"type":"Ladder 300 x 100"}
+cable_tray {"points":[[0,61000],[3000,61000],[3000,64000]],"offset":2800,"type":"Perforated 300 x 50"}
+@long = pipe {"points":[[0,65000],[8000,65000]],"offset":2500,"diameter":100}
+@cut = cut_to_lengths {"ids":["@long.ids.0"],"length":3000}
+insulation {"ids":["@long.ids.0"],"thickness":25}
+cap_open_ends {"ids":["@long.ids.0"]}
+hanger {"ids":["@long.ids.0"],"rod":10}
+flex_duct {"points":[[0,67000,2500],[1000,67500,2700],[2000,67000,2500]],"diameter":200}
+@pierced = wall {"points":[[2000,64000],[2000,66000]],"height":3000}
+run_openings {"ids":["@pierced.ids.0"]}
+wall_sweep {"ids":["@pierced.ids.0"]}
+@slab = floor {"boundary":[[10000,60000],[16000,60000],[16000,66000],[10000,66000]]}
+slab_edge {"ids":["@slab"]}
+@eaves = roof {"boundary":[[20000,60000],[28000,60000],[28000,66000],[20000,66000]],"slope":30,"overhang":500,"offset":2700}
+fascia {"ids":["@eaves"]}
+gutter {"ids":["@eaves"]}
+soffit {"ids":["@eaves"]}
+beam_system {"boundary":[[30000,60000],[36000,60000],[36000,64000],[30000,64000]],"offset":3000}
+brace {"start":[30000,66000],"end":[33000,66000],"top":3000}
+truss {"start":[40000,60000],"end":[48000,60000],"height":1200,"offset":3000}
+stacked_wall {"points":[[50000,60000],[55000,60000]],"parts":[{"height":900},{"height":2100}]}
+model_text {"text":"EXIT","at":[50000,62000],"size":300}

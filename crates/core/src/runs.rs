@@ -227,6 +227,11 @@ impl Geom {
         (self.a[2].min(self.b[2]) - h, self.a[2].max(self.b[2]) + h)
     }
 
+    /// Itself `t` mm bigger all round, as its insulation is.
+    pub fn grown(&self, t: f64) -> Geom {
+        Geom { width: self.width + 2.0 * t, depth: self.depth + 2.0 * t, ..*self }
+    }
+
     /// As a prism: its footprint between a bottom plane and a top one, a section a rectangle (round, the same square to it).
     pub fn prism(&self) -> (Vec<P2>, Plane, Plane) {
         let ring = self.footprint();
@@ -779,6 +784,7 @@ mod tests {
 
     fn run(level: crate::model::Guid, a: P2, b: P2, offset: f64, end_offset: Option<f64>, justify: Justify) -> Run {
         Run {
+            insulation: None,
             imported: None,
             type_name: "t".into(),
             level,
@@ -795,7 +801,7 @@ mod tests {
     }
 
     fn rect(width: f64, depth: f64) -> RunType {
-        RunType { width, depth, round: false, material: String::new(), profile: None, clear_section: None }
+        RunType { width, depth, round: false, material: String::new(), profile: None, clear_section: None, tray: None }
     }
 
     fn volume(tris: &[[P3; 3]]) -> f64 {
@@ -869,7 +875,8 @@ mod tests {
     #[test]
     fn a_round_run_is_a_closed_tube_turned_out() {
         let (m, level) = model();
-        let round = RunType { width: 200.0, depth: 200.0, round: true, material: String::new(), profile: None, clear_section: None };
+        let round =
+            RunType { width: 200.0, depth: 200.0, round: true, material: String::new(), profile: None, clear_section: None, tray: None };
         // From a point off the origin, where a cap turned the wrong way doesn't cancel in the volume.
         let from = P2(1000.0, -2000.0);
         for (by, end_offset) in

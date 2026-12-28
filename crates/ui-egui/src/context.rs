@@ -58,6 +58,8 @@ pub(crate) enum Action {
     EditType,
     /// The transition selected made again with this side flat, as `fittings`' `taper` names it.
     Taper(&'static str),
+    /// The sweep, the hanger, the flexible run or the text selected changed in its window.
+    EditMade,
     /// The fittings selected joined to the runs they stand on.
     JoinFitting,
     PickNewHost,
@@ -113,6 +115,7 @@ impl Action {
             Action::EditFamily => "Edit Family",
             Action::EditType => "Edit Type",
             Action::Taper(key) => crate::structure::taper_name(key),
+            Action::EditMade => msg!("Edit Made…"),
             Action::JoinFitting => msg!("Join to Runs"),
             Action::PickNewHost => msg!("Pick New Host"),
             Action::SelectAllInstances => msg!("Select All Instances"),
@@ -287,6 +290,9 @@ impl BimApp {
                 if self.selection.iter().all(|id| fitting(id).is_some_and(&placed)) {
                     groups.push(vec![Item::new(Action::JoinFitting, true)]);
                 }
+                if !self.made_selected().is_empty() {
+                    groups.push(vec![Item::new(Action::EditMade, true)]);
+                }
                 // What is pinned stays where it is until it is unpinned.
                 let pinned: Vec<bool> = self.selection.iter().map(|id| m.is_pinned(*id)).collect();
                 groups.push(vec![Item::new(Action::Pin, pinned.iter().any(|p| !*p)), Item::new(Action::Unpin, pinned.iter().any(|p| *p))]);
@@ -418,6 +424,7 @@ impl BimApp {
             Action::Taper(key) => {
                 self.run("fittings", serde_json::json!({"ids": self.selection, "taper": key}));
             }
+            Action::EditMade => self.edit_made(),
             Action::JoinFitting => {
                 let done = self.run("fittings", serde_json::json!({"ids": self.selection}));
                 if let Some(note) = done.as_ref().and_then(|d| d["notes"][0].as_str()) {

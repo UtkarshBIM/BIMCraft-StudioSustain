@@ -905,6 +905,8 @@ impl Session {
                     crate::constraints::keep(self, &before)?;
                     // A pipe's, a duct's or a cable tray's fittings follow what the command did to its runs.
                     crate::fittings::follow(self, &before)?;
+                    // Sweeps, hangers, caps and flexible runs are made again on what they are made for.
+                    crate::made::keep(self, &before)?;
                     // A fitting made again is of a family made for its size: the library gives it its id and GUID.
                     if !self.model.library_in_step() {
                         self.model_mut().sync_library();

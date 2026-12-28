@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>ColumnsAtGrids</title>
+<g transform="translate(0.8 0.8) scale(0.6)">
+<g fill="none" stroke="#353535" stroke-width="1.91" stroke-linecap="round" stroke-linejoin="round">
+<path d="M2 8L22 8" fill="none"/>
+<path d="M2 17L22 17" fill="none"/>
+<path d="M7 3L7 22" fill="none"/>
+<path d="M17 3L17 22" fill="none"/>
+<path d="M5 6L9 6L9 10L5 10Z" fill="none"/>
+<path d="M15 6L19 6L19 10L15 10Z" fill="none"/>
+<path d="M5 15L9 15L9 19L5 19Z" fill="none"/>
+<path d="M15 15L19 15L19 19L15 19Z" fill="none"/>
+</g>
+</g>
+</svg>

@@ -60,6 +60,7 @@ pub(crate) fn hint(tool: &Tool) -> Option<&'static str> {
 pub(crate) fn same_tool(a: &Tool, b: &Tool) -> bool {
     match (a, b) {
         (Tool::Run(x, _), Tool::Run(y, _)) | (Tool::Stand(x), Tool::Stand(y)) | (Tool::Fixture(x), Tool::Fixture(y)) => x == y,
+        (Tool::Make(x, _), Tool::Make(y, _)) => x == y,
         // Aligned is its own tool; Linear lays the others.
         (Tool::Dimension(x, _), Tool::Dimension(y, _)) => (*x == DimMode::Aligned) == (*y == DimMode::Aligned),
         (Tool::Round(x, _), Tool::Round(y, _)) => x == y,
@@ -139,6 +140,7 @@ impl BimApp {
             if big_button(ui, Icon::Floor, "Floor: Structural", self.tool == Tool::Floor && self.floor_structural, tip).clicked() {
                 self.structural_floor();
             }
+            self.modelling_buttons(ui, &["columns_at_grids", "beams_on_grids", "beam_system", "brace", "truss"]);
         });
         panel(ui, msg!("Reinforcement"), |ui| {
             let tip = msg!("Reinforce (RF): bars by rules for the selected beam, column, footing or floor");

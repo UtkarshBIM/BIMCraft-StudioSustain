@@ -30,12 +30,15 @@ pub fn category(run: &str) -> Option<Category> {
         "pipe" => Some(Category::PipeFitting),
         "duct" => Some(Category::DuctFitting),
         "cabletray" => Some(Category::CableTrayFitting),
+        "conduit" => Some(Category::ConduitFitting),
         _ => None,
     }
 }
 
 /// How near two ends are to be one joint, mm.
 const JOINT: f64 = 1.0;
+/// How far apart the two ends in a union stand, mm.
+const UNION_GAP: f64 = 4.0;
 /// Below this turn two runs are taken to go straight on, degrees.
 const STRAIGHT: f64 = 1.0;
 /// Above this turn no elbow is made: the run doubles back.
@@ -54,6 +57,11 @@ pub struct Section {
 }
 
 impl Section {
+    /// Itself `t` mm bigger all round.
+    fn grown(&self, t: f64) -> Section {
+        Section { p: self.p + 2.0 * t, q: self.q + 2.0 * t, ..*self }
+    }
+
     /// Its largest size across.
     fn across(&self) -> f64 {
         self.p.max(self.q)
@@ -221,6 +229,8 @@ pub enum Branch {
 pub struct Options {
     pub taper: Option<Taper>,
     pub branch: Branch,
+    /// Two of one size going straight on get a union between them; else nothing.
+    pub unions: bool,
 }
 
 impl Options {
@@ -233,7 +243,7 @@ impl Options {
             Some("tee") => Branch::Tee,
             Some(o) => return Err(format!("`branch` is auto, tap (on the main's side, the main whole) or tee, not `{o}`")),
         };
-        Ok(Options { taper, branch })
+        Ok(Options { taper, branch, unions: false })
     }
 }
 
@@ -527,7 +537,7 @@ pub fn place(s: &mut Session, ids: &[Id], o: &Options) -> Result<Placed, String>
                     }
                     let Some(me) = end_of(&s.model, id, at_end) else { continue };
                     // The other run came first: the flow comes from it into this one.
-                    match joint(s, fitting_category, other, &me) {
+                    match joint(s, fitting_category, other, &me, o.unions) {
                         Ok(Some(f)) => out.fittings.push(f),
                         Ok(None) => {}
                         Err(why) => out.notes.push(why),
@@ -797,7 +807,13 @@ fn cross_node(s: &mut Session, category: Category, a: &End, b: &End, c: &End, d:
         return Err(format!("{} and {}: too short where they cross for a cross of {}", a.id, c.id, main.label()));
     }
     let size = if main == br { main.label() } else { format!("{} - {}", main.label(), br.label()) };
-    let name = format!("{} Cross {} × {}°", word(category), size, num(angle));
+    let mut name = format!("{} Cross {} × {}°", word(category), size, num(angle));
+    let tray = tray_of(&s.model, a).filter(|_| opens(a, x, z) == crate::trays::Open::Z);
+    name.push_str(&tray_suffix(&tray));
+    let mesh = match &tray {
+        Some(t) => crate::trays::branched(t, (main.p, main.q), (br.p, br.q), angle, half, out, true),
+        None => cross_mesh(main, br, angle, half, out),
+    };
     let r = angle.to_radians();
     let (co, sn) = (r.cos(), r.sin());
     let ports = [
@@ -810,7 +826,8 @@ fn cross_node(s: &mut Session, category: Category, a: &End, b: &End, c: &End, d:
     let mat = material(s, a.id);
     // A duct fitting has no cross of its own kind: it is a junction, as a tee is.
     let kind = if category == Category::DuctFitting { "tee" } else { "cross" };
-    family(s, &name, category, kind, cross_mesh(main, br, angle, half, out), &mat, &sizes, &ports)?;
+    family(s, &name, category, kind, mesh, &mat, &sizes, &ports)?;
+    let name = wrapped(s, name, &[a.id, b.id, c.id, d.id], |t| cross_mesh(main.grown(t), br.grown(t), angle, half, out));
     let made = put(s, &name, a.id, at, x, z)?;
     let m = s.model_mut();
     trim(m, a.id, a.at_end, half);
@@ -895,12 +912,14 @@ fn family(
             Category::PipeFitting => json!({"kind": "pipe", "at": r(*at), "direction": r(*way), "size": h(sec.p)}),
             Category::DuctFitting if sec.round => json!({"kind": "duct", "at": r(*at), "direction": r(*way), "size": h(sec.p)}),
             Category::DuctFitting => json!({"kind": "duct", "at": r(*at), "direction": r(*way), "size": h(sec.p), "height": h(sec.q)}),
+            Category::ConduitFitting => json!({"kind": "conduit", "at": r(*at), "direction": r(*way), "size": h(sec.p)}),
             _ => json!({"kind": "cabletray", "at": r(*at), "direction": r(*way), "size": h(sec.p), "height": h(sec.q)}),
         })
         .collect();
     let mut f: Family = serde_json::from_value(json!({
         "category": category,
-        "kind": kind,
+        // A coupling is only pipes' and ducts': the others' says none.
+        "kind": category.kinds().iter().any(|(k, _)| *k == kind).then_some(kind),
         "parameters": parameters,
         "types": {"Standard": {}},
         "connectors": connectors,
@@ -932,6 +951,7 @@ fn put(s: &mut Session, name: &str, run: Id, at: P3, x: P3, z: P3) -> Result<Id,
         params: BTreeMap::new(),
         host: None,
         panel: None,
+        made: None,
     };
     Ok(s.model_mut().insert(Element::Component(c)))
 }
@@ -940,6 +960,7 @@ fn put(s: &mut Session, name: &str, run: Id, at: P3, x: P3, z: P3) -> Result<Id,
 fn word(category: Category) -> &'static str {
     match category {
         Category::PipeFitting => "Pipe",
+        Category::ConduitFitting => "Conduit",
         Category::DuctFitting => "Duct",
         _ => "Cable Tray",
     }
@@ -952,7 +973,7 @@ fn material(s: &Session, id: Id) -> String {
 
 /// The fitting where `from`'s end and `to`'s meet: an elbow where they turn, a transition where they go straight on in two
 /// sizes, none where they go straight on in one. The runs are cut back by as much as the fitting reaches.
-fn joint(s: &mut Session, category: Category, from: &End, to: &End) -> Result<Option<Id>, String> {
+fn joint(s: &mut Session, category: Category, from: &End, to: &End, unions: bool) -> Result<Option<Id>, String> {
     let x = mul(from.away, -1.0);
     let b = to.away;
     let turn = dot(x, b).clamp(-1.0, 1.0).acos().to_degrees();
@@ -965,7 +986,7 @@ fn joint(s: &mut Session, category: Category, from: &End, to: &End) -> Result<Op
         let h = |v: f64| if v.abs() < 0.05 { 0.0 } else { (v * 100.0).round() / 100.0 };
         let (along, offset) = (dot(gap, x), (h(dot(gap, y)), h(dot(gap, z))));
         if from.same_size(to) && offset == (0.0, 0.0) {
-            return Ok(None);
+            return if unions { union(s, category, from, to, x, z).map(Some) } else { Ok(None) };
         }
         let (a, bs) = (from.section(z), to.section(z));
         let mut length = transition_length(&a, &bs, offset);
@@ -984,12 +1005,23 @@ fn joint(s: &mut Session, category: Category, from: &End, to: &End) -> Result<Op
         if length < transition_length(&a, &bs, offset) {
             name = format!("{name} L{}", num(length));
         }
+        let tray = tray_of(&s.model, from);
+        name.push_str(&tray_suffix(&tray));
+        let mesh = match &tray {
+            Some(t) => {
+                let open = opens(from, x, z);
+                name.push_str(open_word(open));
+                crate::trays::transition(t, (a.p, a.q), (bs.p, bs.q), length, offset, open)
+            }
+            None => transition(a, bs, length, offset),
+        };
         let (oy, oz) = (offset.0 / 2.0, offset.1 / 2.0);
         let ports = [([-length / 2.0, -oy, -oz], [-1.0, 0.0, 0.0], a), ([length / 2.0, oy, oz], [1.0, 0.0, 0.0], bs)];
         let at = mul(add(from.point, to.point), 0.5);
         let sizes = sizes_of(&a, &bs);
         let mat = material(s, from.id);
-        family(s, &name, category, "transition", transition(a, bs, length, offset), &mat, &sizes, &ports)?;
+        family(s, &name, category, "transition", mesh, &mat, &sizes, &ports)?;
+        let name = wrapped(s, name, &[from.id, to.id], |t| transition(a.grown(t), bs.grown(t), length, offset));
         let made = put(s, &name, from.id, at, x, z)?;
         let m = s.model_mut();
         trim(m, from.id, from.at_end, (length - along) / 2.0);
@@ -1002,7 +1034,9 @@ fn joint(s: &mut Session, category: Category, from: &End, to: &End) -> Result<Op
     let Some(z) = unit(cross(x, b)) else { return Ok(None) };
     let (a, bs) = (from.section(z), to.section(z));
     let turn = (turn * 100.0).round() / 100.0;
-    let mut r = radius(&a, &bs);
+    // A conduit is bent wide, for its wires to be pulled through.
+    let wide = if category == Category::ConduitFitting { 4.0 } else { 1.0 };
+    let mut r = radius(&a, &bs) * wide;
     let most = SHARE * from.length.min(to.length);
     if reach(turn, r) > most {
         r = most / (turn.to_radians() / 2.0).tan();
@@ -1013,17 +1047,152 @@ fn joint(s: &mut Session, category: Category, from: &End, to: &End) -> Result<Op
     let r = (r * 100.0).round() / 100.0;
     let t = reach(turn, r);
     let size = if a == bs { a.label() } else { format!("{} - {}", a.label(), bs.label()) };
-    let name = format!("{} Elbow {} × {}° R{}", word(category), size, num(turn), num(r));
+    let mut name = format!("{} Elbow {} × {}° R{}", word(category), size, num(turn), num(r));
+    let tray = tray_of(&s.model, from);
+    name.push_str(&tray_suffix(&tray));
+    let mesh = match &tray {
+        Some(tr) => {
+            let open = opens(from, x, z);
+            name.push_str(open_word(open));
+            // A riser past it is turned to open the way the elbow does.
+            if to.away[0].hypot(to.away[1]) < 1e-6 && open != crate::trays::Open::Z {
+                let out = mul(x, if open == crate::trays::Open::Y(true) { -1.0 } else { 1.0 });
+                turn_riser(s.model_mut(), to.id, out);
+            }
+            crate::trays::elbow(tr, (a.p, a.q), (bs.p, bs.q), turn, r, open)
+        }
+        None => elbow(a, bs, turn, r),
+    };
     let th = turn.to_radians();
     let ports = [([-t, 0.0, 0.0], [-1.0, 0.0, 0.0], a), ([t * th.cos(), t * th.sin(), 0.0], [th.cos(), th.sin(), 0.0], bs)];
     let sizes = sizes_of(&a, &bs);
     let mat = material(s, from.id);
-    family(s, &name, category, "bend", elbow(a, bs, turn, r), &mat, &sizes, &ports)?;
+    family(s, &name, category, "bend", mesh, &mat, &sizes, &ports)?;
+    let name = wrapped(s, name, &[from.id, to.id], |t| elbow(a.grown(t), bs.grown(t), turn, r));
     let made = put(s, &name, from.id, at, x, z)?;
     let m = s.model_mut();
     trim(m, from.id, from.at_end, t);
     trim(m, to.id, to.at_end, t);
     Ok(Some(made))
+}
+
+/// What joins two ends of one size that go straight on, along `x` with their depth along `z`: a coupling's sleeve on pipes, a pair
+/// of flanges on ducts, a splice plate on each side of a cable tray. The ends stand [`UNION_GAP`] apart in it.
+fn union(s: &mut Session, category: Category, from: &End, to: &End, x: P3, z: P3) -> Result<Id, String> {
+    let a = from.section(z);
+    if from.length.min(to.length) < 4.0 * UNION_GAP {
+        return Err(format!("{} and {}: too short for a union", from.id, to.id));
+    }
+    let sleeve = |length: f64, t: f64| transition(a.grown(t), a.grown(t), length, (0.0, 0.0));
+    let (length, t) = match category {
+        Category::PipeFitting | Category::ConduitFitting => ((a.p * 1.2).clamp(30.0, 300.0), (a.p * 0.08).clamp(2.0, 12.0)),
+        Category::DuctFitting => (20.0, 25.0),
+        _ => (200.0, 3.0),
+    };
+    let mesh = match category {
+        Category::PipeFitting | Category::DuctFitting | Category::ConduitFitting => sleeve(length, t),
+        _ => {
+            let plate = Section { round: false, p: t, q: (a.q - 10.0).max(5.0) };
+            let across = (a.p + t) / 2.0;
+            let one = transition(plate, plate, length, (0.0, 0.0));
+            [-across, across].into_iter().flat_map(|y| one.iter().map(move |f| f.map(|p| add(p, [0.0, y, 0.0])))).collect()
+        }
+    };
+    let name = format!("{} Union {}", word(category), a.label());
+    let half = UNION_GAP / 2.0;
+    let ports = [([-half, 0.0, 0.0], [-1.0, 0.0, 0.0], a), ([half, 0.0, 0.0], [1.0, 0.0, 0.0], a)];
+    let mat = material(s, from.id);
+    family(s, &name, category, "coupling", mesh, &mat, &sizes_of(&a, &a), &ports)?;
+    let name = wrapped(s, name, &[from.id, to.id], |i| sleeve(length, t.max(i)));
+    let along = dot(sub(to.point, from.point), x);
+    let made = put(s, &name, from.id, mul(add(from.point, to.point), 0.5), x, z)?;
+    let m = s.model_mut();
+    trim(m, from.id, from.at_end, (UNION_GAP - along) / 2.0);
+    trim(m, to.id, to.at_end, (UNION_GAP - along) / 2.0);
+    Ok(made)
+}
+
+/// Fitting family `name` inside insulation as thick as the thinnest of runs `ids`, `outer` its shape grown by as much all round:
+/// the name of the family that is so; `name` itself where one of them has none.
+fn wrapped(s: &mut Session, name: String, ids: &[Id], outer: impl FnOnce(f64) -> Vec<[P3; 3]>) -> String {
+    let theirs: Option<Vec<crate::model::Insulation>> =
+        ids.iter().map(|id| s.model.run_of(*id)?.insulation.clone().filter(|i| i.thickness > 0.0)).collect();
+    let Some(ins) = theirs.and_then(|t| t.into_iter().min_by(|a, b| a.thickness.total_cmp(&b.thickness))) else { return name };
+    let new = format!(
+        "{name} Insulation {}{}",
+        num(ins.thickness),
+        if ins.material.is_empty() { String::new() } else { format!(" {}", ins.material) }
+    );
+    if !s.model.families.contains_key(&new)
+        && let Some(mut f) = s.model.families.get(&name).cloned()
+    {
+        let r = |v: P3| v.map(|x| (x * 1000.0).round() / 1000.0 + 0.0);
+        let mesh = Arc::new(outer(ins.thickness).into_iter().map(|t| t.map(r)).collect());
+        f.forms.push(Form { mesh, material: ins.material, ..Form::default() });
+        // A family of its own in the library.
+        let m = s.model_mut();
+        m.families.insert(new.clone(), f);
+        m.adopt_materials();
+    }
+    new
+}
+
+/// The shape of the cable tray the run of `e` is, for its fittings to be of; none for another run or a plain box.
+fn tray_of(m: &crate::model::Model, e: &End) -> Option<crate::trays::Tray> {
+    m.elements.get(e.id).and_then(|x| m.run_type(x)).and_then(|t| t.tray)
+}
+
+/// Which way a tray's fitting out of its plane opens, in its name: two of one size opening opposite ways are two shapes.
+fn open_word(o: crate::trays::Open) -> &'static str {
+    match o {
+        crate::trays::Open::Z => "",
+        crate::trays::Open::Y(true) => " Inside",
+        crate::trays::Open::Y(false) => " Outside",
+    }
+}
+
+/// Upright run `id` turned so its depth goes toward `way`, where it is turned that way or the opposite.
+fn turn_riser(m: &mut crate::model::Model, id: Id, way: P3) {
+    let Some(r) = m.elements.get_mut(id).and_then(Element::run_mut) else { return };
+    // Its width runs a quarter turn back from its depth.
+    let want = (way[1].atan2(way[0]).to_degrees() - 90.0).rem_euclid(360.0);
+    let apart = (want - r.angle).rem_euclid(360.0);
+    if (apart - 180.0).abs() < 1.0 {
+        r.angle = (want * 100.0).round() / 100.0;
+    }
+}
+
+/// What a tray's fitting says after its size: its kind, and its rungs' spacing where that isn't the usual.
+fn tray_suffix(tray: &Option<crate::trays::Tray>) -> String {
+    let Some(t) = tray else { return String::new() };
+    let usual = crate::trays::Tray::new(t.kind);
+    let mut out = format!(" {}", t.kind.label());
+    if (t.spacing, t.thickness) != (usual.spacing, usual.thickness) {
+        out = format!("{out} {} t{}", num(t.spacing), num(t.thickness));
+    }
+    out
+}
+
+/// Which way a tray's fitting opens in its own axes, `x` along the first run and `z` its normal: up its z, level; turning up or
+/// down, along its y, toward which way up lies.
+fn opens(e: &End, x: P3, z: P3) -> crate::trays::Open {
+    let s = e.section(z);
+    if (s.p - e.width).abs() < 1e-9 && dot(e.width_axis, z).abs() < 0.5 {
+        return crate::trays::Open::Z;
+    }
+    let y = cross(z, x);
+    let up = end_up(e, x);
+    crate::trays::Open::Y(dot(up, y) > 0.0)
+}
+
+/// The way end `e`'s trough opens: up out of a level run's; an upright one's, the way its depth goes.
+fn end_up(e: &End, x: P3) -> P3 {
+    let w = e.width_axis;
+    if x[0].hypot(x[1]) < 1e-6 {
+        return [-w[1], w[0], 0.0];
+    }
+    let up = cross(x, w);
+    if up[2] < 0.0 { mul(up, -1.0) } else { up }
 }
 
 /// A fitting's sizes as its parameters: a round one's diameter, a rectangular one's width and depth; a reducing one's at
@@ -1086,7 +1255,13 @@ fn tee_node(s: &mut Session, category: Category, a: &End, b: &End, br: &End, at:
         return Err(format!("{}: too short where it meets {} for a tee of {}", br.id, a.id, main.label()));
     }
     let size = if main == bs { main.label() } else { format!("{} - {}", main.label(), bs.label()) };
-    let name = format!("{} Tee {} × {}°", word(category), size, num(angle));
+    let mut name = format!("{} Tee {} × {}°", word(category), size, num(angle));
+    let tray = tray_of(&s.model, a).filter(|_| opens(a, x, z) == crate::trays::Open::Z);
+    name.push_str(&tray_suffix(&tray));
+    let mesh = match &tray {
+        Some(t) => crate::trays::branched(t, (main.p, main.q), (bs.p, bs.q), angle, half, out, false),
+        None => tee(main, bs, angle, half, out),
+    };
     let r = angle.to_radians();
     let ports = [
         ([-half, 0.0, 0.0], [-1.0, 0.0, 0.0], main),
@@ -1095,7 +1270,8 @@ fn tee_node(s: &mut Session, category: Category, a: &End, b: &End, br: &End, at:
     ];
     let sizes = sizes_of(&main, &bs);
     let mat = material(s, a.id);
-    family(s, &name, category, "tee", tee(main, bs, angle, half, out), &mat, &sizes, &ports)?;
+    family(s, &name, category, "tee", mesh, &mat, &sizes, &ports)?;
+    let name = wrapped(s, name, &[a.id, b.id, br.id], |t| tee(main.grown(t), bs.grown(t), angle, half, out));
     let made = put(s, &name, a.id, at, x, z)?;
     let m = s.model_mut();
     trim(m, a.id, a.at_end, half);
@@ -1104,12 +1280,12 @@ fn tee_node(s: &mut Session, category: Category, a: &End, b: &End, br: &End, at:
     Ok(made)
 }
 
-/// Whether family `name` is a fitting this module made: `Pipe Elbow …`, `Duct Transition …`, `Cable Tray Tee …`, `… Cross …`.
+/// Whether family `name` is a fitting this module made: `Pipe Elbow …`, `Duct Transition …`, `Cable Tray Tee …`, `… Cross …`, `Pipe Union …`.
 pub fn made_here(name: &str) -> bool {
-    ["Pipe ", "Duct ", "Cable Tray "]
+    ["Pipe ", "Duct ", "Cable Tray ", "Conduit "]
         .iter()
         .filter_map(|w| name.strip_prefix(w))
-        .any(|rest| ["Elbow ", "Transition ", "Tee ", "Cross ", "Tap "].iter().any(|k| rest.starts_with(k)))
+        .any(|rest| ["Elbow ", "Transition ", "Tee ", "Cross ", "Tap ", "Union "].iter().any(|k| rest.starts_with(k)))
 }
 
 /// How far from a fitting's insertion point its ends may be, mm: past the biggest one's reach.
@@ -1117,9 +1293,17 @@ const FITTING_REACH: f64 = 20000.0;
 
 /// Whether component `c` is a fitting or an accessory of runs, made here or placed by hand.
 fn is_fitting(m: &crate::model::Model, c: &Component) -> bool {
-    m.families.get(&c.family).is_some_and(|f| {
-        matches!(f.category, Category::PipeFitting | Category::PipeAccessory | Category::DuctFitting | Category::CableTrayFitting)
-    })
+    c.made.is_none()
+        && m.families.get(&c.family).is_some_and(|f| {
+            matches!(
+                f.category,
+                Category::PipeFitting
+                    | Category::PipeAccessory
+                    | Category::DuctFitting
+                    | Category::CableTrayFitting
+                    | Category::ConduitFitting
+            )
+        })
 }
 
 /// The fittings and accessories on `level` with a connector at `p` (within a millimetre), in `m`.

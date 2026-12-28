@@ -2239,7 +2239,30 @@ fn solids_uncut(
                         let [start, end] = [false, true].map(|at_end| crate::runs::joined_cap(m, id, at_end, &g, index));
                         g.swept(&p.pieces(t.width, t.depth), [start.as_deref(), end.as_deref()])
                     });
-                    if !swept.is_empty() {
+                    // A ladder or a perforated tray: a mesh, and where it is mitred its sides as prisms.
+                    let swept = match &t.tray {
+                        Some(tray) if !g.round => {
+                            let [start, end] = [false, true].map(|at_end| crate::runs::joined_cap(m, id, at_end, &g, index));
+                            let (tris, swept) = crate::trays::run(&g, tray, [start.as_deref(), end.as_deref()]);
+                            if !tris.is_empty() {
+                                out.push(Solid::Mesh {
+                                    owner: id,
+                                    color,
+                                    tex,
+                                    tris,
+                                    caps: 0,
+                                    round: false,
+                                    shared: false,
+                                    cut: true,
+                                    vis: 0,
+                                    part: 0,
+                                });
+                            }
+                            swept
+                        }
+                        _ => swept,
+                    };
+                    if !swept.is_empty() || t.tray.is_some() {
                         for piece in swept {
                             out.push(match piece {
                                 crate::runs::Swept::Prism(ring, bottom, top) => {
@@ -2272,6 +2295,30 @@ fn solids_uncut(
                         let (_, bottom, top) = g.prism();
                         let ring = crate::runs::outline_in(m, id, index);
                         out.push(Solid::Prism { owner: id, color, tex, ring, bottom, top, curve: None, part: 0, vis: 0 });
+                    }
+                    // What it is wrapped in, round it from end to end.
+                    if let Some(i) = e.run().and_then(|r| r.insulation.as_ref()).filter(|i| i.thickness > 0.0) {
+                        let color = m.materials.get(&i.material).map_or(Rgb(214, 205, 176), |x| Rgb(x.color[0], x.color[1], x.color[2]));
+                        let tex = skin(m, &i.material);
+                        let g = g.grown(i.thickness);
+                        if g.round {
+                            let (tris, caps) = g.tube();
+                            out.push(Solid::Mesh {
+                                owner: id,
+                                color,
+                                tex,
+                                tris,
+                                caps,
+                                round: true,
+                                shared: false,
+                                cut: true,
+                                vis: 0,
+                                part: 0,
+                            });
+                        } else {
+                            let (ring, bottom, top) = g.prism();
+                            out.push(Solid::Prism { owner: id, color, tex, ring, bottom, top, curve: None, part: 0, vis: 0 });
+                        }
                     }
                 }
             }
@@ -6831,7 +6878,7 @@ impl Camera {
         let (dx, dy) = (e.0 - o.0, e.1 - o.1);
         let shown = dx * dx + dy * dy;
         // Less than a twentieth of a pixel for 100 m: square to the picture.
-        (axis < 3 && shown > (0.05 / 1e5f64).powi(2)).then(|| ((to.0 - from.0) * dx + (to.1 - from.1) * dy) / shown)
+        (axis < 3 && shown > (0.05 / 1e5f64).powi(2)).then_some(((to.0 - from.0) * dx + (to.1 - from.1) * dy) / shown)
     }
 
     fn project_xy(&self, p: P3) -> (f64, f64) {

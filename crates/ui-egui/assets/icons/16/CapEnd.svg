@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>CapEnd</title>
+<g transform="translate(0.8 0.8) scale(0.6)">
+<g fill="none" stroke="#353535" stroke-width="1.91" stroke-linecap="round" stroke-linejoin="round">
+<path d="M3 8L15 8" fill="none"/>
+<path d="M3 16L15 16" fill="none"/>
+<path d="M15 6L19 6L19 18L15 18Z" fill="none"/>
+</g>
+</g>
+</svg>

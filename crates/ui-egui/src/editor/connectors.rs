@@ -28,7 +28,7 @@ pub(crate) struct ConnectorText {
 }
 
 /// The kinds Create > Connectors places, each with its button's name and tip.
-pub(crate) const KINDS: [(ConnectorKind, &str, &str); 7] = [
+pub(crate) const KINDS: [(ConnectorKind, &str, &str); 8] = [
     (ConnectorKind::Pipe, msg!("Pipe Connector"), msg!("Pipe Connector: where a pipe meets the family, its domain, flow and size")),
     (
         ConnectorKind::Duct,
@@ -40,6 +40,7 @@ pub(crate) const KINDS: [(ConnectorKind, &str, &str); 7] = [
         msg!("Cable Tray Connector"),
         msg!("Cable Tray Connector: where a cable tray meets the family, its width and height"),
     ),
+    (ConnectorKind::Conduit, msg!("Conduit Connector"), msg!("Conduit Connector: where a conduit meets the family, its diameter")),
     (ConnectorKind::Power, msg!("Power Connector"), msg!("Power Connector: what an electrical device draws, its voltage and load")),
     (ConnectorKind::Switch, msg!("Switch Connector"), msg!("Switch Connector: what a switch controls")),
     (ConnectorKind::Data, msg!("Data Connector"), msg!("Data Connector: where a data cable meets the family")),
@@ -86,6 +87,7 @@ impl ConnectorText {
             direction: kind.sectioned().then_some([Expr::Number(0.0), Expr::Number(0.0), Expr::Number(-1.0)]),
             size: match kind {
                 ConnectorKind::Pipe => Some(Expr::Number(15.0)),
+                ConnectorKind::Conduit => Some(Expr::Number(25.0)),
                 ConnectorKind::Duct => Some(Expr::Number(400.0)),
                 ConnectorKind::CableTray => Some(Expr::Number(300.0)),
                 _ => None,

@@ -1375,6 +1375,7 @@ impl BimApp {
                 bimcraft_core::family::ConnectorKind::Pipe => Icon::Pipe,
                 bimcraft_core::family::ConnectorKind::Duct => Icon::Duct,
                 bimcraft_core::family::ConnectorKind::CableTray => Icon::CableTray,
+                bimcraft_core::family::ConnectorKind::Conduit => Icon::Conduit,
                 _ => Icon::Device,
             };
             selector(ui, icon, t(super::connectors::kind_name(ed.connectors[i].kind())));

@@ -410,6 +410,16 @@ impl Registry {
 
 /// A command's action kind: only the ones a shortcut can really run are bindable.
 const TOOL_COMMANDS: &[&str] = &[
+    "array",
+    "split_with_gap",
+    "flex_duct",
+    "flex_pipe",
+    "model_text",
+    "beam_system",
+    "brace",
+    "truss",
+    "stacked_wall",
+    "graded_region",
     "wall",
     "door",
     "window",
@@ -460,6 +470,20 @@ const TOOL_COMMANDS: &[&str] = &[
 ];
 
 const DIALOG_COMMANDS: &[&str] = &[
+    "parallel_runs",
+    "hanger",
+    "run_openings",
+    "cut_to_lengths",
+    "route",
+    "lay_out",
+    "columns_at_grids",
+    "beams_on_grids",
+    "soffit",
+    "insulation",
+    "wall_sweep",
+    "slab_edge",
+    "fascia",
+    "gutter",
     "link",
     "purge",
     "units",
@@ -490,6 +514,11 @@ const DIALOG_COMMANDS: &[&str] = &[
 ];
 
 const IMMEDIATE_COMMANDS: &[&str] = &[
+    "cap_open_ends",
+    "connect_into",
+    "join_geometry",
+    "unjoin_geometry",
+    "switch_join_order",
     "new",
     "open",
     "save",
@@ -784,13 +813,26 @@ fn command_category(id: &str, menu: Option<&str>) -> Category {
         "undo" | "redo" | "modify" | "move" | "copy" | "rotate" | "mirror" | "align" | "offset" | "corner" | "split" | "trim_extend"
         | "delete" | "paint" | "linework" | "match_properties" | "fillet" | "join_polyline" | "explode" | "vertex" | "convert_spline"
         | "create_group" | "ungroup" | "detail_line" | "detail_group" | "repeating_detail" | "flip" | "select_by_id" | "ids_of"
-        | "filter_selection" => Category::Edit,
+        | "filter_selection" | "array" | "split_with_gap" | "join_geometry" | "unjoin_geometry" | "switch_join_order" | "edit_made" => {
+            Category::Edit
+        }
         "wall" | "door" | "window" | "floor" | "ceiling" | "roof" | "stair" | "ramp" | "railing" | "room" | "room_separator" | "shaft"
         | "mass" | "show_mass" | "mass_floors" | "wall_by_face" | "floor_by_face" | "roof_by_face" | "update_by_face" | "component"
-        | "dormer" | "sketch" => Category::Architecture,
-        "column" | "structural_column" | "beam" | "footing" | "rebar" | "reinforce" | "reinforcement_preset" | "strip_footing" => {
-            Category::Structure
-        }
+        | "dormer" | "sketch" | "wall_sweep" | "slab_edge" | "fascia" | "gutter" | "soffit" | "graded_region" | "stacked_wall"
+        | "model_text" => Category::Architecture,
+        "column"
+        | "structural_column"
+        | "beam"
+        | "footing"
+        | "rebar"
+        | "reinforce"
+        | "reinforcement_preset"
+        | "strip_footing"
+        | "columns_at_grids"
+        | "beams_on_grids"
+        | "beam_system"
+        | "brace"
+        | "truss" => Category::Structure,
         "section"
         | "elevation"
         | "sheet"
@@ -865,7 +907,18 @@ fn command_category(id: &str, menu: Option<&str>) -> Category {
         | "network"
         | "panel"
         | "panel_schedule"
-        | "demand_factors" => Category::Mep,
+        | "demand_factors"
+        | "parallel_runs"
+        | "cap_open_ends"
+        | "connect_into"
+        | "hanger"
+        | "run_openings"
+        | "cut_to_lengths"
+        | "route"
+        | "lay_out"
+        | "insulation"
+        | "flex_duct"
+        | "flex_pipe" => Category::Mep,
         "dimension"
         | "dimension_3d"
         | "dimension_constraint"
@@ -3043,6 +3096,7 @@ impl BimApp {
             "Roof by Face" => self.by_mass("roof_by_face"),
             "Update to Face" => self.by_mass("update_by_face"),
             "Match Properties" => self.match_properties(),
+            _ if let Some(i) = crate::modelling::ITEMS.iter().find(|i| i.label == action) => self.start_modelling(i.command),
             "Beam" => self.set_tool(Tool::Run("beam", None)),
             "Pipe" => self.set_tool(Tool::Run("pipe", None)),
             "Duct" => self.set_tool(Tool::Run("duct", None)),
@@ -3054,6 +3108,7 @@ impl BimApp {
             "Pipe Accessory" => self.set_tool(Tool::Fixture("accessory")),
             "Duct Fitting" => self.set_tool(Tool::Fixture("ductfitting")),
             "Cable Tray Fitting" => self.set_tool(Tool::Fixture("cabletrayfitting")),
+            "Conduit Fitting" => self.set_tool(Tool::Fixture("conduitfitting")),
             "Air Terminal (HVAC)" => self.set_tool(Tool::Fixture("ductterminal")),
             "Mechanical Equipment" => self.set_tool(Tool::Fixture("mechanical")),
             "Electrical Equipment" => self.set_tool(Tool::Fixture("equipment")),

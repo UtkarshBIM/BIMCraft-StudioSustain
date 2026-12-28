@@ -860,11 +860,17 @@ places them:
 Each is sized from the runs it joins, never a family's default: a 150 mm pipe's elbow is 150 across, a 600 x 300 duct's is 600
 by 300. A fitting is a component of a family made for its shape and size, named for them (`Pipe Elbow Ø150 × 90° R225`,
 `Duct Transition 600 x 400 - 400 x 300`, `Cable Tray Tee 300 x 100 - 200 x 50 × 90°`), of the category Pipe Fittings, Duct
-Fittings or Cable Tray Fittings (IFC's `IfcPipeFitting`, `IfcDuctFitting`, `IfcCableCarrierFitting`), its sizes its parameters,
+Fittings, Cable Tray Fittings or Conduit Fittings (IFC's `IfcPipeFitting`, `IfcDuctFitting`, `IfcCableCarrierFitting`), its sizes its parameters,
 and reused wherever the same one is needed. Its forms are meshes in its own axes; a fitting turning in plan stands turned (or
 mirrored, turning right), one on sloped or rising runs is tilted (`tilt`). Each has a connector of its kind at each end (a pipe
 fitting's pipe connectors, so `network` runs through it; a duct's and a tray's with their width and height). The runs are cut back as far as the fitting reaches, so an end joined by one meets nothing and a
 second pass leaves it. What gets none says why in `notes` (too short, more than two ends at a point, a turn too sharp).
+
+Conduits get theirs as pipes do, bent wider (six diameters round, for wires to be pulled through), with a Conduit Connector
+(`"kind": "conduit"`, a direction and a diameter) at each end. Two starter families go on them by hand (Conduit Fitting, NF): Conduit
+Elbow 90 and Conduit Junction Box. A **union** joins two ends of one size that go straight on, only where a command asks for one
+(`cut_to_lengths`, `route`): a sleeve on a pipe or a conduit, flanges on a duct, splice plates on a tray. It follows its runs as
+the others do.
 
 A fitting follows its runs, as Revit's do (`fittings::follow`, after every command): one at an end of a run the command
 changed (resized, raised, moved whole, its other end dragged) is made again from where its runs are now, sized from them and

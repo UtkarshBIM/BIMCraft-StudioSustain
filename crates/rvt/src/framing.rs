@@ -345,10 +345,11 @@ fn beam(
     (width, depth): (f64, f64),
 ) {
     let types = cx.model.types.runs.entry("beam".to_string()).or_default();
-    let new = RunType { width, depth, round: false, material: String::new(), profile: None, clear_section: None };
+    let new = RunType { width, depth, round: false, material: String::new(), profile: None, clear_section: None, tray: None };
     let same = |t: &RunType| !t.round && (t.width - width).abs() < 0.05 && (t.depth - depth).abs() < 0.05 && t.material.is_empty();
     let type_name = kind(types, &format!("Imported {} x {}", size(width), size(depth)), same, new);
     let run = Run {
+        insulation: None,
         imported: None,
         type_name,
         level,

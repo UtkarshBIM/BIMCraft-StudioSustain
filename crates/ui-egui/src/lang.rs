@@ -321,6 +321,7 @@ pub fn category(category: &str, several: bool) -> String {
         "ductterminal" => (msg!("category", "Air Terminal (HVAC)"), msg!("category-plural", "Air Terminals (HVAC)")),
         "ductfitting" => (msg!("category", "Duct Fitting"), msg!("category-plural", "Duct Fittings")),
         "cabletrayfitting" => (msg!("category", "Cable Tray Fitting"), msg!("category-plural", "Cable Tray Fittings")),
+        "conduitfitting" => (msg!("category", "Conduit Fitting"), msg!("category-plural", "Conduit Fittings")),
         "mechanicalequipment" => (msg!("category", "Mechanical Equipment"), msg!("category-plural", "Mechanical Equipment")),
         "equipment" => (msg!("category", "Electrical Equipment"), msg!("category-plural", "Electrical Equipment")),
         "outlet" => (msg!("category", "Outlet"), msg!("category-plural", "Outlets")),

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>BeamsOnGrids</title>
+<g transform="translate(0.8 0.8) scale(0.6)">
+<g fill="none" stroke="#353535" stroke-width="1.91" stroke-linecap="round" stroke-linejoin="round">
+<path d="M3 4L7 4L7 8L3 8Z" fill="none"/>
+<path d="M17 4L21 4L21 8L17 8Z" fill="none"/>
+<path d="M3 16L7 16L7 20L3 20Z" fill="none"/>
+<path d="M17 16L21 16L21 20L17 20Z" fill="none"/>
+<path d="M7 6L17 6" fill="none"/>
+<path d="M7 18L17 18" fill="none"/>
+<path d="M5 8L5 16" fill="none"/>
+<path d="M19 8L19 16" fill="none"/>
+</g>
+</g>
+</svg>

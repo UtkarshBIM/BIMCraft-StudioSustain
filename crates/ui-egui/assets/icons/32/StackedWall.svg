@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+<title>StackedWall</title>
+<g transform="translate(0.4 0.4) scale(1.3)">
+<g fill="none" stroke="#353535" stroke-width="0.99" stroke-linecap="round" stroke-linejoin="round">
+<path d="M5 13L19 13L19 21L5 21Z" fill="#dededc"/>
+<path d="M8 3L16 3L16 13L8 13Z" fill="#dededc"/>
+</g>
+</g>
+</svg>

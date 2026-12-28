@@ -1929,7 +1929,7 @@ impl PlacedImage {
         {
             return Some(self.width * ph / pw);
         }
-        (w > 0).then(|| self.width * h as f64 / w as f64)
+        (w > 0).then_some(self.width * h as f64 / w as f64)
     }
 
     /// Its corners, lower left and upper right, in plan.
@@ -2430,6 +2430,9 @@ pub struct Run {
     /// reads it of one that runs along, whose width is level, square to its line.
     #[serde(default, skip_serializing_if = "crate::scope_box::is_zero")]
     pub angle: f64,
+    /// What a pipe or a duct is insulated and lined with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub insulation: Option<Insulation>,
     /// Its values of the project's parameters, by name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub params: BTreeMap<String, serde_json::Value>,
@@ -2476,6 +2479,27 @@ pub struct Component {
     /// A distribution board's electrical data: its distribution system, its mains and slots and the board that supplies it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub panel: Option<crate::electrical::Panel>,
+    /// What it is made of and for, where it is made again as that changes: a sweep, a hanger, a cap, a flexible run, model text
+    /// ([`crate::made`]). None, it is its family's as any other.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub made: Option<Box<crate::made::Made>>,
+}
+
+/// The thickest insulation or lining, mm.
+pub const MAX_INSULATION: f64 = 500.0;
+
+/// What a pipe or a duct is wrapped in and, a duct, lined with.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Insulation {
+    /// mm round its outside; 0, none.
+    #[serde(default)]
+    pub thickness: f64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub material: String,
+    /// mm inside a duct's walls; 0, none.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub lining: f64,
 }
 
 /// A stair from `level` up to `top_level` (or `height` mm), climbing from the middle of its first
@@ -3404,6 +3428,16 @@ macro_rules! visit_refs {
                     && let Some(g) = & $($m)? p.supply_from
                 {
                     f(g)
+                }
+                if let Some(made) = & $($m)? c.made {
+                    match & $($m)? **made {
+                        crate::made::Made::Sweep { hosts, .. } => for g in hosts { f(g) },
+                        crate::made::Made::Hanger { run, .. } | crate::made::Made::Cap { run, .. } => f(run),
+                        crate::made::Made::Flex { ends, .. } => for j in ends {
+                            if let Some(j) = j { f(& $($m)? j.element) }
+                        },
+                        crate::made::Made::Text { .. } => {}
+                    }
                 }
             }
             Element::Railing(r) => {
@@ -5163,6 +5197,9 @@ pub struct RunType {
     /// Measured usable section, independently of the drawn outside dimensions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub clear_section: Option<crate::carrier_fill::ClearSection>,
+    /// A cable tray's shape, a ladder or a perforated one's; none, the plain box of its size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tray: Option<crate::trays::Tray>,
 }
 
 /// The categories whose elements are runs, as `Element::run` returns them.
@@ -6698,6 +6735,7 @@ impl Model {
             material: language.word(material).into(),
             profile: None,
             clear_section: None,
+            tray: None,
         };
         let beams = [
             ("Beam 200 x 500", run(200.0, 500.0, false, "Concrete")),
@@ -6722,12 +6760,7 @@ impl Model {
             ("Steel 25", run(25.0, 25.0, true, "Metal")),
         ];
         m.types.runs.insert("conduit".into(), conduits.into_iter().map(|(n, t)| (n.to_string(), t)).collect());
-        let trays = [
-            ("Perforated 100 x 50", run(100.0, 50.0, false, "Metal")),
-            ("Perforated 200 x 50", run(200.0, 50.0, false, "Metal")),
-            ("Perforated 300 x 100", run(300.0, 100.0, false, "Metal")),
-        ];
-        m.types.runs.insert("cabletray".into(), trays.into_iter().map(|(n, t)| (n.to_string(), t)).collect());
+        m.types.runs.insert("cabletray".into(), crate::trays::starter_types(language.word("Metal")));
         let ducts = [
             ("Rectangular 400 x 300", run(400.0, 300.0, false, "Metal")),
             ("Rectangular 600 x 400", run(600.0, 400.0, false, "Metal")),
@@ -6761,12 +6794,6 @@ impl Model {
             ("Steel 25", run(25.0, 25.0, true, "Metal")),
         ];
         m.types.runs.insert("conduit".into(), conduits.into_iter().map(|(n, t)| (n.to_string(), t)).collect());
-        let trays = [
-            ("Perforated 100 x 50", run(100.0, 50.0, false, "Metal")),
-            ("Perforated 200 x 50", run(200.0, 50.0, false, "Metal")),
-            ("Perforated 300 x 100", run(300.0, 100.0, false, "Metal")),
-        ];
-        m.types.runs.insert("cabletray".into(), trays.into_iter().map(|(n, t)| (n.to_string(), t)).collect());
         let ducts = [
             ("Rectangular 400 x 300", run(400.0, 300.0, false, "Metal")),
             ("Rectangular 600 x 400", run(600.0, 400.0, false, "Metal")),
@@ -6871,6 +6898,11 @@ impl Model {
         if let Some((id, e)) = self.elements.iter().find(|(_, e)| shape_materials(e).any(|m| m == name)) {
             return Some(format!("the imported shape of {} {id}", e.category()));
         }
+        if let Some((id, e)) =
+            self.elements.iter().find(|(_, e)| e.run().and_then(|r| r.insulation.as_ref()).is_some_and(|i| i.material == name))
+        {
+            return Some(format!("the insulation of {} {id}", e.category()));
+        }
         self.elements.iter().find(|(_, e)| self.component_materials(e).contains(&name)).map(|(id, _)| format!("component {id}"))
     }
 
@@ -6946,6 +6978,14 @@ impl Model {
                 for v in paint.values_mut().filter(|v| v.as_str() == Some(from)) {
                     *v = serde_json::Value::String(to.into());
                 }
+            }
+            if let Some(i) = e.run_mut().and_then(|r| r.insulation.as_mut()).filter(|i| i.material == from) {
+                i.material = to.to_string();
+            }
+            if let Element::Component(c) = e
+                && let Some(m) = c.made.as_deref_mut().and_then(crate::made::Made::material_mut).filter(|m| *m == from)
+            {
+                *m = to.to_string();
             }
             // The parts of its imported shape drawn in it.
             for p in e.imported_mut().into_iter().flatten().flat_map(|s| s.parts.iter_mut()).filter(|p| p.material == from) {
@@ -12414,6 +12454,9 @@ impl Model {
                     }
                     p.check(&who, t.width, t.depth, t.round)?;
                 }
+                if let Some(tray) = &t.tray {
+                    tray.check(&who, cat, t.width, t.depth, t.round)?;
+                }
                 if let Some(section) = t.clear_section {
                     section.check(&who, cat, t)?;
                 }
@@ -13856,6 +13899,12 @@ impl Model {
                     format!("{who}: family `{}` doesn't exist (there are: {})", c.family, names.join(", "))
                 })?;
                 crate::electrical::check_panel(self, id, c)?;
+                if let Some(made) = &c.made {
+                    made.check().map_err(|e| format!("{who}: {e}"))?;
+                    if let Some(g) = made.hosts().into_iter().find(|g| self.elements.get(*g).is_none()) {
+                        return Err(format!("{who}: what it is made for, {}, doesn't exist", self.shown(g)));
+                    }
+                }
                 if f.category.hosted() {
                     return Err(format!(
                         "{who}: family `{}` is a door's or a window's: it stands in a wall, placed with `door` or `window`",
@@ -13985,6 +14034,21 @@ impl Model {
                 }
             }
             run_arm!(r) => {
+                if let Some(i) = &r.insulation {
+                    let ok = |v: f64| (0.0..=MAX_INSULATION).contains(&v);
+                    if !matches!(e.category(), "pipe" | "duct") {
+                        return Err(format!("{who}: insulation is a pipe's or a duct's"));
+                    }
+                    if !ok(i.thickness) || !ok(i.lining) {
+                        return Err(format!(
+                            "{who}: its insulation and lining are 0 to {MAX_INSULATION} mm, not {} and {}",
+                            i.thickness, i.lining
+                        ));
+                    }
+                    if !i.material.is_empty() && !self.materials.contains_key(&i.material) {
+                        return Err(format!("{who}: its insulation's material `{}` doesn't exist", i.material));
+                    }
+                }
                 let (category, none) = (e.category(), BTreeMap::new());
                 let t = known(&who, &r.type_name, self.types.runs.get(category).unwrap_or(&none))?;
                 level_ok(r.level)?;

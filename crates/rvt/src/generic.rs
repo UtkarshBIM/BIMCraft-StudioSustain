@@ -876,6 +876,7 @@ fn boxes(
                 adaptive: None,
                 host: None,
                 panel: None,
+                made: None,
             })
         })();
         match built {

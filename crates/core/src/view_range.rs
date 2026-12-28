@@ -198,7 +198,7 @@ pub fn shown_over_cut(category: &str) -> bool {
 
 /// Whether model category `category` is of what runs are joined by, drawn over the cut plane as they are: dashed.
 pub fn of_runs(category: &str) -> bool {
-    matches!(category, "pipefitting" | "pipeaccessory" | "ductfitting" | "cabletrayfitting" | "ductterminal")
+    matches!(category, "pipefitting" | "pipeaccessory" | "ductfitting" | "cabletrayfitting" | "conduitfitting" | "ductterminal")
 }
 
 impl Model {
