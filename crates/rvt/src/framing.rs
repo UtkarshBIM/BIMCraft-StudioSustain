@@ -359,6 +359,7 @@ fn beam(
         justify: Justify::Top,
         join: true,
         system: String::new(),
+        angle: 0.0,
         params: Default::default(),
     };
     let Some(made) = Element::of_run("beam", run) else { return };

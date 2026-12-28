@@ -516,16 +516,16 @@ fn a_selected_run_of_the_mep_has_its_palette_and_edit_type_changes_its_round_sec
                 "Top Elevation",
                 "Bottom Elevation",
                 "Size",
-                "System",
+                "System Type",
                 "Length",
             ]
         } else {
-            &["Reference Level", "Start Level Offset", "End Level Offset", "Z Justification", "System", "Length"]
+            &["Reference Level", "Start Level Offset", "End Level Offset", "Z Justification", "System Type", "Length"]
         };
         for row in rows {
             assert!(h.query_by_label(row).is_some(), "{row}");
         }
-        type_into(&mut h, "System", "Esgoto");
+        type_into(&mut h, "System Type", "Esgoto");
         key(&mut h, Key::Enter);
         assert_eq!(field(&h, a, "system"), json!("Esgoto"));
         // Edit Type: a round type says its diameter, not a depth; a rectangular one its width and its depth; and its roundness and
@@ -1134,4 +1134,73 @@ fn a_ducts_end_dragged_onto_anothers_end_gets_an_elbow() {
     click(&mut h, P2(4000.0, 2500.0));
     drag(&mut h, P2(4000.0, 800.0), P2(4000.0, 0.0));
     assert_eq!(fittings(&h), 1, "{:?}", h.state().status);
+}
+
+/// The centre line of run `id`, start then end.
+fn ends_of(h: &Harness<BimApp>, id: Id) -> [[f64; 3]; 2] {
+    let m = &h.state().session.model;
+    let g = m.elements.get(id).and_then(|e| m.run_geom(e)).unwrap();
+    [g.a, g.b]
+}
+
+/// The families of the duct fittings there are.
+fn duct_fittings(h: &Harness<BimApp>) -> Vec<(Id, String)> {
+    let m = &h.state().session.model;
+    let of = |e: &Element| if let Element::Component(c) = e { Some(c.family.clone()) } else { None };
+    m.elements.iter().filter_map(|(id, e)| Some((*id, of(e)?))).filter(|(_, f)| f.starts_with("Duct ")).collect()
+}
+
+const DUCTS: &str = "type {\"category\":\"duct\",\"name\":\"Big\",\"width\":600,\"depth\":400}
+type {\"category\":\"duct\",\"name\":\"Small\",\"width\":300,\"depth\":200}
+duct {\"points\":[[0,0],[6000,0]],\"type\":\"Big\",\"offset\":500,\"system\":\"Supply Air\"}";
+
+#[test]
+fn a_transitions_taper_is_picked_on_its_right_click_menu_and_a_filter_is_made_for_a_system() {
+    let mut h = app(&format!("{DUCTS}\nduct {{\"points\":[[6000,0],[12000,0]],\"type\":\"Small\",\"offset\":500,\"fittings\":true}}"));
+    let made = duct_fittings(&h);
+    assert!(made.len() == 1 && made[0].1.contains(" Transition "), "{made:?}");
+    let small = ids(&h, "duct")[1];
+    h.state_mut().selection = vec![made[0].0];
+    h.run();
+    let menu: Vec<_> = h.state().context_items().into_iter().flatten().map(|i| i.action).collect();
+    assert!(menu.contains(&crate::context::Action::Taper("left")) && !menu.contains(&crate::context::Action::JoinFitting));
+    h.state_mut().act(crate::context::Action::Taper("left"));
+    assert!((ends_of(&h, small)[0][1] - 150.0).abs() < 0.1, "{:?} {:?}", ends_of(&h, small), h.state().status);
+    // The small duct went on in the big one's system, so both, and the transition, are the filter's.
+    h.state_mut().run(
+        "filter",
+        json!({"name": "Supply Air", "categories": ["duct", "component"],
+        "rules": [{"field": "System", "op": "equals", "value": "Supply Air"}]}),
+    );
+    let m = &h.state().session.model;
+    assert_eq!(m.view_filters["Supply Air"].matching(m).len(), 3);
+}
+
+#[test]
+fn ducts_drawn_on_the_canvas_take_the_taper_and_the_branch_of_the_options_bar() {
+    let mut h = app(DUCTS);
+    from_tab(&mut h, "HVAC", "Duct");
+    assert!(h.query_by_label("Taper:").is_some() && h.query_by_label("Branch:").is_some() && h.query_by_label("System Type:").is_some());
+    h.state_mut().run_taper = "right";
+    h.state_mut().run_branch = "tee";
+    let m = std::sync::Arc::clone(&h.state().session.model);
+    let level = m.levels()[0].0;
+    let p = h.state().run_params(&m, "duct", level, P2(0.0, 0.0), P2(1000.0, 0.0)).unwrap();
+    assert_eq!((&p["taper"], &p["branch"]), (&json!("right"), &json!("tee")), "{p}");
+}
+
+#[test]
+fn trim_extend_takes_ducts_two_to_a_corner_and_one_to_a_wall() {
+    let mut h = app("duct {\"points\":[[1000,1000],[4000,1000]],\"offset\":500}
+duct {\"points\":[[6000,2000],[6000,4000]],\"offset\":500}
+wall {\"points\":[[0,6000],[8000,6000]]}");
+    let d = ids(&h, "duct");
+    shortcut(&mut h, "TR");
+    click(&mut h, P2(2000.0, 1000.0));
+    click(&mut h, P2(6000.0, 3000.0));
+    assert_eq!(duct_fittings(&h).len(), 1, "{:?}", h.state().status);
+    h.state_mut().set_tool(Tool::TrimTo { boundary: None, many: false });
+    click(&mut h, P2(1000.0, 6000.0));
+    click(&mut h, P2(6000.0, 3000.0));
+    assert!((ends_of(&h, d[1])[1][1] - 6000.0).abs() < 0.1, "{:?} {:?}", ends_of(&h, d[1]), h.state().status);
 }

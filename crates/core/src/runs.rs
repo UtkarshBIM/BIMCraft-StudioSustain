@@ -85,6 +85,8 @@ pub struct Geom {
     pub width: f64,
     pub depth: f64,
     pub round: bool,
+    /// Upright, the way its width runs, degrees counter-clockwise from east.
+    pub turn: f64,
 }
 
 impl Geom {
@@ -94,7 +96,7 @@ impl Geom {
         let base = m.elevation(r.level);
         let (z0, z1) = (base + r.offset, base + r.end_offset.unwrap_or(r.offset));
         let depth = if t.round { t.width } else { t.depth };
-        let g = Geom { a: [r.start.0, r.start.1, z0], b: [r.end.0, r.end.1, z1], width: t.width, depth, round: t.round };
+        let g = Geom { a: [r.start.0, r.start.1, z0], b: [r.end.0, r.end.1, z1], width: t.width, depth, round: t.round, turn: r.angle };
         // Upright, it has no top or bottom to be the line.
         let shift = match r.justify {
             Justify::Top => -g.half(),
@@ -125,13 +127,23 @@ impl Geom {
         if plan > TOL { self.depth / 2.0 * self.length() / plan } else { 0.0 }
     }
 
+    /// The way its width runs, level: to the left of the way it runs, or, upright, as it is turned.
+    pub fn across(&self) -> P3 {
+        if self.vertical() {
+            let u = heading(self.turn);
+            return [u.0, u.1, 0.0];
+        }
+        let n = self.along().perp();
+        [n.0, n.1, 0.0]
+    }
+
     /// Along it in plan: east when upright.
     fn along(&self) -> P2 {
         if self.vertical() { P2(1.0, 0.0) } else { P2(self.b[0] - self.a[0], self.b[1] - self.a[1]).unit() }
     }
 
     /// Its footprint in plan, counter-clockwise: a strip `width` wide from end to end, or, upright, its section, `width`
-    /// along east and `depth` along north, or round.
+    /// along the way it is turned (east) and `depth` square to it, or round.
     pub fn footprint(&self) -> Vec<P2> {
         let (a, b) = (P2(self.a[0], self.a[1]), P2(self.b[0], self.b[1]));
         if !self.vertical() {
@@ -142,7 +154,7 @@ impl Geom {
             return (0..SIDES).map(|i| a + heading(360.0 * i as f64 / SIDES as f64) * (self.width / 2.0)).collect();
         }
         let (w, d) = (self.width / 2.0, self.depth / 2.0);
-        [(-w, -d), (w, -d), (w, d), (-w, d)].into_iter().map(|(x, y)| a + P2(x, y)).collect()
+        [(-w, -d), (w, -d), (w, d), (-w, d)].into_iter().map(|(x, y)| a + heading(self.turn) * x + heading(self.turn).perp() * y).collect()
     }
 
     /// The lowest and the highest it reaches.
@@ -713,6 +725,7 @@ mod tests {
             justify,
             join: true,
             system: String::new(),
+            angle: 0.0,
             params: Default::default(),
         }
     }

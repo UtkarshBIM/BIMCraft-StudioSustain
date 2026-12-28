@@ -67,6 +67,41 @@ pub(crate) fn same_tool(a: &Tool, b: &Tool) -> bool {
     }
 }
 
+/// The sides a transition may keep flat, as the `taper` parameter names them.
+pub(crate) const TAPERS: [(&str, &str); 5] = [
+    ("center", msg!("Centered")),
+    ("left", msg!("Left Side Flat")),
+    ("right", msg!("Right Side Flat")),
+    ("top", msg!("Top Flat")),
+    ("bottom", msg!("Bottom Flat")),
+];
+
+pub(crate) fn taper_name(key: &str) -> &'static str {
+    TAPERS.iter().find(|(k, _)| *k == key).map_or("Centered", |(_, n)| n)
+}
+
+/// What a duct's branch gets, as the `branch` parameter names it.
+const BRANCHES: [(&str, &str); 3] = [("auto", msg!("Auto")), ("tap", msg!("Tap")), ("tee", msg!("Tee"))];
+
+/// The systems the runs of a category are usually on.
+fn usual_systems(category: &str) -> &'static [&'static str] {
+    match category {
+        "duct" => &[msg!("Supply Air"), msg!("Return Air"), msg!("Exhaust Air"), msg!("Fresh Air")],
+        "pipe" => &[
+            msg!("Domestic Cold Water"),
+            msg!("Domestic Hot Water"),
+            msg!("Sanitary"),
+            msg!("Vent"),
+            msg!("Storm Water"),
+            msg!("Chilled Water Supply"),
+            msg!("Chilled Water Return"),
+            msg!("Condensate Drain"),
+            msg!("Fire Protection"),
+        ],
+        _ => &[],
+    }
+}
+
 impl BimApp {
     /// Switching to the run tool of `category`: the justification and the offset on the Options Bar are the last that tool had,
     /// or its usual.
@@ -316,8 +351,48 @@ impl BimApp {
         if bimcraft_core::fittings::category(category).is_some() {
             ui.checkbox(&mut self.auto_fittings, t("Fittings"))
                 .on_hover_text(t("Place elbows, tees and transitions where it meets others, sized from them"));
+            if self.auto_fittings {
+                let l = ui.label(t("Taper:"));
+                let c = ComboBox::from_id_salt("run-taper").selected_text(t(taper_name(self.run_taper))).width(90.0).show_ui(ui, |ui| {
+                    for (key, name) in TAPERS {
+                        ui.selectable_value(&mut self.run_taper, key, t(name));
+                    }
+                });
+                c.response.labelled_by(l.id).on_hover_text(t("The side a transition keeps flat, looking along the way it is drawn"));
+                if category == "duct" {
+                    let l = ui.label(t("Branch:"));
+                    let now = BRANCHES.iter().find(|(k, _)| *k == self.run_branch).map_or("Auto", |(_, n)| n);
+                    let c = ComboBox::from_id_salt("run-branch").selected_text(t(now)).width(60.0).show_ui(ui, |ui| {
+                        for (key, name) in BRANCHES {
+                            ui.selectable_value(&mut self.run_branch, key, t(name));
+                        }
+                    });
+                    c.response.labelled_by(l.id).on_hover_text(t(
+                        "What it gets on another duct's side: a tap, the main left whole, or a tee, the main cut; Auto: a tap where it fits",
+                    ));
+                }
+            }
+            self.system_option(ui, category);
         }
         ui.checkbox(&mut self.chain, t("Chain"));
+    }
+
+    /// The system a pipe, a duct or a cable tray is drawn on: typed, or from the list of the usual ones and the project's.
+    fn system_option(&mut self, ui: &mut Ui, category: &'static str) {
+        let l = ui.label(t("System Type:"));
+        let mut now = self.run_system.get(category).cloned().unwrap_or_default();
+        ui.add(TextEdit::singleline(&mut now).desired_width(100.0).hint_text(t("as joined"))).labelled_by(l.id);
+        let model = std::sync::Arc::clone(&self.session.model);
+        ComboBox::from_id_salt("run-systems").selected_text("").width(18.0).show_ui(ui, |ui| {
+            let mut names = bimcraft_core::fittings::systems(&model);
+            names.extend(usual_systems(category).iter().map(|n| t(n).to_string()));
+            for n in names {
+                if ui.selectable_label(n == now, &n).clicked() {
+                    now = n;
+                }
+            }
+        });
+        self.run_system.insert(category, now);
     }
 
     /// The Options Bar of a standing tool: a structural column's height; a footing's thickness and where its top is.
@@ -373,6 +448,16 @@ impl BimApp {
         }
         if self.auto_fittings && bimcraft_core::fittings::category(category).is_some() {
             p["fittings"] = json!(true);
+            // Centred is how the ends stand, unless they are drawn side by side.
+            if self.run_taper != "center" {
+                p["taper"] = json!(self.run_taper);
+            }
+            if category == "duct" && self.run_branch != "auto" {
+                p["branch"] = json!(self.run_branch);
+            }
+        }
+        if let Some(system) = self.run_system.get(category).map(|s| s.trim()).filter(|s| !s.is_empty()) {
+            p["system"] = json!(system);
         }
         if bimcraft_core::run_props::sectioned(category) {
             // Started or ended on equipment's connector: its size and its height.
@@ -434,7 +519,14 @@ impl BimApp {
                 }
                 let sloped = params.get("slope").is_some();
                 if let Some(made) = self.run(command(category), params) {
-                    self.tool = Tool::Run(category, self.chain.then_some(p));
+                    // The next starts where this one ends, which a side taper moved over.
+                    let end = made["ends"].as_array().and_then(|e| e.last()).map(|e| (e["end"][0].as_f64(), e["end"][1].as_f64()));
+                    let next = if let Some((Some(x), Some(y))) = end { P2(x, y) } else { p };
+                    self.tool = Tool::Run(category, self.chain.then_some(next));
+                    // Why a joint got no fitting.
+                    if let Some(note) = made["notes"].as_array().and_then(|n| n.first()).and_then(Value::as_str) {
+                        self.status = Status { text: note.to_string(), error: false };
+                    }
                     // A sloped run's next one, chained, starts where it ended: before a fitting cut it back, where it was drawn to.
                     let last = made["ids"].as_array().and_then(|ids| ids.last()).and_then(Value::as_u64);
                     let drawn = made["ends"].as_array().and_then(|e| e.last()).and_then(|e| e["end_offset"].as_f64());

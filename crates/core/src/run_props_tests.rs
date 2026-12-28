@@ -162,9 +162,9 @@ fn a_duct_drawn_from_an_air_handlers_supply_takes_its_size_and_its_height() {
 fn a_fitting_clicked_on_a_duct_goes_on_it_at_its_height_and_of_its_size() {
     let mut s = Session::new();
     one(&mut s, "duct", json!({"points": [[0, 0], [0, 6000]], "type": "Rectangular 600 x 400", "offset": 2800}));
-    let f = one(&mut s, "component", json!({"family": "Rectangular End Cap", "at": [120, 3000], "on_run": true}));
+    let f = one(&mut s, "component", json!({"family": "Rectangular End Cap", "at": [120, 5700], "on_run": true}));
     let Some(Element::Component(c)) = s.model.elements.get(f).cloned() else { panic!() };
-    assert!((c.at.0).abs() < 0.01 && (c.at.1 - 3000.0).abs() < 0.01, "on the duct's centre line: {:?}", c.at);
+    assert!((c.at.0).abs() < 0.01 && (c.at.1 - 6000.0).abs() < 0.01, "on the duct's end: {:?}", c.at);
     assert!((c.offset - 2800.0).abs() < 0.01, "{}", c.offset);
     assert!((c.angle - 90.0).abs() < 0.01, "turned along it: {}", c.angle);
     let values = s.model.families[&c.family].types[&c.type_name].clone();

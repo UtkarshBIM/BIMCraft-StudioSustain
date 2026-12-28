@@ -65,6 +65,7 @@ mod viewrange;
 pub use gpu::{features_for, limits_for, points_drawn_by};
 mod asset_manager;
 mod coordination;
+mod copy_monitor;
 mod graphics;
 mod gridtypes;
 mod groups;
@@ -939,6 +940,11 @@ pub struct BimApp {
     pub(crate) run_from: Option<f64>,
     /// Whether a pipe, a duct or a cable tray drawn gets its fittings (elbows, tees, transitions) where it meets others.
     pub(crate) auto_fittings: bool,
+    /// The side a transition keeps flat, and what a duct's branch gets, as the `duct` command names them; and the system the
+    /// runs of each category are drawn on.
+    pub(crate) run_taper: &'static str,
+    pub(crate) run_branch: &'static str,
+    pub(crate) run_system: BTreeMap<&'static str, String>,
     /// The Options Bar's justification and offset of the run tools not on screen, by category, and whose are.
     run_kept: BTreeMap<&'static str, (Justify, String)>,
     run_loaded: &'static str,
@@ -1364,6 +1370,8 @@ pub struct BimApp {
     options_dialog: Option<phasing::OptionsDialog>,
     purge_dialog: Option<purge::PurgeDialog>,
     pub(crate) manage_links: Option<manage_links::ManageLinks>,
+    /// Collaborate > Copy/Monitor's window, while it is open.
+    pub(crate) copy_monitor: Option<copy_monitor::CopyMonitor>,
     coordination: Option<coordination::Coordination>,
     pub(crate) asset_manager: Option<asset_manager::AssetManager>,
     /// Manage > Select by ID and IDs of Selection, while open.
@@ -2171,6 +2179,9 @@ impl BimApp {
             pipe_slope: String::new(),
             run_from: None,
             auto_fittings: true,
+            run_taper: "center",
+            run_branch: "auto",
+            run_system: BTreeMap::new(),
             run_kept: BTreeMap::new(),
             run_loaded: "beam",
             footing_thickness: units.length(400.0),
@@ -2419,6 +2430,7 @@ impl BimApp {
             options_dialog: None,
             purge_dialog: None,
             manage_links: None,
+            copy_monitor: None,
             coordination: None,
             asset_manager: None,
             select_by_id: None,
@@ -3285,6 +3297,7 @@ impl BimApp {
             || self.options_dialog.is_some()
             || self.purge_dialog.is_some()
             || self.manage_links.is_some()
+            || self.copy_monitor.is_some()
             || self.coordination.as_ref().is_some_and(|d| d.visible)
             || self.asset_manager.is_some()
             || self.pdf_page_box.is_some()
@@ -6633,6 +6646,14 @@ impl BimApp {
                 self.open_cowork();
             }
         });
+        panel(ui, msg!("Coordinate"), |ui| {
+            let tip = msg!(
+                "Copy/Monitor: a linked model's levels copied into this project, or matched with its own, and watched: when the link is reloaded with one moved or renamed, it says so here, and one click follows it"
+            );
+            if big_button(ui, Icon::Level, "Copy/Monitor", self.copy_monitor.is_some(), tip).clicked() {
+                self.open_copy_monitor();
+            }
+        });
     }
 
     fn manage_tab(&mut self, ui: &mut Ui) {
@@ -8293,12 +8314,12 @@ impl BimApp {
             Tool::Mirror { draw: true, start: Some(_) } => msg!("Click the end of the mirror axis."),
             Tool::Align(None) => msg!("Pick a reference edge or centre line; the line under the cursor is highlighted."),
             Tool::Align(Some(_)) => msg!("Pick the element's highlighted edge to move and turn onto the reference."),
-            Tool::Trim(None) => msg!("Pick the first wall or line, on the part to keep."),
-            Tool::Trim(Some(_)) => msg!("Pick the second wall or line, on the part to keep."),
-            Tool::TrimTo { boundary: None, .. } => msg!("Pick the line to trim or extend to: a line, a wall or a grid."),
-            Tool::TrimTo { many: false, .. } => msg!("Click the line to trim or extend to it, on the part to keep."),
+            Tool::Trim(None) => msg!("Pick the first wall, duct, pipe or line, on the part to keep."),
+            Tool::Trim(Some(_)) => msg!("Pick the second wall, duct, pipe or line, on the part to keep."),
+            Tool::TrimTo { boundary: None, .. } => msg!("Pick what to trim or extend to: a line, a wall, a duct, a pipe or a grid."),
+            Tool::TrimTo { many: false, .. } => msg!("Click the line, duct or pipe to trim or extend to it, on the part to keep."),
             Tool::TrimTo { many: true, .. } => {
-                msg!("Click each line to trim or extend to it, on the part to keep; Esc picks another boundary.")
+                msg!("Click each line, duct or pipe to trim or extend to it, on the part to keep; Esc picks another boundary.")
             }
             Tool::Vertex { delete: false } => msg!("Click a polyline or a spline where a vertex goes."),
             Tool::Vertex { delete: true } => msg!("Click a polyline's corner or a spline's point to take it out."),
@@ -8866,6 +8887,7 @@ impl BimApp {
         self.coordinates_window(ctx);
         self.options_window(ctx);
         self.manage_links_window(ctx);
+        self.copy_monitor_window(ctx);
         self.coordination_window(ctx);
         self.asset_manager_window(ctx);
         self.pdf_page_window(ctx);

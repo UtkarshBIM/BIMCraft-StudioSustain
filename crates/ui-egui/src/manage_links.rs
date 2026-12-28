@@ -105,6 +105,11 @@ impl BimApp {
             return false;
         }
         self.say_missing_fonts(&v);
+        // What the window says next is that it was reloaded: a level the link moved is said in Copy/Monitor, opened for it.
+        if v["monitored_changes"].as_array().is_some_and(|a| !a.is_empty()) {
+            self.open_copy_monitor();
+            return false;
+        }
         true
     }
 

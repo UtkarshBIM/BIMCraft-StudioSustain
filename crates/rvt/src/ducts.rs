@@ -103,6 +103,7 @@ pub(crate) fn import(cx: &mut Import, f: &Facts, g: &Gathered) {
                     justify: Justify::Centre,
                     join: true,
                     system: String::new(),
+                    angle: 0.0,
                     params: Default::default(),
                 })
             })();

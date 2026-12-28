@@ -56,6 +56,10 @@ pub(crate) enum Action {
     /// The Family Editor on the family of what is selected.
     EditFamily,
     EditType,
+    /// The transition selected made again with this side flat, as `fittings`' `taper` names it.
+    Taper(&'static str),
+    /// The fittings selected joined to the runs they stand on.
+    JoinFitting,
     PickNewHost,
     SelectAllInstances,
     SelectInstances(InstanceScope),
@@ -108,6 +112,8 @@ impl Action {
             Action::HomeView => "Home View",
             Action::EditFamily => "Edit Family",
             Action::EditType => "Edit Type",
+            Action::Taper(key) => crate::structure::taper_name(key),
+            Action::JoinFitting => msg!("Join to Runs"),
             Action::PickNewHost => msg!("Pick New Host"),
             Action::SelectAllInstances => msg!("Select All Instances"),
             Action::SelectInstances(InstanceScope::View) => msg!("Visible in View"),
@@ -268,6 +274,19 @@ impl BimApp {
                     Item::new(Action::Delete, true),
                 ]);
                 groups.push(edits);
+                let fitting = |id: &bimcraft_core::model::Id| m.elements.get(*id).and_then(|e| e.family()).map(|(f, _)| f);
+                if let [id] = self.selection.as_slice()
+                    && fitting(id).is_some_and(|f| bimcraft_core::fittings::made_here(f) && f.contains(" Transition "))
+                {
+                    groups.push(crate::structure::TAPERS.iter().map(|(key, _)| Item::new(Action::Taper(key), true)).collect());
+                }
+                let placed = |f: &str| {
+                    let joins = |f: &bimcraft_core::family::Family| f.connectors.iter().any(|k| k.kind.sectioned());
+                    !bimcraft_core::fittings::made_here(f) && m.families.get(f).is_some_and(joins)
+                };
+                if self.selection.iter().all(|id| fitting(id).is_some_and(&placed)) {
+                    groups.push(vec![Item::new(Action::JoinFitting, true)]);
+                }
                 // What is pinned stays where it is until it is unpinned.
                 let pinned: Vec<bool> = self.selection.iter().map(|id| m.is_pinned(*id)).collect();
                 groups.push(vec![Item::new(Action::Pin, pinned.iter().any(|p| !*p)), Item::new(Action::Unpin, pinned.iter().any(|p| *p))]);
@@ -396,6 +415,15 @@ impl BimApp {
             }
             Action::DisallowJoin => self.set_joins(false),
             Action::AllowJoin => self.set_joins(true),
+            Action::Taper(key) => {
+                self.run("fittings", serde_json::json!({"ids": self.selection, "taper": key}));
+            }
+            Action::JoinFitting => {
+                let done = self.run("fittings", serde_json::json!({"ids": self.selection}));
+                if let Some(note) = done.as_ref().and_then(|d| d["notes"][0].as_str()) {
+                    self.status = crate::Status { text: note.to_string(), error: false };
+                }
+            }
             Action::Pin => self.set_pinned(true),
             Action::Unpin => self.set_pinned(false),
             Action::EditDimensionReferences => self.start_dimension_refs_edit(),

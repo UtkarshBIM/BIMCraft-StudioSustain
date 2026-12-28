@@ -2878,10 +2878,7 @@ impl BimApp {
                     Some(e) => e.run().is_some(),
                     None => false,
                 }),
-                Tool::Trim(_) => d
-                    .pick_all(q, PICK)
-                    .into_iter()
-                    .find(|id| matches!(model.elements.get(id), Some(Element::Wall(_) | Element::DetailLine(_)))),
+                Tool::Trim(_) => d.pick_all(q, PICK).into_iter().find(|id| crate::draw::trims(&model, *id) || model.wall(*id).is_some()),
                 Tool::Offset => d.pick_all(q, PICK).into_iter().find(|id| match model.elements.get(id) {
                     Some(Element::Wall(_) | Element::DetailLine(_)) => true,
                     Some(e) => e.run().is_some(),
@@ -2893,9 +2890,7 @@ impl BimApp {
                 Tool::TrimTo { boundary: None, .. } => {
                     d.pick_all(q, PICK).into_iter().find(|id| draw::element_curve(&model, *id).is_some())
                 }
-                Tool::TrimTo { .. } => {
-                    d.pick_all(q, PICK).into_iter().find(|id| matches!(model.elements.get(id), Some(Element::DetailLine(_))))
-                }
+                Tool::TrimTo { .. } => d.pick_all(q, PICK).into_iter().find(|id| crate::draw::trims(&model, *id)),
                 Tool::PickNewHost => d.pick_all(q, PICK).into_iter().find(|id| model.wall(*id).is_some()),
                 Tool::Door | Tool::Window => d.pick(q, PICK).filter(|id| model.wall(*id).is_some()),
                 Tool::Demolish | Tool::Linework => d.pick(q, PICK),

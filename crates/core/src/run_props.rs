@@ -63,6 +63,10 @@ pub fn extras(m: &Model, e: &Element, extra: &mut Map<String, Value>) {
     extra.insert("top_elevation".into(), json!(hundredth(mid + half)));
     extra.insert("bottom_elevation".into(), json!(hundredth(mid - half)));
     let run = g.plan_length();
+    // Upright, its turn about its line.
+    if run <= crate::model::TOL && !t.round {
+        extra.insert("angle".into(), json!(e.run().map_or(0.0, |r| r.angle)));
+    }
     if run > crate::model::TOL {
         extra.insert("slope".into(), json!((z1 - z0) / run * 100.0));
     }

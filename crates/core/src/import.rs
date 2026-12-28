@@ -3609,7 +3609,8 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
         // may be shallower than it is deep); one extruded up is read by its shape, as a strip footing's outline stood up is.
         let along = r.extrusion(b).filter(|d| d[0].hypot(d[1]) > 1e-6);
         let found = run_in(&pts, along);
-        let geom = found.as_ref().map(|f| crate::runs::Geom { a: f.start, b: f.end, width: f.width, depth: f.depth, round: f.round });
+        let geom =
+            found.as_ref().map(|f| crate::runs::Geom { a: f.start, b: f.end, width: f.width, depth: f.depth, round: f.round, turn: 0.0 });
         let ruled = geom.map(|g| crate::runs::check(&who(id), category, &g));
         // A member that is no beam's line is left for the generic components.
         if member && !matches!(ruled, Some(Ok(()))) {
@@ -3648,7 +3649,7 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
         let height = |z: f64| ((z - elevation(level)) * 1000.0).round() / 1000.0 + 0.0;
         // The body is the centre line; the justification BIMCraft wrote puts the heights back on the line they were typed at.
         let justify = run_props.get(&id).and_then(|(j, _)| *j).unwrap_or(Justify::Centre);
-        let g = crate::runs::Geom { a: found.start, b: found.end, width: w, depth: d, round: found.round };
+        let g = crate::runs::Geom { a: found.start, b: found.end, width: w, depth: d, round: found.round, turn: 0.0 };
         let shift = match justify {
             Justify::Top => g.half(),
             Justify::Centre => 0.0,
@@ -3674,6 +3675,7 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
             justify,
             join: true,
             system,
+            angle: 0.0,
             params: Default::default(),
         };
         let Some(made) = Element::of_run(category, run) else { continue };

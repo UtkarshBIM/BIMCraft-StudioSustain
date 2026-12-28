@@ -238,3 +238,35 @@ fn the_insert_tab_has_import_ifc_and_a_small_file_comes_in_at_once() {
     let _ = std::fs::remove_file(&path);
     assert_eq!(h.state().session.model.elements.values().filter(|e| e.category() == "wall").count(), 4);
 }
+
+#[test]
+fn copy_monitor_copies_a_links_levels_and_follows_one_that_moved() {
+    let path = shell("monitor");
+    let mut h = app("");
+    let mut theirs = Session::new();
+    theirs.execute("open", &json!({"path": path})).unwrap();
+    theirs.execute("level", &json!({"name": "Roof", "elevation": 9000})).unwrap();
+    theirs.execute("save", &json!({"path": path})).unwrap();
+    h.state_mut().link_path(&path);
+    h.run();
+    h.state_mut().open_copy_monitor();
+    h.run();
+    press(&mut h, "Copy and Monitor");
+    let level = |h: &Harness<BimApp>, z: f64| {
+        h.state().session.model.levels().into_iter().find(|(_, l)| l.elevation == z).map(|(id, l)| (id, l.monitors.is_some()))
+    };
+    let (roof, watches) = level(&h, 9000.0).expect("the roof copied");
+    assert!(watches && h.state().session.model.levels().iter().all(|(_, l)| l.monitors.is_some()), "{:?}", h.state().status);
+    press(&mut h, "Close");
+    assert!(h.state().copy_monitor.is_none());
+    let id = theirs.model.levels().into_iter().find(|(_, l)| l.name == "Roof").unwrap().0;
+    theirs.execute("modify", &json!({"id": id, "elevation": 9500})).unwrap();
+    theirs.execute("save", &json!({"path": path})).unwrap();
+    let link = links(&h)[0];
+    h.state_mut().reload_link("projects", &json!({"ids": [link]}), None);
+    let _ = std::fs::remove_file(&path);
+    h.run();
+    assert!(h.state().copy_monitor.is_some(), "opened by the reload");
+    press(&mut h, "Update Level");
+    assert_eq!(level(&h, 9500.0), Some((roof, true)));
+}

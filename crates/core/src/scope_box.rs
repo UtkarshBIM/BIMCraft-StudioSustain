@@ -597,7 +597,9 @@ pub(crate) fn release(e: &mut Element, gone: &BTreeSet<Guid>) -> bool {
             if let_go {
                 (l.start_offset, l.end_offset) = (0.0, 0.0);
             }
-            off(&mut l.view_scope_box) | let_go
+            // Nor does it watch a level of a link that goes.
+            let unwatched = l.monitors.take_if(|w| gone.contains(&w.link)).is_some();
+            off(&mut l.view_scope_box) | let_go | unwatched
         }
         Element::PlanView(v) => off(&mut v.scope_box),
         Element::Section(v) | Element::Elevation(v) => off(&mut v.scope_box),

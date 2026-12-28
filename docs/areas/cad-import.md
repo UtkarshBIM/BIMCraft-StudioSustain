@@ -27,7 +27,9 @@ ones) reads as Latin-1, as it always has.
 Lines, polylines and points keep their elevation, `Entity::z`, where the file gives one: an LWPOLYLINE's (code 38) and a 2D
 POLYLINE's (its own point's z) for the whole of it, a 3D POLYLINE's (flag 8) for each vertex, and a LINE's ends and a POINT's z.
 `Z::Flat` is one elevation for all of an entity, `Z::Each` one for each point of its shape; an entity whose file gives no z has
-none (not 0). A downward extrusion (code 230 below 0) turns an LWPOLYLINE's and a 2D polyline's elevation over, since theirs is
+none (not 0). An extrusion (codes 210, 220, 230) turns, by the arbitrary axis rule, only what is in object coordinates: circles,
+arcs, 2D polylines, texts, hatches, solids and inserts; lines, points, ellipses, splines, MTEXT and dimensions are in the
+world's and stay. A downward one (code 230 below 0) turns an LWPOLYLINE's and a 2D polyline's elevation over, since theirs is
 in the entity's own coordinate system; lines, points and 3D polylines are in the world's. A block's elevations go through each
 INSERT's z (code 30) and z scale (43), turned over too by an INSERT extruded downward; a block's own base point's z is not
 read. An elevation that isn't a number a drawing can hold leaves that entity without one (counted in `left_out` as "an
@@ -79,7 +81,9 @@ The engine removes a drawing nothing places after each command, and forgets the 
 ## Commands
 
 - `import_cad` reads a file (`path`) or places one the project holds again (`cad`). Its units are auto (the file's, else mm),
-  a unit given, or a `scale`; `position` puts its middle (center, the default) or its origin on `at`; `layers` shows those its
+  a unit given, or a `scale`; one whose file says inches but is metric by its `$MEASUREMENT` and its size (a WBLOCK's, often) is
+  read in millimetres, and says so. `position` puts its middle (center, the default) or its origin on `at`, or (`aligned`) puts it
+  where its coordinates are beside a drawing already in (`with`, else the latest), so the pieces of one drawing written out by WBLOCK line up; `layers` shows those its
   file has on (visible), all, or a list; `draw_layer` puts it under the model or over it; `link` remembers the file. It returns what came in: the unit, the counts, the extents,
   the entities far off and what was left out.
 - `cad_layers` lists an import's layers with their colours and linetypes and which are shown, and hides or shows them
@@ -114,7 +118,7 @@ or a wall (beside it by the Options Bar's Offset) is drawn along it; points and 
 
 Insert > Link CAD (in the Link panel) and Import CAD (a panel of its own) ask for a file, then a box (`crates/ui-egui/src/cad.rs`)
 for its name, colours, layers (visible or all), units (auto-detect, or one), positioning (center to center, or origin to origin)
-and whether it's for the current view only; it runs `import_cad` on the plan on screen's level, selects what came in, and keeps
+and whether it's for the current view only (positioning is Align with CAD already in, where the project has one); it runs `import_cad` on the plan on screen's level, selects what came in, and keeps
 the box open with the reason when a file can't come in. The Properties palette shows an import's drawing, file, unit, counts,
 level, position, angle and scale, and a drop-down for its colours. Visibility/Graphics has an Imported Categories tab: the
 category's row, and under each drawing of the project a check box for each of its layers, cleared for those the view hides. A right click on linked drawings selected offers Reload CAD, which runs `reload_cad` for each.

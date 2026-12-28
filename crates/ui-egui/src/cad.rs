@@ -31,7 +31,7 @@ pub(crate) struct CadBox {
     all_layers: bool,
     units: &'static str,
     /// Its origin on the project's (Origin to Origin), or its middle (Center to Center).
-    /// Positioning: `center`, `origin` or `shared` (the file's coordinates are the map's, placed by the active location).
+    /// Positioning: `aligned` (as the drawing already in), `center`, `origin` or `shared` (the file's coordinates are the map's, placed by the active location).
     position: &'static str,
     /// By shared coordinates: the active location taken from the file instead (Acquire Coordinates).
     acquire: bool,
@@ -62,6 +62,8 @@ impl BimApp {
     /// Opens the box for bringing in the drawing at `path`, named for its file.
     pub(crate) fn import_cad_path(&mut self, path: PathBuf, link: bool) {
         let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        // The pieces of one drawing go back together: with a drawing already in, line up with it.
+        let position = if self.session.model.rare("cadimport").is_empty() { "center" } else { "aligned" };
         self.cad_box = Some(CadBox {
             path,
             link,
@@ -69,7 +71,7 @@ impl BimApp {
             colors: "preserve",
             all_layers: false,
             units: "auto",
-            position: "center",
+            position,
             acquire: false,
             this_view: false,
             error: None,
@@ -78,6 +80,7 @@ impl BimApp {
 
     pub(crate) fn import_cad_window(&mut self, ctx: &Context) {
         let plan = matches!(self.sheet, crate::Sheet::Plan(_));
+        let has_cad = !self.session.model.rare("cadimport").is_empty();
         let Some(b) = self.cad_box.as_mut() else { return };
         let (mut ok, mut close) = (false, false);
         let r = Modal::new(UiId::new("import-cad"), t(if b.link { "Link CAD" } else { "Import CAD" })).width(440.0).show(ctx, |ui| {
@@ -118,6 +121,11 @@ impl BimApp {
                 });
                 ui.add_space(6.0);
                 ui.label(t("Positioning"));
+                ui.add_enabled_ui(has_cad, |ui| {
+                    ui.radio_value(&mut b.position, "aligned", t("Auto - Align with CAD already in")).on_hover_text(t(
+                        "Where its file's coordinates put it beside the drawing already in: for pieces written out of one drawing (WBLOCK)",
+                    ));
+                });
                 ui.radio_value(&mut b.position, "center", t("Auto - Center to Center"))
                     .on_hover_text(t("Its middle on the project's origin"));
                 ui.radio_value(&mut b.position, "origin", t("Auto - Origin to Origin"))

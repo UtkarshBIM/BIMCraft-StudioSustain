@@ -494,8 +494,9 @@ fn rows(category: &str) -> &'static [Row] {
             ("Dimensions", "diameter", msg!("Diameter"), LengthIf),
             ("Dimensions", "width", msg!("Width"), LengthIf),
             ("Dimensions", "height", msg!("Height"), LengthIf),
+            ("Dimensions", "angle", "Rotation", Angle),
             ("Dimensions", "length", "Length", LengthShown),
-            ("Identity Data", "system", "System", Text),
+            ("Identity Data", "system", msg!("System Type"), Text),
             ("Other", "start", "Start", Point),
             ("Other", "end", "End", Point),
         ],
@@ -3456,7 +3457,9 @@ impl BimApp {
                     }
                     let val = &v[key];
                     // A length one element hasn't got (a straight wall's radius): no row.
-                    if ids.len() == 1 && matches!(kind, LengthShown | LengthIf) && val.is_null() {
+                    // A run's Rotation is an upright one's.
+                    let along = kind == Angle && first["angle"].is_null() && first["end_middle_elevation"].is_number();
+                    if along || ids.len() == 1 && matches!(kind, LengthShown | LengthIf) && val.is_null() {
                         continue;
                     }
                     // An image has a page, a paper and a scale when it is a PDF's page, and no row of them else; nor does it snap
@@ -5840,9 +5843,10 @@ impl BimApp {
                 let kind = kind_of(&f.field);
                 // Each row's caption names its field, its comparison and its value.
                 let caption = ui.label(t(if i == 0 { msg!("Filter by:") } else { msg!("And:") }));
-                let c = ComboBox::from_id_salt(("filter-field", i)).selected_text(t(&f.field)).width(170.0).show_ui(ui, |ui| {
+                let named = |n: &str| if n == "System" { t("System Type").to_string() } else { t(n).to_string() };
+                let c = ComboBox::from_id_salt(("filter-field", i)).selected_text(named(&f.field)).width(170.0).show_ui(ui, |ui| {
                     for n in names {
-                        if ui.selectable_label(*n == f.field, t(n)).clicked() && *n != f.field {
+                        if ui.selectable_label(*n == f.field, named(n)).clicked() && *n != f.field {
                             (f.field, f.op, f.value) = (n.clone(), Op::HasValue, Value::Null);
                             edited = true;
                         }
@@ -5877,6 +5881,19 @@ impl BimApp {
                             for (b, label) in [(true, "Yes"), (false, "No")] {
                                 if ui.selectable_label(f.value.as_bool() == Some(b), t(label)).clicked() {
                                     f.value = json!(b);
+                                    edited = true;
+                                }
+                            }
+                        });
+                        c.response.labelled_by(caption.id);
+                    }
+                    // A system: one of those the project's runs are on.
+                    (Op::Equals | Op::NotEquals, schedule::Kind::Text) if f.field == "System" => {
+                        let now = f.value.as_str().unwrap_or_default().to_string();
+                        let c = ComboBox::from_id_salt(("filter-system", i)).selected_text(&now).width(170.0).show_ui(ui, |ui| {
+                            for n in bimcraft_core::fittings::systems(&self.session.model) {
+                                if ui.selectable_label(n == now, &n).clicked() {
+                                    f.value = json!(n);
                                     edited = true;
                                 }
                             }

@@ -327,6 +327,9 @@ pub struct Level {
     /// The scope box its plan is cropped to: its crop the box's plan bounds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view_scope_box: Option<Guid>,
+    /// The linked model's level it is a copy of, or is matched with, and watches ([`crate::monitor`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monitors: Option<crate::monitor::Monitor>,
 }
 
 fn computation_height() -> f64 {
@@ -356,6 +359,7 @@ impl Level {
             start_offset: 0.0,
             end_offset: 0.0,
             view_scope_box: None,
+            monitors: None,
         }
     }
 }
@@ -2422,6 +2426,10 @@ pub struct Run {
     pub join: bool,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub system: String,
+    /// An upright one's turn about its line: the way its section's width runs, degrees counter-clockwise from east. Nothing
+    /// reads it of one that runs along, whose width is level, square to its line.
+    #[serde(default, skip_serializing_if = "crate::scope_box::is_zero")]
+    pub angle: f64,
     /// Its values of the project's parameters, by name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub params: BTreeMap<String, serde_json::Value>,
@@ -3288,10 +3296,11 @@ macro_rules! visit_refs {
         let f: &mut dyn FnMut(& $($m)? Guid) = $f;
         match $e {
             // A view's graphics, as `views_graphics` gives them.
-            Element::Level(Level { underlay, view_range, scope_box, view_scope_box, .. }) => {
+            Element::Level(Level { underlay, view_range, scope_box, view_scope_box, monitors, .. }) => {
                 if let Some(u) = underlay { f(& $($m)? u.view) }
                 if let Some(g) = scope_box { f(g) }
                 if let Some(g) = view_scope_box { f(g) }
+                if let Some(w) = monitors { f(& $($m)? w.link) }
                 // The levels its view range's planes are measured from.
                 for b in [& $($m)? view_range.top_from, & $($m)? view_range.bottom_from, & $($m)? view_range.depth_from] {
                     if let crate::view_range::Base::Level(g) = b { f(g) }
@@ -12742,6 +12751,9 @@ impl Model {
         } = t;
         let who = format!("{} {id}", e.category());
         crate::scope_box::check(self, id, e)?;
+        if let Element::Level(l) = e {
+            crate::monitor::check(self, l)?;
+        }
         if let Some(s) = e.imported() {
             self.check_imported(&who, s)?;
         } else if e.run().is_some_and(|r| r.imported.is_some()) {

@@ -280,6 +280,9 @@ pub struct Dxf {
     pub scale: Option<f64>,
     /// The unit's name (`mm`, `m`, `in`, `ft`…), or `unitless`.
     pub unit: String,
+    /// Whether the rest of its header is a metric drawing's: `$MEASUREMENT` metric, and lengths shown as plain decimals
+    /// (`$LUNITS`), not in feet and inches.
+    pub metric: bool,
     /// `$ACADVER` as the file says it, or empty.
     pub version: String,
     /// The LAYER table, and a layer an entity names that the table doesn't, with defaults.
@@ -616,6 +619,8 @@ impl<'a> Reader<'a> {
         };
         let var = |name: &str, code: i32| self.header.get(name).and_then(|v| v.iter().find(|(c, _)| *c == code)).map(|(_, v)| *v);
         let (scale, unit) = insunits(var("$INSUNITS", 70).and_then(|v| v.trim().parse::<f64>().ok()).map_or(0, |x| x as i64));
+        let whole = |name: &str| var(name, 70).and_then(|v| v.trim().parse::<f64>().ok()).map_or(0, |x| x as i64);
+        let metric = whole("$MEASUREMENT") == 1 && !(3..=5).contains(&whole("$LUNITS"));
         let version = var("$ACADVER", 1).unwrap_or("").trim().to_string();
         let ltscale = var("$LTSCALE", 40).and_then(|v| number(0, v).ok()).filter(|x| *x > 0.0).unwrap_or(1.0);
         let corner = |name: &str| -> Option<P2> {
@@ -668,6 +673,7 @@ impl<'a> Reader<'a> {
         Ok(Dxf {
             scale,
             unit: unit.into(),
+            metric,
             version,
             layers,
             linetypes: std::mem::take(&mut self.linetypes),
@@ -842,8 +848,20 @@ struct Xf {
 
 impl Xf {
     const ID: Xf = Xf { o: P2(0.0, 0.0), x: P2(1.0, 0.0), y: P2(0.0, 1.0), zo: 0.0, zs: 1.0 };
-    /// What an extrusion pointing down does: x the other way.
-    const MIRROR_X: Xf = Xf { o: P2(0.0, 0.0), x: P2(-1.0, 0.0), y: P2(0.0, 1.0), zo: 0.0, zs: 1.0 };
+
+    /// The object coordinate system of an entity extruded along `n`, `up` along it, as the plan sees it: the DXF reference's
+    /// arbitrary axis algorithm. Straight down, x runs the other way; tilted, it is foreshortened.
+    fn of_extrusion(n: [f64; 3], up: f64) -> Xf {
+        let unit = |v: [f64; 3]| {
+            let l = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+            if l > 1e-9 && l.is_finite() { v.map(|x| x / l) } else { [0.0, 0.0, 1.0] }
+        };
+        let n = unit(n);
+        let ax = if n[0].abs() < 1.0 / 64.0 && n[1].abs() < 1.0 / 64.0 { [n[2], 0.0, -n[0]] } else { [-n[1], n[0], 0.0] };
+        let ax = unit(ax);
+        let ay = [n[1] * ax[2] - n[2] * ax[1], n[2] * ax[0] - n[0] * ax[2]];
+        Xf { o: P2(n[0], n[1]) * up, x: P2(ax[0], ax[1]), y: P2(ay[0], ay[1]), zo: 0.0, zs: 1.0 }
+    }
 
     /// An elevation placed.
     fn z(self, z: f64) -> f64 {
@@ -959,9 +977,24 @@ impl<'a> Reader<'a> {
                 continue;
             }
             let style = Style::of(e, inh)?;
-            let down = e.num(230)?.is_some_and(|z| z < 0.0);
-            let xf = if down { xf.then(Xf::MIRROR_X) } else { xf };
-            // An INSERT is in its own coordinate system too: extruded down, its z and its block's run along -z.
+            // What the DXF reference keeps in an entity's own coordinate system, which its extrusion turns. A line, a point,
+            // an ellipse, a spline, a 3D polyline, a multi-line text, and the blocks of a dimension and a table are in the
+            // world's whatever their extrusion says: turned too, they'd land mirrored across the drawing's origin.
+            let ocs = match e.kind {
+                "CIRCLE" | "ARC" | "LWPOLYLINE" | "TEXT" | "ATTRIB" | "HATCH" | "SOLID" | "TRACE" | "INSERT" => true,
+                "POLYLINE" => e.int(70)?.unwrap_or(0) & 8 == 0,
+                _ => false,
+            };
+            let n = [e.num(210)?.unwrap_or(0.0), e.num(220)?.unwrap_or(0.0), e.num(230)?.unwrap_or(1.0)];
+            let down = n[2] < 0.0;
+            let flat = n[0].abs() < 1e-9 && n[1].abs() < 1e-9;
+            let xf = if ocs && (down || !flat) {
+                let up = if flat { 0.0 } else { e.num(if e.kind == "LWPOLYLINE" { 38 } else { 30 })?.unwrap_or(0.0) };
+                xf.then(Xf::of_extrusion(n, up))
+            } else {
+                xf
+            };
+            // An INSERT's z and its block's run along its extrusion: extruded down, along -z.
             let xf = if down && e.kind == "INSERT" { xf.then(Xf { zs: -1.0, ..Xf::ID }) } else { xf };
             let mut bad = false;
             let mut z = match e.kind {
@@ -977,8 +1010,7 @@ impl<'a> Reader<'a> {
             };
             // An LWPOLYLINE's and a 2D polyline's elevation is in its object coordinate system, which a downward
             // extrusion turns over; lines, points and 3D polylines are in the world's.
-            let ocs = e.kind == "LWPOLYLINE" || (e.kind == "POLYLINE" && e.int(70)?.unwrap_or(0) & 8 == 0);
-            if ocs && e.num(230)?.is_some_and(|z| z < 0.0) {
+            if ocs && down {
                 z = z.map(|z| match z {
                     Z::Flat(z) => Z::Flat(-z),
                     Z::Each(each) => Z::Each(each.into_iter().map(|z| -z).collect()),
@@ -1270,7 +1302,9 @@ fn ellipse(e: &Ent) -> Result<Option<Shape>, String> {
         sweep = std::f64::consts::TAU;
     }
     let n = ((sweep / std::f64::consts::TAU * CURVE_STEPS as f64).ceil() as usize).clamp(2, CURVE_STEPS);
-    let minor = m.perp() * ratio;
+    // The minor axis is a quarter turn from the major round the extrusion: down, it turns the other way, and an arc of it runs
+    // the other way round.
+    let minor = m.perp() * if e.num(230)?.is_some_and(|z| z < 0.0) { -ratio } else { ratio };
     let mut pts: Vec<P2> = (0..=n)
         .map(|i| {
             let u = u0 + sweep * i as f64 / n as f64;
@@ -2401,9 +2435,29 @@ mod tests {
         let d = read_text(&file("", "", &blocks, &pairs(&[(0, "INSERT"), (2, "A"), (10, "0"), (20, "0"), (41, "2"), (42, "1")]))).unwrap();
         let Shape::Polyline { pts, closed: false } = &d.entities[0].shape else { panic!("{:?}", d.entities) };
         assert!(near(pts[0], P2(2.0, 0.0)) && near(pts[pts.len() - 1], P2(0.0, 1.0)), "{pts:?}");
-        // An extrusion pointing down mirrors x too.
-        let d = drawing(&pairs(&[(0, "LINE"), (10, "1"), (20, "2"), (11, "3"), (21, "4"), (210, "0"), (220, "0"), (230, "-1")]));
-        assert_eq!(shapes(&d), [&Shape::Line(P2(-1.0, 2.0), P2(-3.0, 4.0))]);
+    }
+
+    #[test]
+    fn an_extrusion_turns_only_what_is_in_object_coordinates() {
+        let down = [(210, "0"), (220, "0"), (230, "-1")];
+        let with = |list: &[(i32, &str)]| drawing(&pairs(&[list, &down].concat()));
+        // A circle's centre is in its own coordinates, extruded down: x runs the other way.
+        let d = with(&[(0, "CIRCLE"), (10, "1"), (20, "2"), (40, "3")]);
+        assert_eq!(shapes(&d), [&Shape::Circle { c: P2(-1.0, 2.0), r: 3.0 }]);
+        // A line and a point are in the world's: they stay where they are.
+        let d = with(&[(0, "LINE"), (10, "1"), (20, "2"), (11, "3"), (21, "4")]);
+        assert_eq!(shapes(&d), [&Shape::Line(P2(1.0, 2.0), P2(3.0, 4.0))]);
+        let d = with(&[(0, "POINT"), (10, "1"), (20, "2")]);
+        assert_eq!(shapes(&d), [&Shape::Point(P2(1.0, 2.0))]);
+        // An ellipse's centre and major axis too; a quarter of it runs clockwise from the major axis's end.
+        let quarter = std::f64::consts::FRAC_PI_2.to_string();
+        let d = with(&[(0, "ELLIPSE"), (10, "10"), (20, "5"), (11, "4"), (21, "0"), (40, "0.5"), (41, "0"), (42, &quarter)]);
+        let Shape::Polyline { pts, closed: false } = &d.entities[0].shape else { panic!("{:?}", d.entities) };
+        assert!(near(pts[0], P2(14.0, 5.0)) && near(pts[pts.len() - 1], P2(10.0, 3.0)), "{pts:?}");
+        // Tilted, a circle is seen foreshortened about where its centre really is: extruded along x, a line along y.
+        let d = drawing(&pairs(&[(0, "CIRCLE"), (10, "7"), (20, "0"), (30, "100"), (40, "3"), (210, "1"), (220, "0"), (230, "0")]));
+        let [lo, hi] = d.entities[0].shape.bounds();
+        assert!(near(lo, P2(100.0, 4.0)) && near(hi, P2(100.0, 10.0)), "{lo:?} {hi:?}");
     }
 
     #[test]

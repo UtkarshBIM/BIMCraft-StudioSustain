@@ -188,6 +188,11 @@ pub fn tip(s: Shape) -> &'static str {
     }
 }
 
+/// Whether Trim/Extend takes element `id` as what it cuts: a detail line, or a run (a duct, a pipe, a tray, a beam, …).
+pub(crate) fn trims(m: &bimcraft_core::model::Model, id: Id) -> bool {
+    m.elements.get(id).is_some_and(|e| matches!(e, Element::DetailLine(_)) || e.run().is_some())
+}
+
 impl BimApp {
     /// What the tool in hand draws for.
     pub(crate) fn target(&self) -> Option<Target> {
@@ -1124,7 +1129,11 @@ impl BimApp {
         }
         let m = &self.session.model;
         let lines = |id: &Id| matches!(m.elements.get(*id), Some(Element::DetailLine(_)));
-        let both = self.selection.len() == 2 && (self.selection.iter().all(lines) || self.selection.iter().all(|id| m.wall(*id).is_some()));
+        let runs = |id: &Id| m.elements.get(*id).is_some_and(|e| e.run().is_some());
+        let both = self.selection.len() == 2
+            && (self.selection.iter().all(lines)
+                || self.selection.iter().all(runs)
+                || self.selection.iter().all(|id| m.wall(*id).is_some()));
         if !both {
             return false;
         }

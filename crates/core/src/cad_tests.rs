@@ -771,3 +771,55 @@ fn draw_layer_puts_an_import_under_the_model_or_over_it() {
     assert!(e.contains("background") && e.contains("foreground"), "{e}");
     assert!(s.execute("modify", &json!({"id": id, "draw_layer": "middle"})).is_err());
 }
+
+/// A plan drawn in millimetres `w` wide and `h` high from (`x`, `y`), its header as `units` and the rest say.
+fn mm_piece(units: &str, metric: &str, lunits: &str, (x, y): (f64, f64), (w, h): (f64, f64)) -> String {
+    let e = line("WALLS", (x, y), (x + w, y)) + &line("WALLS", (x + w, y), (x + w, y + h)) + &line("WALLS", (x, y), (x, y + h));
+    let head = pairs(&[(9, "$INSUNITS"), (70, units), (9, "$MEASUREMENT"), (70, metric), (9, "$LUNITS"), (70, lunits)]);
+    dxf(units, &[("WALLS", "1", false)], &e).replace(&pairs(&[(9, "$INSUNITS"), (70, units)]), &head)
+}
+
+#[test]
+fn a_drawing_in_millimetres_whose_file_says_inches_comes_in_at_its_size() {
+    let mut s = Session::new();
+    for (name, metric, lunits, at, scale) in [
+        // As WBLOCK writes it: far from the origin, where metres were taken for it, and near it, too big for inches.
+        ("far", "0", "2", (266_158.0, 251_105.0), 1.0),
+        ("near", "0", "2", (0.0, 0.0), 1.0),
+        ("metric", "1", "2", (0.0, 0.0), 1.0),
+    ] {
+        let path = file("said-inches", &format!("{name}.dxf"), &mm_piece("1", metric, lunits, at, (30_000.0, 20_000.0)));
+        let r = run(&mut s, "import_cad", json!({"path": path}));
+        assert_eq!(r["scale"], scale, "{name}: {r}");
+        assert!(r["notes"].to_string().contains("millimetres") && r["unit"].as_str().unwrap().starts_with("mm"), "{name}: {r}");
+    }
+    // A house really drawn in inches stays in inches, and a unit given is kept.
+    let path = file("said-inches", "house.dxf", &mm_piece("1", "0", "4", (0.0, 0.0), (1200.0, 800.0)));
+    assert_eq!(run(&mut s, "import_cad", json!({"path": path}))["scale"], 25.4);
+    assert_eq!(run(&mut s, "import_cad", json!({"cad": "far", "units": "in"}))["scale"], 25.4);
+}
+
+#[test]
+fn the_pieces_of_one_drawing_line_up_with_each_other() {
+    let mut s = Session::new();
+    let a = file("pieces", "a.dxf", &mm_piece("4", "1", "2", (266_000.0, 251_000.0), (30_000.0, 20_000.0)));
+    let b = file("pieces", "b.dxf", &mm_piece("4", "1", "2", (296_000.0, 256_000.0), (4000.0, 5000.0)));
+    let e = fails(&mut s, "import_cad", json!({"path": a, "position": "aligned"}));
+    assert!(e.contains("no CAD drawing"), "{e}");
+    let first = run(&mut s, "import_cad", json!({"path": a}))["id"].as_u64().unwrap();
+    run(&mut s, "rotate", json!({"ids": [first], "about": [0, 0], "angle": 90}));
+    let second = run(&mut s, "import_cad", json!({"path": b, "position": "aligned"}))["id"].as_u64().unwrap();
+    let place = |id: u64, p: crate::geom::P2| {
+        let Some(crate::model::Element::CadImport(c)) = s.model.elements.get(id) else { panic!() };
+        crate::model::cad_place(c)(p)
+    };
+    let shared = crate::geom::P2(296_000.0, 256_000.0);
+    assert!(place(first, shared).dist(place(second, shared)) < 1e-6);
+    // One of another place altogether goes in by its middle, and says so; named, it lines up all the same.
+    let far = file("pieces", "far.dxf", &mm_piece("4", "1", "2", (9_000_000.0, 0.0), (4000.0, 5000.0)));
+    let r = run(&mut s, "import_cad", json!({"path": far, "position": "aligned"}));
+    assert!(r["notes"].to_string().contains("middle"), "{r}");
+    let r = run(&mut s, "import_cad", json!({"cad": "far", "position": "aligned", "with": first}));
+    assert!(r["notes"].is_null(), "{r}");
+    fails(&mut s, "import_cad", json!({"cad": "far", "with": first}));
+}

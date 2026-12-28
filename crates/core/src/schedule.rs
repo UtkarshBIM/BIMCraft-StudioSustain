@@ -637,6 +637,8 @@ const OWN: &[(&str, usize, &[Own])] = &[
             ("Work Plane", Kind::Text, From::Key("work_plane")),
             ("Offset from Host", Kind::Length, From::Key("offset_from_host")),
             ("Host", Kind::Number, From::Ref("host_element")),
+            // The pipes', ducts' or trays' it is joined to.
+            SYSTEM,
             // A distribution board's, by the names of Revit's parameters.
             ("Distribution System", Kind::Text, From::Key("distribution_system")),
             ("Mains", Kind::Number, From::Key("mains")),

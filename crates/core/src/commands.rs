@@ -216,7 +216,7 @@ pub static ALL: &[Command] = &[
         ui_msg!("Reload Links"),
         "{id?} read the file of the link `id` again, for every link of that file, loading it if it was unloaded; or, without \
          `id`, the file of every link that is loaded: for a project that changed on disk. Returns `reloaded` (the links' names) \
-         and `failed` ({name, error})",
+         and `failed` ({name, error}), and in `monitored_changes` the levels that monitor one of a link that changed (see `copy_monitor`)",
         reload,
         Files::Read,
     ),
@@ -482,11 +482,13 @@ pub static ALL: &[Command] = &[
         "import_cad",
         ui_msg!("Import CAD"),
         &[],
-        "{path | cad, name?, level?, view?, at?: [x, y], position?, acquire?, units?, scale?, angle?, layers?, colors?, draw_layer?, link?} brings in a \
+        "{path | cad, name?, level?, view?, at?: [x, y], position?, with?, acquire?, units?, scale?, angle?, layers?, colors?, draw_layer?, link?} brings in a \
          DXF drawing (`path`: an ASCII DXF of any version, or a DWG, which the desktop and the command line read as DXF) or places one the project holds again (`cad`, \
          its name), as an element in every plan of `level`, or with `view` (a plan) in that view only. `units` of the drawing: \
-         auto (the default: what its file says, else mm), mm, cm, m, in or ft; or `scale`, mm to each of its units. `position`: \
-         center (the default: the middle of the drawing on `at`, the origin unless given), origin (its origin on `at`) or \
+         auto (the default: what its file says, else mm; millimetres where its size says a file marked inches or feet is in them, with a note), mm, cm, m, in or ft; or `scale`, mm to each of its units. `position`: \
+         center (the default: the middle of the drawing on `at`, the origin unless given), origin (its origin on `at`), \
+         aligned (as a CAD drawing already in stands, the last one or `with`, a CAD import's id: the same coordinates in both files on the same point, \
+         so the pieces one drawing was written out as go back together) or \
          shared (where its coordinates, the map's, put it by the active location, turned and scaled to match; `acquire: true` \
          first sets the location from the drawing, so its middle lands at the origin); \
          `angle` turns it about `at`, degrees. `layers`: visible (the default: those its file has on and thawed), all, or a list \
@@ -1386,7 +1388,7 @@ pub static ALL: &[Command] = &[
          for a single segment, so a drain falls and a riser rises; the same point twice and two heights make one stand upright. \
          `slope` (percent, in place of `end_offset`) makes each segment fall that much along its length from where the one \
          before ended (2: 20 mm a metre; negative rises). `diameter` (mm) is its outside diameter: the project's round pipe type \
-         of that size, or one made for it. `system` names the system it belongs to (\"Água fria\", \"Esgoto\"). `fittings: true` places the fittings where its runs meet each other and the runs of its category already there, sized from them (see `fittings`). `connect: true`: started on a component's connector of its kind (an air handler's supply, a fixture's drain), it takes the connector's size and its height; ended on one, its last end goes to the connector's height",
+         of that size, or one made for it. `system` names the system it belongs to (\"Água fria\", \"Esgoto\"). `fittings: true` places the fittings where its runs meet each other and the runs of its category already there, sized from them (see `fittings`). `taper` (center, left, right, top, bottom, or a side and a height as top-left): the side a transition keeps flat, seen along the way the runs are drawn: the runs past it move over to meet it. `connect: true`: started on a component's connector of its kind (an air handler's supply, a fixture's drain), it takes the connector's size and its height; ended on one, its last end goes to the connector's height",
         pipe,
     ),
     edit(
@@ -1397,7 +1399,7 @@ pub static ALL: &[Command] = &[
          segment of the points: its section the type's (category duct: `width` across by `depth` deep, or round, `width` the \
          diameter), its `justify` line (centre by default) `offset` mm over the level at its start (0: at the level) and \
          `end_offset` at its end (the same: level), for a single segment; the same point twice and two heights make one stand \
-         upright. `system` names the system it belongs to (\"Supply air\", \"Exhaust\"). `fittings: true` places the fittings where its runs meet each other and the runs of its category already there, sized from them (see `fittings`). `connect: true`: started on a component's connector of its kind (an air handler's supply, a fixture's drain), it takes the connector's size and its height; ended on one, its last end goes to the connector's height",
+         upright, turned `angle` degrees about its line. `system` names the system it belongs to (\"Supply air\", \"Exhaust\"). `fittings: true` places the fittings where its runs meet each other and the runs of its category already there, sized from them (see `fittings`). `taper` (center, left, right, top, bottom, or a side and a height as top-left): the side a transition keeps flat, seen along the way the runs are drawn: the runs past it move over to meet it. `branch` (auto, tap, tee): what one ending on another's side gets: a tap on that side, the main left whole, or a tee, the main cut; auto is a tap where the branch is smaller. `connect: true`: started on a component's connector of its kind (an air handler's supply, a fixture's drain), it takes the connector's size and its height; ended on one, its last end goes to the connector's height",
         duct,
     ),
     edit(
@@ -1413,7 +1415,7 @@ pub static ALL: &[Command] = &[
         ui_msg!("Cable Tray"),
         &["CT"],
         "{points: [[x,y],…], closed?, type?, level?, offset?, end_offset?, justify?: top|centre|bottom, system?} a cable tray (eletrocalha) \
-         for each segment of the points, as `pipe` lays them: its section the type's `width` across by `depth` deep. `fittings: true` places the fittings where its runs meet each other and the runs of its category already there, sized from them (see `fittings`). `connect: true`: started on a component's connector of its kind (an air handler's supply, a fixture's drain), it takes the connector's size and its height; ended on one, its last end goes to the connector's height",
+         for each segment of the points, as `pipe` lays them: its section the type's `width` across by `depth` deep. `fittings: true` places the fittings where its runs meet each other and the runs of its category already there, sized from them (see `fittings`). `taper` (center, left, right, top, bottom, or a side and a height as top-left): the side a transition keeps flat, seen along the way the runs are drawn: the runs past it move over to meet it. `connect: true`: started on a component's connector of its kind (an air handler's supply, a fixture's drain), it takes the connector's size and its height; ended on one, its last end goes to the connector's height",
         cable_tray,
     ),
     edit(
@@ -2736,7 +2738,9 @@ pub static ALL: &[Command] = &[
          plane. With `on_run: true`, a fitting, an accessory or inline equipment (a family with a pipe, duct or cable tray \
          connector) put over a run of that kind goes on the run's centre line, at its height, turned along it (`angle` more), \
          and takes its size: a type of the family whose sizing parameters (those its connector's size and height name) are the \
-         run's, made when it has none",
+         run's, made when it has none. It is joined there too: one the run goes through (a tee, a transition, a valve) cuts it, a \
+         part to each side; an elbow or a cap goes to the run's nearest end, turned to face it; other runs that end facing its \
+         connectors are brought to them. `notes` says why one couldn't be",
         component_cmd,
     )
     .menu("Architecture > Component"),
@@ -2953,11 +2957,29 @@ pub static ALL: &[Command] = &[
         scale_elements,
     ),
     edit(
+        "copy_monitor",
+        ui_msg!("Copy/Monitor"),
+        &[],
+        "{link?, levels?: [name or GUID, …], to?, offset?, prefix?, suffix?, update?: [id, …], accept?: [id, …], stop?: [id, …]} \
+         Revit's Copy/Monitor and Coordination Review, for levels. With `link` (a linked model's id or name), its `levels` (all \
+         by default) are copied into this project where they stand here, `offset` mm higher (0), named with `prefix` and \
+         `suffix`; one this project has a level at already is matched with that level, not copied. `to`, a level of this \
+         project, matches the one level given with it whatever its height, the difference kept as its offset. Each watches its \
+         level in the link from then on: a link reloaded with a level moved, renamed or gone shows it. `update` brings levels \
+         of this project to where the link has theirs now, and what stands on them; `accept` keeps them where they are, the \
+         difference their offset; `stop` ends the watching. Returns `copied`, `matched`, and `levels`, every level that \
+         watches one: {id, name, elevation, link, level, status: same|changed|gone|not loaded, expected, was}",
+        copy_monitor,
+    )
+    .menu("Collaborate > Copy/Monitor"),
+    edit(
         "corner",
         ui_msg!("Trim/Extend to Corner"),
         &["TR"],
-        "{ids: [a, b], keep?: [[x, y], [x, y]]} trims or extends two walls, or two detail lines (lines or arcs), to meet where \
-         their lines (or circles) cross; `keep` is a point on the part of each to keep",
+        "{ids: [a, b], keep?: [[x, y], [x, y]], fittings?} trims or extends two walls, two runs (ducts, pipes, cable trays, \
+         beams, …), or two detail lines (lines or arcs), to meet where \
+         their lines (or circles) cross; `keep` is a point on the part of each to keep. Two ducts, pipes or trays get their elbow \
+         there, unless `fittings` is false",
         corner,
     ),
     edit(
@@ -2973,9 +2995,11 @@ pub static ALL: &[Command] = &[
         "trim_extend",
         ui_msg!("Trim/Extend Single Element"),
         &[],
-        "{boundary, ids: [id, …], keep: [[x, y], …]} trims or extends each detail line of `ids` (lines and arcs) to where it \
-         meets `boundary` (a detail line, a wall's location line or a grid), keeping the part of each its `keep` point is on: \
-         Revit's Trim/Extend Single Element, and Multiple Elements with several",
+        "{boundary, ids: [id, …], keep: [[x, y], …], fittings?} trims or extends each detail line of `ids` (lines and arcs), or run \
+         (a duct, a pipe, a cable tray, a beam, …), to where it \
+         meets `boundary` (a detail line, a wall's location line, a run's centre line or a grid), keeping the part of each its `keep` point is on: \
+         Revit's Trim/Extend Single Element, and Multiple Elements with several. A duct, a pipe or a tray brought to another gets \
+         its tap, tee or elbow there, unless `fittings` is false",
         trim_extend,
     ),
     edit(
@@ -3682,14 +3706,18 @@ pub static ALL: &[Command] = &[
         "fittings",
         ui_msg!("Generate Fittings"),
         &[],
-        "{ids: [id,…]} places the fittings at the ends of pipes, ducts and cable trays `ids` where they meet others of their \
+        "{ids: [id,…], taper?, branch?} places the fittings at the ends of pipes, ducts and cable trays `ids` where they meet others of their \
          category, as Revit places them while a run is drawn: an elbow where two ends meet and turn (a reducing one where their \
          sizes differ), a transition where they go straight on in two sizes, and a tee where an end meets another run along its \
-         length, which is split there. Each fitting is sized from the runs it joins (a 150 mm pipe's elbow is 150 across, a \
+         length, which is split there; a smaller duct on a bigger one's side gets a tap, on that side alone, the main left whole, and \
+         one through it a tap on each side (`branch`: auto, tap or tee, as `duct` has it). Ends hung by one side, or one over the \
+         other by less than half their depth, are brought together. `taper` as `duct` has it. A fitting among `ids` is joined to \
+         the runs it stands on, as `component` with `on_run` joins one; a transition, with `taper`, is made again with that side \
+         flat. Each fitting is sized from the runs it joins (a 150 mm pipe's elbow is 150 across, a \
          600 x 300 duct's 600 by 300), a component of a pipe, duct or cable tray fitting family made for that shape and size \
          (`Pipe Elbow Ø150 × 90° R225`) and reused; a pipe fitting has a pipe connector at each end, so `network` runs through \
          it. The runs are cut back as far as the fitting reaches. Ends already joined by a fitting meet nothing and are left. \
-         Returns {fittings: [ids], notes: [why a joint got none]}",
+         Returns {fittings: [ids], notes: [why a joint got none], joined?: [ids]}",
         fittings,
     )
     .menu("Systems > Generate Fittings"),
@@ -5434,6 +5462,12 @@ pub fn element_json_with(m: &Model, id: Id, rooms: &crate::rooms::Rooms) -> Valu
         extra.insert("room_number".into(), json!(r.number));
         extra.insert("room_name".into(), json!(r.name));
     }
+    // The system of what a fitting, a terminal or equipment is joined to.
+    if let Element::Component(c) = e
+        && let Some(system) = crate::fittings::systems_at(m, c)
+    {
+        extra.insert("system".into(), json!(system));
+    }
     // What a board's circuits load: worked out from them, never saved.
     if let Some(t) = crate::electrical::board_totals(m, id) {
         extra.insert("installed_va".into(), json!(t.installed_va));
@@ -6715,7 +6749,13 @@ fn reload(s: &mut Session, p: &Value) -> R {
             Err(error) => failed.extend(names.into_iter().map(|name| json!({"name": name, "error": error}))),
         }
     }
-    Ok(json!({"reloaded": reloaded, "failed": failed}))
+    // The levels copied or monitored from them that no longer stand as their models have them.
+    let changed: Vec<Value> = crate::monitor::review(&s.model).iter().filter(|w| w.changed()).map(crate::monitor::Watched::json).collect();
+    let mut out = json!({"reloaded": reloaded, "failed": failed});
+    if !changed.is_empty() {
+        out["monitored_changes"] = json!(changed);
+    }
+    Ok(out)
 }
 
 /// The names of the links that read `path`, in id order.
@@ -6728,6 +6768,121 @@ fn link_names(s: &Session, path: &str) -> Vec<String> {
             _ => None,
         })
         .collect()
+}
+
+fn copy_monitor(s: &mut Session, p: &Value) -> R {
+    use crate::monitor;
+    let c = "copy_monitor";
+    only(c, p, &["link", "levels", "to", "offset", "prefix", "suffix", "update", "accept", "stop"])?;
+    let watching = |s: &Session, key: &str| -> Result<Vec<Id>, String> {
+        if absent(p.get(key)) {
+            return Ok(Vec::new());
+        }
+        let ids = ids_param(c, &s.model, &json!({"ids": p[key]}))?;
+        match ids.iter().find(|id| !matches!(s.model.elements.get(**id), Some(Element::Level(l)) if l.monitors.is_some())) {
+            Some(id) => Err(bad(c, format!("{id} is no level that monitors one of a link"))),
+            None => Ok(ids),
+        }
+    };
+    for id in watching(s, "stop")? {
+        if let Some(Element::Level(l)) = s.model_mut().elements.get_mut(id) {
+            l.monitors = None;
+        }
+    }
+    for (key, moves) in [("update", true), ("accept", false)] {
+        for id in watching(s, key)? {
+            let Some(w) = monitor::review(&s.model).into_iter().find(|w| w.id == id) else { continue };
+            let (Some(expected), Some(theirs)) = (w.expected, w.theirs.clone()) else {
+                return Err(bad(c, format!("level `{}`: its link is not loaded, or no longer has the level; `stop` ends it", w.name)));
+            };
+            if moves {
+                let mut edit = json!({"id": id});
+                if (expected - w.elevation).abs() > TOL {
+                    edit["elevation"] = json!(expected);
+                }
+                // Renamed there: here too, where it had the same name.
+                if theirs != w.was && w.name == w.was && !s.model.levels().iter().any(|(_, l)| l.name == theirs) {
+                    edit["name"] = json!(theirs);
+                }
+                if edit.as_object().is_some_and(|o| o.len() > 1) {
+                    modify(s, &edit)?;
+                }
+            }
+            if let Some(Element::Level(Level { monitors: Some(q), .. })) = s.model_mut().elements.get_mut(id) {
+                q.name = theirs;
+                if !moves {
+                    q.offset = hundredth(q.offset + w.elevation - expected);
+                }
+            }
+        }
+    }
+    let (mut copied, mut matched) = (Vec::new(), Vec::new());
+    if !absent(p.get("link")) {
+        let named = p["link"].as_str().and_then(|n| {
+            let m = &s.model;
+            m.rare("link").into_iter().find(|id| matches!(m.elements.get(*id), Some(Element::Link(l)) if l.name == n))
+        });
+        let link = match named {
+            Some(id) => id,
+            None => id_opt(c, p, "link")?.and_then(|g| s.model.elements.id(g)).ok_or_else(|| bad(c, "`link` is no linked model"))?,
+        };
+        let theirs = monitor::levels_of(&s.model, link).map_err(|e| bad(c, e))?;
+        let picked: Vec<monitor::Theirs> = match p.get("levels") {
+            v if absent(v) => theirs,
+            Some(Value::Array(a)) => a
+                .iter()
+                .map(|v| {
+                    let n = v.as_str().unwrap_or_default();
+                    let found = theirs.iter().find(|l| l.guid.to_string() == n || l.name == n);
+                    found.cloned().ok_or_else(|| bad(c, format!("the link has no level {v}")))
+                })
+                .collect::<Result<_, String>>()?,
+            _ => return Err(bad(c, "`levels` is a list of the link's levels, by name or GUID")),
+        };
+        let offset = num(c, p, "offset")?.unwrap_or(0.0);
+        if !offset.is_finite() || offset.abs() > MAX_COORD {
+            return Err(bad(c, format!("`offset` is a height in mm, not {offset}")));
+        }
+        let (prefix, suffix) = (string(c, p, "prefix")?.unwrap_or_default(), string(c, p, "suffix")?.unwrap_or_default());
+        let to =
+            id_opt(c, p, "to")?.map(|g| s.model.elements.id(g).ok_or_else(|| bad(c, "`to` is no level of this project"))).transpose()?;
+        if to.is_some() && picked.len() != 1 {
+            return Err(bad(c, "`to` matches one level: give the link's in `levels`"));
+        }
+        let guid = s.model.guid(link);
+        for l in picked {
+            let at = l.elevation + offset;
+            let here = to.or_else(|| {
+                let levels = s.model.levels();
+                levels.into_iter().find(|(_, h)| (h.elevation - at).abs() < 1.0 && h.monitors.is_none()).map(|(id, _)| id)
+            });
+            // One that watches it already goes on doing so.
+            if to.is_none() && l.watched_by.is_some() {
+                continue;
+            }
+            let mut watch = monitor::Monitor { link: guid, level: l.guid, offset, name: l.name.clone() };
+            if let Some(id) = here {
+                let Some(Element::Level(h)) = s.model_mut().elements.get_mut(id) else {
+                    return Err(bad(c, "`to` is no level of this project"));
+                };
+                watch.offset = hundredth(h.elevation - l.elevation);
+                h.monitors = Some(watch);
+                matched.push(id);
+                continue;
+            }
+            let name = format!("{prefix}{}{suffix}", l.name);
+            let taken = s.model.levels().iter().any(|(_, h)| h.name == name);
+            let name = if taken { next_level_name(&s.model, &name) } else { name };
+            let made = level(s, &json!({"name": name, "elevation": hundredth(at)}))?;
+            let id = made["id"].as_u64().unwrap_or_default();
+            if let Some(Element::Level(h)) = s.model_mut().elements.get_mut(id) {
+                h.monitors = Some(watch);
+            }
+            copied.push(id);
+        }
+    }
+    let levels: Vec<Value> = monitor::review(&s.model).iter().map(monitor::Watched::json).collect();
+    Ok(json!({"copied": copied, "matched": matched, "levels": levels}))
 }
 
 /// Reload From, as Manage Links does: every link of the file link `id` reads, reading `path` in its place.
@@ -12617,6 +12772,9 @@ fn reload_image(s: &mut Session, p: &Value) -> R {
     Ok(out)
 }
 
+/// How far from a drawing already in, mm, one lined up with it may land and still be taken for a piece of the same.
+const ALIGNED_REACH: f64 = 2_000_000.0;
+
 fn import_cad(s: &mut Session, p: &Value) -> R {
     let c = "import_cad";
     let m = &s.model;
@@ -12690,7 +12848,8 @@ fn import_cad(s: &mut Session, p: &Value) -> R {
         }
         (None | Some("auto"), None) => {
             let bulk = cad.bulk().unwrap_or_default();
-            let (k, note) = auto_scale(&s.model, dxf.scale, &dxf.unit, (bulk[0] + bulk[1]) * 0.5);
+            let across = (bulk[1].0 - bulk[0].0).max(bulk[1].1 - bulk[0].1);
+            let (k, note) = auto_scale(&s.model, dxf, (bulk[0] + bulk[1]) * 0.5, across);
             notes.extend(note);
             k
         }
@@ -12699,6 +12858,7 @@ fn import_cad(s: &mut Session, p: &Value) -> R {
     let unit_warning = (absent(p.get("units")) || string(c, p, "units")?.as_deref() == Some("auto"))
         && absent(p.get("scale"))
         && s.model.site().map().is_none()
+        && (scale - 1.0).abs() > 1e-9
         && looks_like_map(dxf.scale, (cad.bulk().unwrap_or_default()[0] + cad.bulk().unwrap_or_default()[1]) * 0.5) == Some(false);
     let file_unit = dxf.unit.clone();
     let bulk = cad.bulk().unwrap_or_default();
@@ -12706,7 +12866,48 @@ fn import_cad(s: &mut Session, p: &Value) -> R {
     let acquire = flag(c, p, "acquire")?;
     let mut site = s.model.site().clone();
     let mut acquired = None;
-    let (origin, at, angle, scale) = match string(c, p, "position")?.as_deref() {
+    let position = string(c, p, "position")?;
+    let with = id_opt(c, p, "with")?;
+    if with.is_some() && position.as_deref() != Some("aligned") {
+        return Err(bad(c, "`with`, a CAD import to line up with, goes with `position`: aligned"));
+    }
+    let (origin, at, angle, scale) = match position.as_deref() {
+        // As a drawing already in stands: the same coordinates of both files on the same point, so the pieces one drawing was
+        // written out as go back together.
+        Some("aligned") => {
+            if ["at", "angle"].iter().any(|k| !absent(p.get(*k))) {
+                return Err(bad(c, "a drawing `aligned` with another takes its place and turn from it; leave out `at` and `angle`"));
+            }
+            let other = match with {
+                Some(g) => s.model.elements.id(g).ok_or_else(|| bad(c, "`with` is no element of the project"))?,
+                None => {
+                    let ids = s.model.rare("cadimport");
+                    ids.into_iter().max().ok_or_else(|| {
+                        bad(c, "the project has no CAD drawing to line up with; place this one by `position` center or origin")
+                    })?
+                }
+            };
+            let Some(Element::CadImport(o)) = s.model.elements.get(other) else {
+                return Err(bad(c, format!("`with` is a CAD import; element {other} isn't one")));
+            };
+            let origin = o.origin * (o.scale / scale);
+            let placed = CadImport { origin, scale, ..o.clone() };
+            let here = crate::model::cad_place(&placed)(middle);
+            // Not a piece of the same drawing, by where it would land: placed by its middle, unless the drawing was named.
+            let away =
+                s.model.cad_box(other).map_or(0.0, |[lo, hi]| (lo.0 - here.0).max(here.0 - hi.0).max(lo.1 - here.1).max(here.1 - hi.1));
+            if with.is_none() && away > ALIGNED_REACH {
+                notes.push(format!(
+                    "its coordinates are {} m from the drawing already in, so it was placed by its middle instead of lined up with it",
+                    (away / 1000.0).round()
+                ));
+                (middle, P2(0.0, 0.0), 0.0, scale)
+            } else if here.0.abs() <= MAX_COORD && here.1.abs() <= MAX_COORD {
+                (origin, o.at, o.angle, scale)
+            } else {
+                return Err(bad(c, far_message([here.0, here.1, 0.0])));
+            }
+        }
         None | Some("center" | "centre") => {
             (middle, point_opt(c, p, "at")?.unwrap_or(P2(0.0, 0.0)), num(c, p, "angle")?.unwrap_or(0.0), scale)
         }
@@ -12744,8 +12945,8 @@ fn import_cad(s: &mut Session, p: &Value) -> R {
             return Err(bad(
                 c,
                 format!(
-                    "`position` is center (the middle of the drawing on `at`), origin (its origin on `at`) or shared (where its \
-                     coordinates, the map's, put it by the active location), not {o}"
+                    "`position` is center (the middle of the drawing on `at`), origin (its origin on `at`), aligned (as a CAD \
+                     drawing already in stands) or shared (where its coordinates, the map's, put it by the active location), not {o}"
                 ),
             ));
         }
@@ -12778,6 +12979,9 @@ fn import_cad(s: &mut Session, p: &Value) -> R {
     let unit = match string(c, p, "units")?.filter(|u| u != "auto") {
         Some(u) => format!("{u} (its file says {})", dxf.unit),
         None if p.get("scale").is_some_and(|v| !v.is_null()) => format!("a scale of its own (its file says {})", dxf.unit),
+        None if dxf.scale.is_some_and(|k| (k - scale).abs() > 1e-9) && (scale - 1.0).abs() < 1e-9 => {
+            format!("mm (its file says {})", dxf.unit)
+        }
         None if dxf.scale.is_some_and(|k| (k - scale).abs() > 1e-9) => format!("the map system's (its file says {})", dxf.unit),
         None if dxf.scale.is_some() => dxf.unit.clone(),
         None => format!("{} (read as mm unless `units` says)", dxf.unit),
@@ -18269,12 +18473,34 @@ fn looks_like_map(scale: Option<f64>, middle: P2) -> Option<bool> {
     }
 }
 
+/// Whether a drawing whose file says inches or feet is drawn in millimetres, `across` of its units wide or high: a drawing
+/// written out with WBLOCK or EXPORT from a template left at AutoCAD's imperial default keeps its millimetres and says inches.
+/// It is one when the rest of its header is metric and it isn't at map coordinates, when in inches it would be more than 500 m
+/// across, or, at coordinates far off, when in metres (what `looks_like_map` would read) more than 5 km.
+fn looks_like_mm(dxf: &crate::dxf::Dxf, middle: P2, across: f64) -> bool {
+    let far = looks_like_map(dxf.scale, middle).is_some();
+    match dxf.scale {
+        Some(k) if (k - 25.4).abs() < 1e-6 => across * k > 500_000.0 || (far && across > 5000.0) || (dxf.metric && !far),
+        Some(k) if (k - 304.8).abs() < 0.01 => across > 50_000.0 || (dxf.metric && !far),
+        _ => false,
+    }
+}
+
 /// The scale an import whose units are auto reads a drawing at, and a note when it isn't its file's: a file that says inches
+/// or feet for millimetres ([`looks_like_mm`]) is read in millimetres; one that says inches
 /// for map coordinates (`looks_like_map`) is read in the unit of the active site's map system, else in metres; one that says
 /// feet, in the map system's unit when that is metric. Else its file's.
-fn auto_scale(m: &Model, scale: Option<f64>, unit: &str, middle: P2) -> (f64, Option<String>) {
+fn auto_scale(m: &Model, dxf: &crate::dxf::Dxf, middle: P2, across: f64) -> (f64, Option<String>) {
+    let scale = dxf.scale;
     let file = scale.unwrap_or(1.0);
-    let unit = spelled(unit);
+    let unit = spelled(&dxf.unit);
+    if looks_like_mm(dxf, middle, across) {
+        let note = format!(
+            "its file says its units are {unit}, but it is drawn in millimetres by its size: read in millimetres; give `units` to \
+             read it otherwise"
+        );
+        return (1.0, Some(note));
+    }
     let info = m.site().map();
     let (k, why) = match (looks_like_map(scale, middle), &info) {
         // Inches, or feet where the map system is metric: the map system's unit.
@@ -19675,6 +19901,8 @@ fn chain(s: &mut Session, p: &Value, category: &str) -> R {
     if !want_fittings {
         return Ok(json!({"ids": ids}));
     }
+    let starts: Vec<(Id, (P2, P2))> =
+        ids.iter().filter_map(|id| s.model.elements.get(*id)?.run().map(|r| (*id, (r.start, r.end)))).collect();
     // Where each run ends, before fittings cut it back: where the next one drawn goes on from.
     let ends: Vec<Value> = ids
         .iter()
@@ -19682,36 +19910,89 @@ fn chain(s: &mut Session, p: &Value, category: &str) -> R {
             s.model.elements.get(*id)?.run().map(|r| json!({"end": [r.end.0, r.end.1], "end_offset": r.end_offset.unwrap_or(r.offset)}))
         })
         .collect();
-    let placed = crate::fittings::place(s, &ids)?;
+    let options = fitting_options(c, p)?;
+    let placed = crate::fittings::place(s, &ids, &options)?;
+    crate::fittings::inherit_system(s, &ids);
+    // As the taper asked moved it over to meet the one before.
+    let ends: Vec<Value> = ends
+        .into_iter()
+        .zip(&starts)
+        .map(|(mut e, (id, was))| {
+            let now = s.model.elements.get(*id).and_then(Element::run).map(|r| axis_shift(*was, r));
+            if let (Some(by), Some(x), Some(y)) = (now, e["end"][0].as_f64(), e["end"][1].as_f64()) {
+                e["end"] = json!([hundredth(x + by.0), hundredth(y + by.1)]);
+            }
+            e
+        })
+        .collect();
     Ok(json!({"ids": ids, "fittings": placed.fittings, "notes": placed.notes, "ends": ends}))
 }
 
-/// `component`, with `on_run` first ([`crate::fittings::on_run`]).
+/// How `p`'s `taper` and `branch` say to place fittings.
+fn fitting_options(c: &str, p: &Value) -> Result<crate::fittings::Options, String> {
+    crate::fittings::Options::read(string(c, p, "taper")?.as_deref(), string(c, p, "branch")?.as_deref()).map_err(|e| bad(c, e))
+}
+
+/// How far square to its line run `r` stands from the line it was drawn on.
+fn axis_shift(was: (P2, P2), r: &crate::model::Run) -> P2 {
+    let u = (was.1 - was.0).unit();
+    let n = u.perp();
+    n * (r.start - was.0).dot(n)
+}
+
+/// `component`, with `on_run` first ([`crate::fittings::on_run`]), and then joined to the runs there.
 fn component_cmd(s: &mut Session, p: &Value) -> R {
     let c = "component";
     let on = flag(c, p, "on_run")?;
-    let mut q = if on { crate::fittings::on_run(s, p).map_err(|e| bad(c, e))? } else { p.clone() };
+    let (mut q, host) = if on { crate::fittings::on_run(s, p).map_err(|e| bad(c, e))? } else { (p.clone(), None) };
     if let Some(o) = q.as_object_mut() {
         o.remove("on_run");
     }
-    work_plane::component(s, &q)
+    let mut done = work_plane::component(s, &q)?;
+    if let (Some(host), Some(id)) = (host, done.get("id").and_then(Value::as_u64))
+        && let Some(note) = crate::fittings::join(s, id, Some(host)).map_err(|e| bad(c, e))?
+    {
+        done["notes"] = json!([note]);
+    }
+    Ok(done)
 }
 
 fn fittings(s: &mut Session, p: &Value) -> R {
     let c = "fittings";
-    only(c, p, &["ids"])?;
+    only(c, p, &["ids", "taper", "branch"])?;
     let ids = ids_param(c, &s.model, p)?;
+    let options = fitting_options(c, p)?;
     if ids.is_empty() {
         return Err(bad(c, "give the pipes, ducts or cable trays to place fittings on: `ids`"));
     }
+    let (mut runs, mut held) = (Vec::new(), Vec::new());
     for id in &ids {
-        let e = s.model.elements.get(*id).ok_or_else(|| bad(c, format!("there's no element {id}")))?;
-        if crate::fittings::category(e.category()).is_none() {
-            return Err(bad(c, format!("{id} is a {}, not a pipe, a duct or a cable tray", e.category())));
+        match s.model.elements.get(*id).ok_or_else(|| bad(c, format!("there's no element {id}")))? {
+            Element::Component(_) => held.push(*id),
+            e if crate::fittings::category(e.category()).is_some() => runs.push(*id),
+            e => return Err(bad(c, format!("{id} is a {}, not a pipe, a duct or a cable tray, nor a fitting", e.category()))),
         }
     }
-    let placed = crate::fittings::place(s, &ids).map_err(|why| bad(c, why))?;
-    Ok(json!({"fittings": placed.fittings, "notes": placed.notes}))
+    // The fittings among them: a transition's taper changed, or each joined to the runs it stands on.
+    let (mut joined, mut notes) = (Vec::new(), Vec::new());
+    for id in held {
+        if let Some(t) = options.taper {
+            crate::fittings::retaper(s, id, t).map_err(|e| bad(c, e))?;
+            joined.push(id);
+        } else {
+            match crate::fittings::join(s, id, None).map_err(|e| bad(c, e))? {
+                None => joined.push(id),
+                Some(note) => notes.push(note),
+            }
+        }
+    }
+    let placed = crate::fittings::place(s, &runs, &options).map_err(|why| bad(c, why))?;
+    notes.extend(placed.notes);
+    let mut out = json!({"fittings": placed.fittings, "notes": notes});
+    if !joined.is_empty() {
+        out["joined"] = json!(joined);
+    }
+    Ok(out)
 }
 
 /// `p` with its `type` the round type of `category` that is `d` mm across: one the project has, else one made after the
@@ -19842,6 +20123,8 @@ pub fn runs_of(m: &Model, p: &Value, category: &str) -> Result<Vec<Element>, Str
             .map_err(|_| bad(c, format!("`justify` is top, centre or bottom, not `{n}`")))?,
     };
     let system = string(c, p, "system")?.unwrap_or_default();
+    // Upright, its turn about its line.
+    let angle = angle_param(c, p, "angle")?.unwrap_or(0.0);
     pts.windows(2)
         .map(|seg| match seg {
             [a, b] => Element::of_run(category, {
@@ -19864,6 +20147,7 @@ pub fn runs_of(m: &Model, p: &Value, category: &str) -> Result<Vec<Element>, Str
                     justify,
                     join: true,
                     system: system.clone(),
+                    angle,
                     params: Default::default(),
                 }
             }),
@@ -26200,7 +26484,17 @@ pub(crate) fn transform(c: &str, m: &Model, mut e: Element, id: Id, mo: &Motion,
         }
         Element::Column(col) | Element::StructuralColumn(col) | Element::Footing(col) => (col.at, col.angle) = turned(f, col.at, col.angle),
         // A run keeps its heights at its ends; its section is the same either way round.
-        crate::model::run_arm!(r) => (r.start, r.end) = (f(r.start), f(r.end)),
+        crate::model::run_arm!(r) => {
+            let (a, b) = (r.start, r.end);
+            (r.start, r.end) = (f(a), f(b));
+            // An upright one turns about its line: a long arm, as the motion rounds where it puts points.
+            if a.dist(b) <= TOL {
+                let d = f(a + crate::model::heading(r.angle) * 1e6) - f(a);
+                let to = d.1.atan2(d.0).to_degrees();
+                let to = (to * 1e6).round() / 1e6;
+                r.angle = if to < 0.0 { to + 360.0 } else { to + 0.0 };
+            }
+        }
         // A mirror image is the family's, flipped. A tilt is taken before `angle`, which the mirror reflects across its own
         // line, so what is left of it is a reflection across the family's x and z: its directions' y the other way.
         Element::Component(cp) => {
@@ -27267,8 +27561,8 @@ fn align_element(s: &mut Session, p: &Value) -> R {
     if crate::align::lines(&s.model, id).is_empty() {
         return Err(bad(c, format!("element {id} has no straight alignment line in plan")));
     }
-    if s.model.elements.get(id).and_then(|e| s.model.run_geom(e)).is_some_and(|g| g.vertical()) && placement.angle.abs() > 1e-9 {
-        return Err(bad(c, "an upright run has no plan rotation; choose a parallel reference"));
+    if s.model.elements.get(id).and_then(|e| s.model.run_geom(e)).is_some_and(|g| g.vertical() && g.round) && placement.angle.abs() > 1e-9 {
+        return Err(bad(c, "an upright round run has no plan rotation; choose a parallel reference"));
     }
     if let Some(Element::Door(o) | Element::Window(o)) = s.model.elements.get(id)
         && let Some(w) = s.model.wall(o.host)
@@ -27993,7 +28287,7 @@ fn fittings_after(c: &str, s: &mut Session, p: &Value, ids: &[Id], mut done: Val
         .copied()
         .filter(|id| s.model.elements.get(*id).is_some_and(|e| crate::fittings::category(e.category()).is_some()))
         .collect();
-    let placed = crate::fittings::place(s, &runs)?;
+    let placed = crate::fittings::place(s, &runs, &crate::fittings::Options::default())?;
     done["fittings"] = json!(placed.fittings);
     done["notes"] = json!(placed.notes);
     Ok(done)
@@ -28347,6 +28641,9 @@ fn corner(s: &mut Session, p: &Value) -> R {
         m.elements.insert(ib, Element::DetailLine(DetailLine { curve: cb.map(micron), ..lb }));
         return Ok(json!({"ids": [ia, ib]}));
     }
+    if [a, b].iter().all(|id| m.elements.get(**id).is_some_and(|e| e.run().is_some())) {
+        return corner_runs(s, p, *a, *b);
+    }
     let (Some(wa), Some(wb)) = (m.wall(*a), m.wall(*b)) else { return Err(bad(c, "`ids` takes two walls")) };
     if wa.arc != 0.0 || wb.arc != 0.0 {
         return Err(bad(c, "it trims and extends straight walls; a curved one changes by its ends or its `arc`"));
@@ -28373,6 +28670,68 @@ fn corner(s: &mut Session, p: &Value) -> R {
         }
     }
     Ok(json!({"corner": [hit.0, hit.1]}))
+}
+
+/// Where run `id` goes when it is trimmed or extended to `hit`, a point of its line in plan: which end moves, and where to. The
+/// part `keep` is on stays; without it, the end nearer to `hit` moves.
+fn run_to(c: &str, m: &Model, id: Id, keep: Option<P2>, hit: P2) -> Result<(bool, [f64; 3]), String> {
+    let e = m.elements.get(id).ok_or_else(|| bad(c, format!("there's no element {id}")))?;
+    let (Some(r), Some(g)) = (e.run(), m.run_geom(e)) else { return Err(bad(c, format!("{id} is not a run"))) };
+    if g.vertical() {
+        return Err(bad(c, format!("{} {id} stands upright: it has no line in plan to trim or extend", e.category())));
+    }
+    let (u, l) = ((r.end - r.start).unit(), r.start.dist(r.end));
+    let at = |q: P2| (q - r.start).dot(u);
+    let x = at(hit);
+    let end = keep.map_or(hit.dist(r.end) <= hit.dist(r.start), |k| at(k) < x);
+    if (if end { x } else { l - x }) <= TOL {
+        return Err(bad(c, format!("{} {id} can't be cut there: nothing would be left", e.category())));
+    }
+    Ok((end, [r.start.0 + u.0 * x, r.start.1 + u.1 * x, g.a[2] + (g.b[2] - g.a[2]) * x / l]))
+}
+
+/// `reply` of a command that trimmed or extended runs `ids`, with the fittings they get where they meet now, unless `fittings`
+/// is false.
+fn fitted(c: &str, s: &mut Session, p: &Value, ids: &[Id], mut reply: Value) -> R {
+    if !absent(p.get("fittings")) && !flag(c, p, "fittings")? {
+        return Ok(reply);
+    }
+    let ids: Vec<Id> = ids
+        .iter()
+        .copied()
+        .filter(|id| s.model.elements.get(*id).is_some_and(|e| crate::fittings::category(e.category()).is_some()))
+        .collect();
+    if !ids.is_empty() {
+        let placed = crate::fittings::place(s, &ids, &fitting_options(c, p)?)?;
+        crate::fittings::inherit_system(s, &ids);
+        (reply["fittings"], reply["notes"]) = (json!(placed.fittings), json!(placed.notes));
+    }
+    Ok(reply)
+}
+
+/// Trim/Extend to Corner on two runs: each to where their lines cross in plan, and, two pipes, ducts or trays, the elbow there.
+fn corner_runs(s: &mut Session, p: &Value, a: Id, b: Id) -> R {
+    let c = "corner";
+    let m = &s.model;
+    let keep = if absent(p.get("keep")) { Vec::new() } else { points(c, p, "keep")? };
+    if !keep.is_empty() && keep.len() != 2 {
+        return Err(bad(c, "`keep` is a point on each run, [[x, y], [x, y]]"));
+    }
+    if crate::fittings::share_one(m, a, b) {
+        return Err(bad(c, format!("{a} and {b} are joined by a fitting already")));
+    }
+    let line =
+        |id: Id| m.elements.get(id).and_then(Element::run).map(|r| (r.start, r.end)).ok_or_else(|| bad(c, format!("{id} is not a run")));
+    let ((a0, a1), (b0, b1)) = (line(a)?, line(b)?);
+    for id in [a, b] {
+        run_to(c, m, id, None, P2(f64::MAX.sqrt(), 0.0)).map(|_| ()).or_else(|e| if e.contains("upright") { Err(e) } else { Ok(()) })?;
+    }
+    let hit = geom::line_intersection(a0, a1, b0, b1).ok_or_else(|| bad(c, "the runs are parallel: they never meet"))?;
+    let to = [(a, run_to(c, m, a, keep.first().copied(), hit)?), (b, run_to(c, m, b, keep.get(1).copied(), hit)?)];
+    for (id, (end, at)) in to {
+        crate::run_props::put_end(s.model_mut(), id, end, at);
+    }
+    fitted(c, s, p, &[a, b], json!({"corner": [hit.0, hit.1]}))
 }
 
 fn split(s: &mut Session, p: &Value) -> R {
@@ -28732,9 +29091,23 @@ fn trim_extend(s: &mut Session, p: &Value) -> R {
     if keep.len() != ids.len() {
         return Err(bad(c, format!("`keep` gives a point on each line to keep: {} for {} lines", keep.len(), ids.len())));
     }
-    let mut done = Vec::new();
+    let (mut done, mut runs) = (Vec::new(), Vec::new());
     for (&id, &k) in ids.iter().zip(&keep) {
-        let Some(Element::DetailLine(l)) = m.elements.get(id) else { return Err(bad(c, format!("{id} is not a detail line"))) };
+        if let Some(r) = m.elements.get(id).and_then(Element::run) {
+            // A detail line is drawn over the run only in a plan of its level.
+            if let Some(Element::DetailLine(b)) = m.elements.get(boundary)
+                && m.plan_level(b.view).is_none_or(|plan| m.guid(plan) != r.level)
+            {
+                return Err(bad(c, format!("detail line {boundary} isn't in a plan of {id}'s level")));
+            }
+            let hit = crate::draw::meet(&crate::curves::Curve::line(r.start, r.end), &edge, k);
+            let hit = hit.ok_or_else(|| bad(c, format!("{id} never meets {boundary}")))?;
+            runs.push((id, run_to(c, m, id, Some(k), hit)?));
+            continue;
+        }
+        let Some(Element::DetailLine(l)) = m.elements.get(id) else {
+            return Err(bad(c, format!("{id} is not a detail line, nor a run (a duct, a pipe, a cable tray, a beam, …)")));
+        };
         if !drawn_in_view(m, l, boundary) {
             return Err(bad(
                 c,
@@ -28750,7 +29123,11 @@ fn trim_extend(s: &mut Session, p: &Value) -> R {
     for (id, l) in done {
         m.elements.insert(id, Element::DetailLine(l));
     }
-    Ok(json!({"ids": ids}))
+    let moved: Vec<Id> = runs.iter().map(|r| r.0).collect();
+    for (id, (end, at)) in runs {
+        crate::run_props::put_end(m, id, end, at);
+    }
+    fitted(c, s, p, &moved, json!({"ids": ids}))
 }
 
 /// The doors and windows of straight wall `id` as they are once it is `before` becomes `after` (cut back at an end): each

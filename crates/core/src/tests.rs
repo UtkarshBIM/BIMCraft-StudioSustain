@@ -3447,6 +3447,7 @@ fn hostile_params_never_panic_or_break_the_model() {
     let _ = base.execute("place", &json!({"sheet": "A101", "view": "Level 1"}));
     let exports = temp("sweep-exports");
     targeted.extend(crate::export_tests::sweep_payloads(&exports));
+    targeted.extend(crate::fittings_tests::sweep_payloads(&mut base, &exports));
     targeted.extend(crate::survey_tests::sweep_payloads(&exports));
     // A clipboard of everything the base has, pasted every way (`clipboard_tests::sweep_payloads`).
     targeted.extend(crate::clipboard_tests::sweep_payloads(&mut base));

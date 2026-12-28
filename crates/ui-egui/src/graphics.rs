@@ -524,6 +524,25 @@ impl BimApp {
                         run = Some(json!({"name": fresh, "categories": ["wall"]}));
                         picked = Some(fresh);
                     }
+                    // A filter for one system, in one pick: its pipes, ducts, conduits and trays, and what is joined to them.
+                    let c = ComboBox::from_id_salt("view-filter-systems").selected_text(t("New by System Type")).width(150.0).show_ui(
+                        ui,
+                        |ui| {
+                            let systems = bimcraft_core::fittings::systems(&model);
+                            if systems.is_empty() {
+                                ui.label(t("No pipe, duct or tray has a system yet: give them a System Type in Properties"));
+                            }
+                            for system in systems {
+                                if ui.selectable_label(false, &system).clicked() {
+                                    let rules = json!([{"field": "System", "op": "equals", "value": system}]);
+                                    let categories = ["duct", "pipe", "conduit", "cabletray", "component"];
+                                    run = Some(json!({"name": system, "categories": categories, "rules": rules}));
+                                    picked = Some(system);
+                                }
+                            }
+                        },
+                    );
+                    c.response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, t("New by System Type")));
                     if ui.add_enabled(model.view_filters.contains_key(&d.picked), Button::new(t("Delete"))).clicked() {
                         run = Some(json!({"name": d.picked, "delete": true}));
                         picked = model.view_filters.keys().find(|n| **n != d.picked).cloned().or_else(|| Some(String::new()));

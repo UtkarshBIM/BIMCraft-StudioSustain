@@ -238,6 +238,7 @@ pub mod mesh_in;
 #[cfg(test)]
 mod mesh_in_tests;
 pub mod model;
+pub mod monitor;
 pub mod morph;
 #[cfg(test)]
 mod morph_tests;

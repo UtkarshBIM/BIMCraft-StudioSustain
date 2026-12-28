@@ -197,7 +197,9 @@ and a lighting plan the outlets. A door's or a window's family is placed in a wa
 (`graphics::COMPONENT`) is no row but still a name, for every one of them: `drawn` and `styles::known` accept it, `Graphics::hides` takes
 a family category as hidden when it is, and `Look::with` lays a category's own override over the one `component` says (hidden if
 either is), as `styles::inherited` lays an object style over it, so a project from before (a view, a template or Object Styles that
-names `component`) opens and draws as it did. A view filter and a schedule still name `component`; both pick every family component.
+names `component`) opens and draws as it did. A view filter and a schedule still name `component`; both pick every family component. A filter by system
+is the rule System equals its name on ducts, pipes, conduits, cable trays and components: the Filters dialog's New by System Type
+makes one in a pick, and offers the project's systems as the rule's value.
 The desktop splits `component` into its rows in a dialog's draft (`Graphics::split_component`), so the rows show what the view does and a
 click shows one again. A new `family::Category` is a compile error in `component_category` until it has its row; the key is the name it
 goes by in a file (a test compares them), and a new one goes in `MODEL` and `COMPONENTS`, and a name in the desktop's `lang::category`.
@@ -891,7 +893,7 @@ goes from the plan's own level at the height it was (`view_range::rebased`). A t
 (`view_range::relative`).
 
 What a plan draws of an element follows where its heights stand in the range (`PlanRange::zone`, `Zone`): over the cut plane and
-under the top, only doors, windows, casework and generic models (`shown_over_cut`), and the dashed overhead lines of roofs, runs and
+under the top, only doors, windows, casework, generic models and runs' fittings (`shown_over_cut`; the fittings dashed), and the dashed overhead lines of roofs, runs and
 bars; a door or a window all over the cut in a wall the plane cuts is drawn by its jambs and a line between them, the wall not opened
 (`render::opening_over`). What the plane passes through is cut. What lies under it with its top at or over the bottom is seen in
 projection (a floor whose top touches the bottom too). What lies under the bottom with its top over the view depth is the underlay:

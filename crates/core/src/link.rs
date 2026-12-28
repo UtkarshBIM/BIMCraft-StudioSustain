@@ -358,6 +358,8 @@ fn bring(to: &mut Model, l: &crate::model::Link, from: &Model) -> Result<BTreeMa
     for id in &all {
         let Some(Element::Level(lv)) = other.elements.get_mut(*id) else { continue };
         lv.elevation += dz;
+        // What it watches is its own project's.
+        lv.monitors = None;
         let here = to.levels().into_iter().find(|(_, t)| (t.elevation - lv.elevation).abs() < SAME_LEVEL);
         match here {
             Some((_, t)) => {

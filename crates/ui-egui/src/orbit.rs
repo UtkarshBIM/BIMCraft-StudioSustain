@@ -2733,7 +2733,7 @@ impl BimApp {
             .and_then(|at| pick(&o.picker, at))
             .map(|h| h.id)
             .filter(|id| !attaching || attach_target(&model, *id))
-            .filter(|id| !trimming || model.wall(*id).is_some())
+            .filter(|id| !trimming || model.wall(*id).is_some() || model.elements.get(*id).is_some_and(|e| e.run().is_some()))
             .filter(|id| !splitting || split_target(&model, *id))
             .filter(|id| !aligning || !bimcraft_core::align::lines(&model, *id).is_empty())
             .filter(|id| !offsetting || offset_target(&model, *id))
@@ -3438,8 +3438,10 @@ impl BimApp {
             },
             Some(_) if dimming || measuring || specifying || pasting => {}
             Some(Some(id)) if attaching && attach_target(&model, id) => self.attach_to(id),
-            Some(Some(id)) if trimming && model.wall(id).is_some() => {
-                let on = trim_at.map_or_else(|| model.wall(id).map_or(P2(0.0, 0.0), |w| (w.start + w.end) * 0.5), |q| P2(q[0], q[1]));
+            Some(Some(id)) if trimming && (model.wall(id).is_some() || model.elements.get(id).is_some_and(|e| e.run().is_some())) => {
+                let ends = model.wall(id).map(|w| (w.start, w.end));
+                let ends = ends.or_else(|| model.elements.get(id).and_then(Element::run).map(|r| (r.start, r.end)));
+                let on = trim_at.map_or_else(|| ends.map_or(P2(0.0, 0.0), |(a, b)| (a + b) * 0.5), |q| P2(q[0], q[1]));
                 self.trim_click(Some(id), on);
             }
             Some(_) if trimming => {}

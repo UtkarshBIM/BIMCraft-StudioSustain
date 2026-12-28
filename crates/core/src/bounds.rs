@@ -333,6 +333,7 @@ mod tests {
                                 justify,
                                 join: true,
                                 system: String::new(),
+                                angle: 0.0,
                                 params: Default::default(),
                             }),
                         );

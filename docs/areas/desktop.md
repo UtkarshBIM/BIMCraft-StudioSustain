@@ -1325,3 +1325,11 @@ whose file is gone marked "(not found)", and Add… (at the end), Remove (the en
 File > Save As is a submenu, as Revit's: **Project…** (Ctrl+Shift+S, as before) and **Template…**, which asks for a `.bimt` and
 lists it. A `.bimt` typed in the project's dialog saves a template the same way, and what waited on the save (closing, New)
 waits on, the project still being unsaved.
+
+## Copy/Monitor
+
+Collaborate > Copy/Monitor (`copy_monitor.rs`; the core's `monitor.rs` and `copy_monitor` command) is Revit's, for levels: a linked
+model's levels are copied into the project, or matched with its own, and each watches its level from then on (`Level::monitors`: the
+link, the level's GUID in the linked file, the offset and the name last seen). Reloading the link opens it when a level moved, was
+renamed or is gone: Update Level moves this project's (with what stands on it), Keep Difference makes the difference its offset, Stop
+Monitoring ends it. Deleting the link ends it too.

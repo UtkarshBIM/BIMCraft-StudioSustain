@@ -5209,7 +5209,17 @@ pub(crate) fn plan_raw(
                 }
                 // Its forms the plan's Visibility Settings leave out (F8) aren't drawn, nor hide what is under them.
                 pieces.retain(|p| plan_draws(p, d.detail, range.cut));
+                let from = d.prims.len();
                 component(&mut d, m, &pieces, look.no_fill(id, false));
+                // A run's fitting over the cut plane is overhead with its run: dashed, as the run is.
+                if bottom > range.cut && crate::view_range::of_runs(crate::graphics::category_of(m, e)) {
+                    let dashes = d.dash(&DASHED);
+                    for p in d.prims.iter_mut().skip(from) {
+                        if let Prim::Line { dash, .. } = p {
+                            dash.clone_from(&dashes);
+                        }
+                    }
+                }
             }
         }
         // Its symbols are annotation of its level: in that level's plan and ceiling plan, whatever height its forms reach, at

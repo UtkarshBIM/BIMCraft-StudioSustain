@@ -845,8 +845,14 @@ places them:
 - an **elbow** where two ends meet and turn (1° to 150°); a round one turns on one and a half diameters, a rectangular one on
   its width in the plane it turns in, less where a run is too short for it (a fitting takes at most 45% of a run, so there is
   room for one at its other end); where the sizes differ it is a reducing elbow;
-- a **transition** (a reducer) where they go straight on in two sizes, its sides tapering at 15°, at least 100 mm long;
+- a **transition** (a reducer) where they go straight on in two sizes, its sides tapering at 15°, at least 100 mm long (steeper,
+  up to 30°, where the runs are short). `taper` says which side stays flat (`center`, `left`, `right`, `top`, `bottom`, or two as
+  `top-left`, seen along the way the runs are drawn): the run past it moves over to meet it, and its `ends` in the reply say
+  where the next one goes on from. Two drawn with one side flush already get that taper by themselves;
 - a **tee** where an end meets another run along its length, within its section: the other run is split there;
+- a **tap** (`fittings/tap.rs`) where a smaller duct ends on a bigger one's side: a shoe branch on that side alone, from the
+  main's face out, the main left whole; one through a bigger duct gets a tap on each side. `branch` asks for it (`tap`) or for a
+  tee (`tee`); `auto`, the default, is a tap where it fits. A main drawn past branches already there gets theirs;
 - a **cross** where a run passes through another along both their lengths at one height (their centre lines within half
   the smaller section): both are split there; a run crossing several gets one at each, and one passing over or under
   another gets none. A duct's cross is a junction, as IFC has no cross of a duct.
@@ -864,7 +870,19 @@ A fitting follows its runs, as Revit's do (`fittings::follow`, after every comma
 changed (resized, raised, moved whole, its other end dragged) is made again from where its runs are now, sized from them and
 cut back to it, the same element (its id and GUID kept); one a run's end was dragged off is taken away, the runs still on it
 going on to its joint. One that can't be made again (the runs too short now) stays as it was. A fitting the command itself
-changed or removed is left as the command left it.
+changed or removed is left as the command left it. A fitting moved or offset takes its runs with it (`fittings/follow.rs`): along
+its line a run is stretched, square to it the whole run moves, and so on to the fitting at its other end; what is pinned stays.
+A tap goes with its main and its branch.
+
+Ends meet though they aren't at one point: level ones, one over the other by less than half their depth (ducts of two depths hung
+by their tops), are brought to one height, the run drawn last moving. A run of no system takes the one of what it is joined to;
+a fitting, a terminal or equipment has the `system` of the runs at its connectors (worked out, `fittings::systems_at`), which
+schedules and view filters read as System. Plans draw a run's fittings, accessories and terminals over the cut plane too, dashed
+as the runs are.
+
+An upright rectangular run is turned about its line by its `angle` (Rotation in Properties), which `rotate` turns.
+Trim/Extend (`corner`, `trim_extend`) takes runs: two to their corner, or one to a line, a wall, a grid or another run, with the
+fitting they get there.
 
 ### Run properties
 
@@ -891,4 +909,7 @@ each end: ducts' Rectangular Elbow 90 and 45, Tee, Cross, Transition and End Cap
 Elbow 90, Tee, Cross, Reducer, Coupling and Cap and the Gate Valve; cable trays' Horizontal Elbow 90, Tee and Cross (the
 Electrical tab's Cable Tray Fitting, TF). Placed with `component` and `on_run: true` (the desktop always), one clicked on its
 kind of run goes on its centre line, at its height, turned along it, and of its size: the family's type whose sizing
-parameters (those its connector's size and height name) are the run's, made when it has none.
+parameters (those its connector's size and height name) are the run's, made when it has none. Then it is joined
+(`fittings/join.rs`): one the run goes through cuts it, a part to each side (past a transition the duct goes on in the
+smaller size); an elbow or a cap goes to the run's nearest end, turned to face it, or to the corner of two; runs that end facing
+its other connectors are brought to them. `fittings` with a placed fitting's id (Join to Runs, its right click) does it later.
