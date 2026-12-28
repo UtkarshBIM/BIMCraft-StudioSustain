@@ -11,11 +11,11 @@ msgstr "INDICADA"
 msgid "Address"
 msgstr "Endereço"
 
-#: crates/core/src/fixtures.rs:595
+#: crates/core/src/fixtures.rs:592
 msgid "Air Handling Unit"
 msgstr ""
 
-#: crates/core/src/fixtures.rs:472
+#: crates/core/src/fixtures.rs:469
 msgid "Air Terminal"
 msgstr "Captor"
 
@@ -58,15 +58,15 @@ msgstr "Tijolo"
 msgid "Brick 225 x 75"
 msgstr "Tijolo 225 x 75"
 
-#: crates/core/src/fixtures.rs:990
+#: crates/core/src/fixtures.rs:1007
 msgid "Cable Tray Cross"
 msgstr ""
 
-#: crates/core/src/fixtures.rs:968
+#: crates/core/src/fixtures.rs:985
 msgid "Cable Tray Horizontal Elbow 90"
 msgstr ""
 
-#: crates/core/src/fixtures.rs:979
+#: crates/core/src/fixtures.rs:996
 msgid "Cable Tray Tee"
 msgstr ""
 
@@ -74,7 +74,7 @@ msgstr ""
 msgid "Camera"
 msgstr "Câmera"
 
-#: crates/core/src/fixtures.rs:316
+#: crates/core/src/fixtures.rs:313
 msgid "Cap"
 msgstr ""
 
@@ -87,7 +87,7 @@ msgstr "Janela de abrir"
 msgid "Category"
 msgstr ""
 
-#: crates/core/src/fixtures.rs:381
+#: crates/core/src/fixtures.rs:378
 msgid "Ceiling Luminaire"
 msgstr "Luminária de teto"
 
@@ -117,13 +117,13 @@ msgstr "Cadeira"
 msgid "Checked by"
 msgstr "Conferido por"
 
-#: crates/core/src/fixtures.rs:620
-#: crates/core/src/fixtures.rs:672
+#: crates/core/src/fixtures.rs:617
+#: crates/core/src/fixtures.rs:669
 msgid "Chilled Water Return"
 msgstr ""
 
-#: crates/core/src/fixtures.rs:618
-#: crates/core/src/fixtures.rs:670
+#: crates/core/src/fixtures.rs:615
+#: crates/core/src/fixtures.rs:667
 msgid "Chilled Water Supply"
 msgstr ""
 
@@ -155,9 +155,9 @@ msgstr "Concreto"
 msgid "Concrete block"
 msgstr "Bloco de concreto"
 
-#: crates/core/src/fixtures.rs:622
-#: crates/core/src/fixtures.rs:648
-#: crates/core/src/fixtures.rs:674
+#: crates/core/src/fixtures.rs:619
+#: crates/core/src/fixtures.rs:645
+#: crates/core/src/fixtures.rs:671
 msgid "Condensate"
 msgstr ""
 
@@ -182,7 +182,7 @@ msgstr "Copiar para a área de transferência"
 msgid "Count"
 msgstr "Contagem"
 
-#: crates/core/src/fixtures.rs:305
+#: crates/core/src/fixtures.rs:302
 msgid "Coupling"
 msgstr ""
 
@@ -215,7 +215,7 @@ msgstr "Tracejado"
 msgid "Dash Dot"
 msgstr "Traço e ponto"
 
-#: crates/core/src/fixtures.rs:724
+#: crates/core/src/fixtures.rs:721
 msgid "Data Outlet"
 msgstr "Ponto de dados"
 
@@ -238,7 +238,7 @@ msgstr "Dependente"
 msgid "Depth"
 msgstr "Profundidade"
 
-#: crates/core/src/fixtures.rs:789
+#: crates/core/src/fixtures.rs:786
 msgid "Depth 2"
 msgstr ""
 
@@ -272,12 +272,12 @@ msgstr "Diagonal para cima"
 msgid "Diameter"
 msgstr "Diâmetro"
 
-#: crates/core/src/fixtures.rs:285
-#: crates/core/src/fixtures.rs:789
+#: crates/core/src/fixtures.rs:283
+#: crates/core/src/fixtures.rs:786
 msgid "Diameter 2"
 msgstr ""
 
-#: crates/core/src/fixtures.rs:360
+#: crates/core/src/fixtures.rs:357
 msgid "Distribution Board"
 msgstr "Quadro de distribuição"
 
@@ -310,15 +310,15 @@ msgstr "De abrir, duas folhas"
 msgid "Drawn by"
 msgstr "Desenhista"
 
-#: crates/core/src/fixtures.rs:681
+#: crates/core/src/fixtures.rs:678
 msgid "Duct Height"
 msgstr ""
 
-#: crates/core/src/fixtures.rs:681
+#: crates/core/src/fixtures.rs:678
 msgid "Duct Width"
 msgstr ""
 
-#: crates/core/src/fixtures.rs:485
+#: crates/core/src/fixtures.rs:482
 msgid "Earthing Electrode"
 msgstr "Haste de aterramento"
 
@@ -369,7 +369,7 @@ msgstr "Tecido"
 msgid "Family"
 msgstr "Família"
 
-#: crates/core/src/fixtures.rs:658
+#: crates/core/src/fixtures.rs:655
 msgid "Fan Coil Unit"
 msgstr ""
 
@@ -425,7 +425,7 @@ msgstr "Tipo de estrutura de madeira"
 msgid "Function"
 msgstr ""
 
-#: crates/core/src/fixtures.rs:327
+#: crates/core/src/fixtures.rs:324
 msgid "Gate Valve"
 msgstr "Registro de gaveta"
 
@@ -542,15 +542,15 @@ msgstr "Marca do elemento"
 msgid "Host Type"
 msgstr "Tipo do hospedeiro"
 
-#: crates/core/src/fixtures.rs:683
+#: crates/core/src/fixtures.rs:680
 msgid "Inline Duct Fan"
 msgstr ""
 
-#: crates/core/src/fixtures.rs:495
+#: crates/core/src/fixtures.rs:492
 msgid "Inspection Box"
 msgstr "Caixa de inspeção"
 
-#: crates/core/src/import.rs:2152
+#: crates/core/src/import.rs:2155
 msgid "Insulation"
 msgstr "Isolamento"
 
@@ -593,7 +593,7 @@ msgstr "Nível"
 msgid "Level Schedule"
 msgstr "Tabela de níveis"
 
-#: crates/core/src/fixtures.rs:351
+#: crates/core/src/fixtures.rs:348
 msgid "Load"
 msgstr "Carga"
 
@@ -659,7 +659,7 @@ msgstr "Resumo de materiais"
 msgid "Medium Lines"
 msgstr "Linhas médias"
 
-#: crates/core/src/import.rs:2155
+#: crates/core/src/import.rs:2158
 msgid "Membrane"
 msgstr "Manta impermeável"
 
@@ -672,9 +672,9 @@ msgstr "Manta impermeável"
 msgid "Metal"
 msgstr "Metal"
 
-#: crates/core/src/fixtures.rs:349
-#: crates/core/src/fixtures.rs:534
-#: crates/core/src/fixtures.rs:588
+#: crates/core/src/fixtures.rs:346
+#: crates/core/src/fixtures.rs:531
+#: crates/core/src/fixtures.rs:585
 msgid "Mounting Height"
 msgstr "Altura de instalação"
 
@@ -686,7 +686,7 @@ msgstr "NÃO DELIMITADO"
 msgid "Name"
 msgstr "Nome"
 
-#: crates/core/src/fixtures.rs:534
+#: crates/core/src/fixtures.rs:531
 msgid "Neck Size"
 msgstr ""
 
@@ -736,7 +736,7 @@ msgstr "Operação"
 msgid "Organization"
 msgstr "Organização"
 
-#: crates/core/src/fixtures.rs:419
+#: crates/core/src/fixtures.rs:416
 msgid "Outlet"
 msgstr "Tomada"
 
@@ -762,7 +762,7 @@ msgstr "Quadro"
 msgid "Paste"
 msgstr "Colar"
 
-#: crates/core/src/fixtures.rs:745
+#: crates/core/src/fixtures.rs:742
 msgid "Patch Panel"
 msgstr "Patch panel"
 
@@ -795,8 +795,8 @@ msgstr ""
 msgid "Plan Area"
 msgstr "Área em planta"
 
-#: crates/core/src/fixtures.rs:350
-#: crates/core/src/fixtures.rs:589
+#: crates/core/src/fixtures.rs:347
+#: crates/core/src/fixtures.rs:586
 msgid "Plaster"
 msgstr "Reboco"
 
@@ -846,44 +846,44 @@ msgstr "Taxa de armadura"
 msgid "Rebar Weight"
 msgstr "Peso da armadura"
 
-#: crates/core/src/fixtures.rs:396
+#: crates/core/src/fixtures.rs:393
 msgid "Recessed Luminaire"
 msgstr "Luminária embutida"
 
-#: crates/core/src/fixtures.rs:845
+#: crates/core/src/fixtures.rs:852
 msgid "Rectangular Cross"
 msgstr ""
 
-#: crates/core/src/fixtures.rs:821
+#: crates/core/src/fixtures.rs:828
 msgid "Rectangular Elbow 45"
 msgstr ""
 
-#: crates/core/src/fixtures.rs:808
+#: crates/core/src/fixtures.rs:815
 msgid "Rectangular Elbow 90"
 msgstr ""
 
-#: crates/core/src/fixtures.rs:889
+#: crates/core/src/fixtures.rs:896
 msgid "Rectangular End Cap"
 msgstr ""
 
-#: crates/core/src/fixtures.rs:833
+#: crates/core/src/fixtures.rs:840
 msgid "Rectangular Tee"
 msgstr ""
 
-#: crates/core/src/fixtures.rs:864
+#: crates/core/src/fixtures.rs:871
 msgid "Rectangular Transition"
 msgstr ""
 
-#: crates/core/src/fixtures.rs:282
+#: crates/core/src/fixtures.rs:281
 msgid "Reducer"
 msgstr ""
 
-#: crates/core/src/fixtures.rs:616
-#: crates/core/src/fixtures.rs:668
+#: crates/core/src/fixtures.rs:613
+#: crates/core/src/fixtures.rs:665
 msgid "Return Air"
 msgstr ""
 
-#: crates/core/src/fixtures.rs:560
+#: crates/core/src/fixtures.rs:557
 msgid "Return Grille"
 msgstr ""
 
@@ -930,15 +930,15 @@ msgstr "Número do ambiente"
 msgid "Room Schedule"
 msgstr "Tabela de ambientes"
 
-#: crates/core/src/fixtures.rs:909
+#: crates/core/src/fixtures.rs:916
 msgid "Round Elbow 90"
 msgstr ""
 
-#: crates/core/src/fixtures.rs:936
+#: crates/core/src/fixtures.rs:943
 msgid "Round Reducer"
 msgstr ""
 
-#: crates/core/src/fixtures.rs:920
+#: crates/core/src/fixtures.rs:927
 msgid "Round Tee"
 msgstr ""
 
@@ -1103,7 +1103,7 @@ msgstr "Espaço"
 msgid "Spare"
 msgstr "Reserva"
 
-#: crates/core/src/fixtures.rs:543
+#: crates/core/src/fixtures.rs:540
 msgid "Square Ceiling Diffuser"
 msgstr ""
 
@@ -1119,8 +1119,8 @@ msgstr "Resumo do aço"
 msgid "Stock Length"
 msgstr "Comprimento comercial"
 
-#: crates/core/src/fixtures.rs:614
-#: crates/core/src/fixtures.rs:666
+#: crates/core/src/fixtures.rs:611
+#: crates/core/src/fixtures.rs:663
 msgid "Supply Air"
 msgstr ""
 
@@ -1128,7 +1128,7 @@ msgstr ""
 msgid "Swing"
 msgstr "De abrir"
 
-#: crates/core/src/fixtures.rs:446
+#: crates/core/src/fixtures.rs:443
 msgid "Switch"
 msgstr "Interruptor"
 
@@ -1149,7 +1149,7 @@ msgstr "Espessura"
 msgid "Thin Lines"
 msgstr "Linhas finas"
 
-#: crates/core/src/fixtures.rs:432
+#: crates/core/src/fixtures.rs:429
 msgid "Three-Phase Outlet"
 msgstr "Tomada trifásica"
 
@@ -1218,7 +1218,7 @@ msgstr "VA"
 msgid "Vertical"
 msgstr "Vertical"
 
-#: crates/core/src/fixtures.rs:734
+#: crates/core/src/fixtures.rs:731
 msgid "Voice Outlet"
 msgstr "Ponto de voz"
 
@@ -1248,7 +1248,7 @@ msgstr "Parede"
 msgid "Wall Schedule"
 msgstr "Tabela de paredes"
 
-#: crates/core/src/fixtures.rs:630
+#: crates/core/src/fixtures.rs:627
 msgid "Wall Split Unit"
 msgstr ""
 
@@ -1289,7 +1289,7 @@ msgstr "Linhas grossas"
 msgid "Width"
 msgstr "Largura"
 
-#: crates/core/src/fixtures.rs:789
+#: crates/core/src/fixtures.rs:786
 msgid "Width 2"
 msgstr ""
 

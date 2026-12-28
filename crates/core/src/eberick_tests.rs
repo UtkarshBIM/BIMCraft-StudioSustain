@@ -141,14 +141,15 @@ fn a_beam_shorter_than_its_section_is_a_beam_that_runs_along_its_extrusion() {
 }
 
 #[test]
-fn a_beam_extruded_straight_up_still_stands_and_is_left_out() {
+fn a_beam_extruded_straight_up_is_no_beam_and_comes_in_as_its_shape() {
     let mut f = F::new();
     let profile = f.add("IFCRECTANGLEPROFILEDEF(.AREA.,$,$,14.,40.)");
     let solid = f.add(&format!("IFCEXTRUDEDAREASOLID(#{profile},$,#{Z},300.)"));
     f.product("IFCBEAM", "V9", "$", (0.0, 0.0), solid, "$");
     let i = ifc(&f.finish(), "x").unwrap();
     assert!(beams(&i.model).is_empty());
-    assert!(i.skipped.iter().any(|s| s.contains("V9") && s.contains("one over the other")), "{:?}", i.skipped);
+    assert!(i.plain.iter().any(|s| s.contains("V9") && s.contains("one over the other")), "{:?} {:?}", i.plain, i.skipped);
+    assert_eq!(i.model.elements.values().filter(|e| e.category() == "component").count(), 1);
 }
 
 #[test]

@@ -250,7 +250,7 @@ fn an_ifc_with_a_window_past_its_walls_top_opens_with_it_and_saves_and_opens_aga
 }
 
 #[test]
-fn an_ifc_window_whose_sill_is_over_its_walls_top_is_left_out_naming_the_files_wall() {
+fn an_ifc_window_whose_sill_is_over_its_walls_top_comes_in_as_its_shape_naming_the_files_wall() {
     // The wall cut down to 20 mm in the file: the window's sill, 30, is over its top.
     let file = file_with_window(1100.0);
     let file: String = file
@@ -266,7 +266,8 @@ fn an_ifc_window_whose_sill_is_over_its_walls_top_is_left_out_naming_the_files_w
         .join("\n");
     let i = crate::import::ifc(file.as_bytes(), "x").unwrap();
     assert!(i.model.elements.values().all(|e| !matches!(e, Element::Window(_))), "{:?}", i.skipped);
-    let note = i.skipped.iter().find(|n| n.starts_with("IFCWINDOW")).unwrap();
+    assert!(i.model.elements.values().any(|e| matches!(e, Element::Component(_))), "its shape: {:?}", i.skipped);
+    let note = i.plain.iter().find(|n| n.starts_with("IFCWINDOW")).unwrap();
     assert!(note.contains("its wall IFCWALL #"), "names the file's wall, not BIMCraft's id for it: {note}");
     assert!(note.contains("sill 30") && note.contains("20 mm"), "says the sill and the wall's height: {note}");
     assert!(note.contains("nothing of it is in the wall") && !note.contains("Revit"), "says why, which isn't Revit's leave: {note}");

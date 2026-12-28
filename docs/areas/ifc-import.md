@@ -54,6 +54,24 @@ ceiling and roof it passes through. When its host is a roof (an `IfcRoof`, a roo
 reaches no higher or lower than that roof and its parts, because an exporter's opening often runs on past the roof it voids,
 and the shaft would take a hole out of the roof above it (a dormer's).
 
+## Nothing with a shape is left out
+
+A product BIMCraft has an element for, but can't make one of (a door that fits no wall, a beam standing upright, a railing with
+no axis, a stair of odd flights, a slab whose top isn't flat), comes in as a generic component of its IFC class in its own
+shape: its body's, else its parts' (a stair's flights). `Imported::plain` (`plain` in `open`'s reply) names each with why;
+`skipped` is only what isn't in the model at all.
+
+- `leave` notes each product refused; those with a body are read as components with the leftovers.
+- What would break a rule of `Model::check` is found before that, on a copy (`Model::element_errors`, then `Model::check` one
+  at a time), so its shape can stand in for it. A wall refused takes its doors and windows along, each as its shape; a wall
+  attached to a roof or floor refused is attached no more. The check at the end stays, for what comes after.
+- An opening in a wall that no door or window fills, or whose door came in as its shape, is a hole of the family Wall Opening
+  (a window with no forms): the rectangle round its body along the wall, cut to the wall's length. A recess that stops inside
+  the wall, and an opening partly across another, aren't cut, and `skipped` counts them.
+- Insert > Import IFC brings a family whose name the project has for another in apart, as `name 2` (`insert::family_apart`):
+  a type missing from the project's refused the whole file, and a type of the same name drew the element in the other's shape.
+- The component of a refused slab or wall isn't cut by its own openings.
+
 ## Shared shapes
 
 A body an `IfcMappedItem` maps (as Tekla writes every bolt and Revit a type's geometry) is read once in its

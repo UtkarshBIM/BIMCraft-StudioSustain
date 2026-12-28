@@ -712,6 +712,9 @@ fn import_note(file: &str, reply: &Value) -> String {
         };
         text += &tf(" Left out: {}{}.", &[&skipped.iter().take(3).copied().collect::<Vec<_>>().join("; "), &more]);
     }
+    if let Some(n) = reply["plain"].as_array().map(Vec::len).filter(|n| *n > 0) {
+        text += &tf(" {} came in as plain shapes.", &[&n.to_string()]);
+    }
     if let Some([x, y]) = reply["moved"].as_array().map(Vec::as_slice) {
         text += &tf(" Moved {}, {} mm to bring it near the origin.", &[&x.to_string(), &y.to_string()]);
     }

@@ -472,5 +472,5 @@ fn finish(mut cx: Import, schema: String) -> Result<Imported, String> {
         }
     }
     cx.tell();
-    Ok(Imported { model: cx.model, schema, skipped: cx.skipped, moved: None })
+    Ok(Imported { model: cx.model, schema, skipped: cx.skipped, plain: Vec::new(), moved: None })
 }

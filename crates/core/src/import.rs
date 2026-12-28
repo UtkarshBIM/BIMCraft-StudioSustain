@@ -103,6 +103,9 @@ pub struct Imported {
     pub model: Model,
     pub schema: String,
     pub skipped: Vec<String>,
+    /// What BIMCraft has an element for but not one it could make of it, and why: in as a generic component of its IFC class, in
+    /// its own shape.
+    pub plain: Vec<String>,
     pub moved: Option<P2>,
 }
 
@@ -2737,7 +2740,10 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
             None => (None, top - bottom),
         }
     };
+    // Each product left out and its line in `skipped`: what has a shape of its own comes in as that, below, and its line goes.
+    let refused: RefCell<Vec<(u64, usize)>> = RefCell::new(Vec::new());
     let leave = |skipped: &mut Vec<String>, seen: &mut HashSet<u64>, id: u64, why: &str| {
+        refused.borrow_mut().push((id, skipped.len()));
         match e(id).and_then(|x| r.unread(x)).filter(|_| why == NO_BODY) {
             Some(because) => skipped.push(format!("{}: {why}: {because}", who(id))),
             None => skipped.push(format!("{}: {why}", who(id))),
@@ -5042,7 +5048,98 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
         };
         ids.par_iter().copied().filter(|id| file.entities.get(id).is_some_and(shaped)).collect()
     };
+    // What breaks a rule as BIMCraft's own element (a door wider than its wall, a slab whose boundary crosses itself) is found
+    // here, while its shape can still come in in its place: on a copy, its references resolved. A wall takes its doors and
+    // windows along, which come in as their shapes too; what was attached to a roof or a floor is attached no more.
+    {
+        let mut trial = m.clone();
+        trial.adopt_materials();
+        trial.resolve();
+        // Their parameters' values, and the phases and options those name, are the project's further down, and checked there.
+        let valued: Vec<Id> = trial
+            .elements
+            .iter()
+            .filter(|(_, x)| !matches!(x, Element::Component(_)) && x.params().is_some_and(|p| !p.is_empty()))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in valued {
+            if let Some(params) = trial.elements.get_mut(id).and_then(Element::params_mut) {
+                params.clear();
+            }
+        }
+        trial.sync_library();
+        let product_of: HashMap<Id, u64> = elements_from
+            .iter()
+            .filter(|(p, made)| made.len() == 1 && e(**p).is_some_and(|x| !NOT_GENERIC.contains(&x.name.as_str())))
+            .flat_map(|(p, made)| made.iter().map(move |id| (*id, *p)))
+            .filter(|(id, _)| !matches!(m.elements.get(id), Some(Element::Component(_))))
+            .collect();
+        let mut openings_of: HashMap<Guid, Vec<Id>> = HashMap::new();
+        for (k, x) in trial.elements.iter() {
+            if let Element::Door(o) | Element::Window(o) = x {
+                openings_of.entry(o.host).or_default().push(*k);
+            }
+        }
+        let mut turn = |trial: &mut Model, id: Id, error: &str| {
+            let gone = trial.guid(id);
+            let bears = matches!(trial.elements.get(id), Some(Element::Roof(_) | Element::Floor(_)));
+            let mut lines = vec![(id, broken_rule(trial, &from, id, error))];
+            let held = openings_of.get(&gone).into_iter().flatten().filter(|h| trial.elements.get(**h).is_some());
+            lines.extend(held.map(|h| (*h, "its wall was left out".to_string())));
+            for (id, why) in lines {
+                trial.elements.remove(id);
+                let Some(product) = product_of.get(&id) else { continue };
+                m.elements.remove(id);
+                elements_from.remove(product);
+                origin.remove(product);
+                leave(&mut skipped, &mut seen, *product, &why);
+            }
+            if bears {
+                for (model, at) in [(&mut *trial, gone), (&mut m, Guid::of_id(id))] {
+                    let on = |x: &Element| matches!(x, Element::Wall(w) if w.attach_top == Some(at) || w.attach_base == Some(at));
+                    let walls: Vec<Id> = model.elements.iter().filter(|(_, x)| on(x)).map(|(id, _)| *id).collect();
+                    for wall in walls {
+                        if let Some(Element::Wall(w)) = model.elements.get_mut(wall) {
+                            w.attach_top = w.attach_top.filter(|g| *g != at);
+                            w.attach_base = w.attach_base.filter(|g| *g != at);
+                        }
+                    }
+                }
+            }
+        };
+        for (id, error) in trial.element_errors() {
+            if trial.elements.get(id).is_some() && culprit(&error) == Some(id) {
+                turn(&mut trial, id, &error);
+            }
+        }
+        // Then what is wrong between them, one at a time.
+        for _ in 0..=trial.elements.len() {
+            let Err(error) = trial.check() else { break };
+            let Some(id) = culprit(&error).filter(|id| trial.elements.get(*id).is_some()) else { break };
+            turn(&mut trial, id, &error);
+        }
+    }
     let (mut made, mut placed, mut bodied) = (BTreeMap::new(), Vec::new(), HashSet::new());
+    // What was left out above comes in as its own shape, by its own body, else by its parts' (a stair's flights, a railing's
+    // rails); each product read here, once.
+    let mut shape_of: HashSet<u64> = HashSet::new();
+    let left_out: Vec<u64> = refused.borrow().iter().map(|(id, _)| *id).collect();
+    for id in left_out {
+        let mut todo = vec![id];
+        while let Some(at) = todo.pop() {
+            if shape_of.contains(&at) || elements_from.contains_key(&at) {
+                continue;
+            }
+            let Some(x) = e(at) else { continue };
+            shape_of.insert(at);
+            let class = candidate(x).then(|| remember(at, x)).flatten();
+            if class.is_some() && component(at, x, Category::Generic, class, &of_file, &mut made, &mut placed, &mut skipped, &mut seen) {
+                bodied.insert(at);
+            } else {
+                todo.extend(l.parts.get(&at).into_iter().flatten());
+            }
+        }
+    }
     for whole in [false, true] {
         // Once the parts are read: the assemblies with a part, or a part of a part, that has a body or came in above.
         let held = if whole { wholes_of(&mut bodied.iter().chain(elements_from.keys()).copied()) } else { HashSet::new() };
@@ -5058,6 +5155,26 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
         }
     }
     settle(made, placed, &mut m, &mut skipped, &mut seen, &mut from, &mut origin, &mut elements_from);
+    // The line of each that came in so moves to `plain`; one left out twice is said once.
+    // (A stair's railing came in with the stair, by the railing's own parts: each whole up from what came is said to have.)
+    let shapes: Vec<u64> = shape_of.iter().copied().filter(|at| elements_from.contains_key(at)).collect();
+    let mut came = wholes_of(&mut shapes.iter().copied());
+    came.extend(shapes);
+    let (mut plain, mut told, mut moved_on) = (Vec::new(), HashSet::new(), HashSet::new());
+    for (id, line) in refused.borrow_mut().drain(..) {
+        let first = told.insert(id);
+        if came.contains(&id) && first {
+            plain.extend(skipped.get(line).cloned());
+        }
+        if came.contains(&id) || !first {
+            moved_on.insert(line);
+        }
+    }
+    let mut line = 0;
+    skipped.retain(|_| {
+        line += 1;
+        !moved_on.contains(&(line - 1))
+    });
 
     // The project's parameters: a mark for what a structural program has named (its name, where that is no one's type), and
     // a parameter for each single value in the property sets, the project's own as BIMCraft writes them and any other
@@ -5348,6 +5465,132 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
         ));
     }
 
+    // The openings in walls that no door or window fills: each a hole of the family Wall Opening, as wide and as high as its
+    // body is along the wall and up it, cut to the wall. So is one whose door or window came in as its shape alone.
+    let voids: Vec<(u64, Id, f64)> = {
+        let hung: HashSet<u64> = l
+            .fills
+            .iter()
+            .filter(|(filler, _)| {
+                let made = elements_from.get(filler).into_iter().flatten();
+                made.filter_map(|id| m.elements.get(id)).any(|x| matches!(x, Element::Door(_) | Element::Window(_)))
+            })
+            .map(|(_, opening)| *opening)
+            .collect();
+        named(&["IFCOPENINGELEMENT", "IFCOPENINGSTANDARDCASE"])
+            .into_iter()
+            .filter(|id| !hung.contains(id))
+            .filter_map(|id| {
+                let &(wall, _, _, base) = walls.get(l.host.get(&id)?)?;
+                m.wall(wall).map(|_| (id, wall, base))
+            })
+            .collect()
+    };
+    // A component's parameter may not be one a family has, so a project whose components have a Width keeps that.
+    let sizes = [crate::family::WIDTH, crate::family::HEIGHT, crate::family::SILL];
+    let taken = sizes.iter().any(|n| m.parameters.get(*n).is_some_and(|p| p.categories.iter().any(|c| c == "component")));
+    if taken && !voids.is_empty() {
+        skipped.push(format!(
+            "{} openings in walls: the project's components have a parameter `Width`, `Height` or `Sill Height`, which the family \
+             of a wall's openings has",
+            voids.len()
+        ));
+    } else if !voids.is_empty() {
+        let hosts: HashSet<Id> = voids.iter().map(|v| v.1).collect();
+        let mut held: HashMap<Id, Vec<[f64; 4]>> = HashMap::new();
+        for x in m.elements.values() {
+            if let Element::Door(o) | Element::Window(o) = x
+                && let Some(host) = o.host.pending().filter(|h| hosts.contains(h))
+                && let Ok(t) = m.opening_dims(x)
+            {
+                let half = t.width / 2.0;
+                held.entry(host).or_default().push([o.offset - half, o.offset + half, o.sill, o.sill + t.height]);
+            }
+        }
+        let family = (1..)
+            .map(|n| if n == 1 { crate::family::WALL_OPENING.to_string() } else { format!("{} ({n})", crate::family::WALL_OPENING) })
+            .find(|n| !m.families.contains_key(n))
+            .unwrap_or_default();
+        let mut types: BTreeMap<String, BTreeMap<String, serde_json::Value>> = BTreeMap::new();
+        let (mut shallow, mut across, mut past) = (0, 0, 0);
+        for (id, wall, base) in voids {
+            budget.check()?;
+            let (Some(o), Some(w)) = (e(id), m.wall(wall)) else { continue };
+            let faces = r.body(o);
+            let axis = Axis::of(w);
+            let on: Vec<(f64, f64)> = faces.iter().flatten().map(|p| axis.project(r.flat(*p))).collect();
+            let (Some((s0, s1)), Some((d0, d1)), Some((z0, z1))) =
+                (span(on.iter().map(|p| p.0)), span(on.iter().map(|p| p.1)), span(faces.iter().flatten().map(|p| p[2])))
+            else {
+                continue;
+            };
+            let size = |x: f64| (x * 100.0).round() / 100.0;
+            let (s0, s1) = (s0.max(0.0), s1.min(axis.length()));
+            let sill = size((z0 - base).max(0.0));
+            let (width, height) = (((s1 - s0) * 100.0).floor() / 100.0, size(z1 - base - sill));
+            let low = [s0, (s0 + s1) / 2.0, s1].map(|s| walls::top_at(&m, w, s)).into_iter().fold(f64::INFINITY, f64::min) - base;
+            // One beside the wall, or a sliver of it, cuts nothing of it.
+            if width < 1.0 || height < 1.0 || sill > low - 1.0 {
+                continue;
+            }
+            // A recess that stops inside the wall is no hole through it.
+            let (middle, half) = (walls::centre(&m, w), m.thickness(w) / 2.0);
+            if d0 > middle - half + 1.0 || d1 < middle + half - 1.0 {
+                shallow += 1;
+                continue;
+            }
+            let there = held.entry(wall).or_default();
+            if there.iter().any(|t| s0 >= t[0] - 1.0 && s1 <= t[1] + 1.0 && sill >= t[2] - 1.0 && sill + height <= t[3] + 1.0) {
+                continue;
+            }
+            if there.iter().any(|t| s1 > t[0] && s0 < t[1] && sill + height > t[2] && sill < t[3]) {
+                across += 1;
+                continue;
+            }
+            let type_name = format!("{} x {}", num(width), num(height));
+            if !types.contains_key(&type_name) && types.len() >= crate::family::MAX_TYPES {
+                past += 1;
+                continue;
+            }
+            there.push([s0, s1, sill, sill + height]);
+            types
+                .entry(type_name.clone())
+                .or_insert_with(|| sizes.into_iter().map(String::from).zip([json!(width), json!(height), json!(sill)]).collect());
+            let oid = m.insert(Element::Window(Opening {
+                params: Default::default(),
+                family: Some(family.clone()),
+                type_name,
+                host: Guid::of_id(wall),
+                offset: (s0 + s1) / 2.0,
+                sill,
+                mark: marks[0].next(),
+                flip_facing: false,
+                flip_hand: false,
+                slanted: false,
+            }));
+            from.insert(oid, who(id));
+            origin.entry(id).or_insert(oid);
+        }
+        for (n, why) in [
+            (shallow, "they stop inside the wall, and BIMCraft cuts a wall right through"),
+            (across, "they lie across another opening of the wall"),
+            (past, "a family holds no more sizes"),
+        ] {
+            if n > 0 {
+                skipped.push(format!("{n} openings in walls: {why}"));
+            }
+        }
+        if !types.is_empty() {
+            let parameters = sizes.iter().zip([1000.0, 1000.0, 900.0]).map(|(n, v)| Parameter {
+                name: (*n).into(),
+                value: json!(v),
+                ..Parameter::default()
+            });
+            let opening = Family { category: Category::Window, parameters: parameters.collect(), types, ..Family::default() };
+            m.families.insert(family, opening);
+        }
+    }
+
     // The project's phases, and what it changed of its phase filters, overrides and design option sets, from the
     // property set on the project; then each element's phase and design option, from its own. What the project
     // can't have is left out with the rule, and the element stays.
@@ -5502,27 +5745,7 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
         }
     }
     let leave_out = |m: &mut Model, skipped: &mut Vec<String>, id: Id, error: &str| {
-        let why = error.split_once(": ").map_or(error, |(_, why)| why);
-        // A door or a window whose sill is at or over its wall's top (one only rising past the top comes in, as Revit lets
-        // it): said with the file's wall, not BIMCraft's id for it, and its height there.
-        let why = match m.elements.get(id) {
-            Some(e @ (Element::Door(o) | Element::Window(o))) if why.starts_with("sill ") && why.contains(" top ") => {
-                match (m.wall(o.host), m.opening_dims(e)) {
-                    (Some(w), Ok(t)) => {
-                        let along = [o.offset - t.width / 2.0, o.offset, o.offset + t.width / 2.0];
-                        let top = along.map(|s| crate::walls::top_at(m, w, s)).into_iter().fold(f64::INFINITY, f64::min);
-                        let wall = m.elements.id(o.host).and_then(|k| from.get(&k)).cloned().unwrap_or_default();
-                        format!(
-                            "sill {} is at or over the top of its wall {wall}, {} mm high there, so nothing of it is in the wall",
-                            num(o.sill),
-                            num(top - m.own_base(w))
-                        )
-                    }
-                    _ => why.to_string(),
-                }
-            }
-            _ => why.to_string(),
-        };
+        let why = broken_rule(m, &from, id, error);
         skipped.push(format!("{}: {why}", from.get(&id).cloned().unwrap_or_default()));
         let gone = m.guid(id);
         m.elements.remove(id);
@@ -5584,7 +5807,30 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
         }
     }
     let moved = (r.shift != P2(0.0, 0.0)).then_some(r.shift * -1.0);
-    Ok(Imported { model: m, schema: file.schema.clone(), skipped, moved })
+    Ok(Imported { model: m, schema: file.schema.clone(), skipped, plain, moved })
+}
+
+/// Why element `id` can't stay, as `Model::check` said it in `error`, without the element's own name: `from` names what each
+/// was made of.
+fn broken_rule(m: &Model, from: &HashMap<Id, String>, id: Id, error: &str) -> String {
+    let why = error.split_once(": ").map_or(error, |(_, why)| why);
+    // A door or a window whose sill is at or over its wall's top (one only rising past the top comes in, as Revit lets
+    // it): said with the file's wall, not BIMCraft's id for it, and its height there.
+    if let Some(e @ (Element::Door(o) | Element::Window(o))) = m.elements.get(id)
+        && why.starts_with("sill ")
+        && why.contains(" top ")
+        && let (Some(w), Ok(t)) = (m.wall(o.host), m.opening_dims(e))
+    {
+        let along = [o.offset - t.width / 2.0, o.offset, o.offset + t.width / 2.0];
+        let top = along.map(|s| walls::top_at(m, w, s)).into_iter().fold(f64::INFINITY, f64::min);
+        let wall = m.elements.id(o.host).and_then(|k| from.get(&k)).cloned().unwrap_or_default();
+        return format!(
+            "sill {} is at or over the top of its wall {wall}, {} mm high there, so nothing of it is in the wall",
+            num(o.sill),
+            num(top - m.own_base(w))
+        );
+    }
+    why.to_string()
 }
 
 /// A roof as `roof_from` reads it: over its footprint, round its courtyards, less its openings,
@@ -6550,14 +6796,14 @@ ENDSEC;END-ISO-10303-21;",
     }
 
     #[test]
-    fn more_shapes_of_one_family_than_it_holds_leave_only_the_rest_out() {
+    fn more_shapes_of_one_family_than_it_holds_go_on_in_the_next() {
         let square = [(0.0, 0.0), (300.0, 0.0), (300.0, 300.0), (0.0, 300.0)];
         let n = crate::family::MAX_FORMS + 3;
         let i = ifc(proxies("Thing:A", n, &square, "0.,0.,1.", 400.0).as_bytes(), "x").unwrap();
         assert_eq!(i.model.families["Thing"].types.len(), crate::family::MAX_FORMS);
-        assert_eq!(only(&i.model, "component").len(), crate::family::MAX_FORMS);
-        assert_eq!(i.skipped.len(), 3, "{:?}", i.skipped);
-        assert!(i.skipped.iter().all(|s| s.contains("Thing")), "{:?}", i.skipped);
+        assert_eq!(only(&i.model, "component").len(), n, "the rest in a family of their own");
+        assert!(i.skipped.is_empty(), "{:?}", i.skipped);
+        assert!(i.plain.len() == 3 && i.plain.iter().all(|s| s.contains("Thing")), "{:?}", i.plain);
     }
 
     #[test]

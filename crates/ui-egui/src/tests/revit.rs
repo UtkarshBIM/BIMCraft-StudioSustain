@@ -19,7 +19,7 @@ fn survey(notes: &[&str]) -> Imported {
     s.script("wall {\"points\": [[0, 0], [3000, 0]]}").unwrap();
     let mut model = (*s.model).clone();
     model.name = "Survey".into();
-    Imported { model, schema: "Revit 2024".into(), skipped: notes.iter().map(|n| n.to_string()).collect(), moved: None }
+    Imported { model, schema: "Revit 2024".into(), skipped: notes.iter().map(|n| n.to_string()).collect(), plain: Vec::new(), moved: None }
 }
 
 type Inbox = Rc<RefCell<Vec<OsEvent>>>;

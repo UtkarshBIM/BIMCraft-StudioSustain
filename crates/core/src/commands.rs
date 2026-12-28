@@ -130,7 +130,7 @@ pub static ALL: &[Command] = &[
         "{path, as_template?, discard_current?} a .bimc project (and the .bimcraft of earlier versions), or an .ifc read into a new one, as \
          large as the memory the machine has free allows (8 times a project's size, 14 times an IFC's; without the apps' meter, under 256 \
          and 512 MiB) (its `elements` by category, `generic` the components of IFC classes BIMCraft has no element for, `skipped` what was \
-         left out and why). The current project is saved to its own file first when it has unsaved changes (one that has never been \
+         left out and why, `plain` what came in as a plain shape of its class since BIMCraft's own element couldn't be made of it). The current project is saved to its own file first when it has unsaved changes (one that has never been \
          saved is refused unless `discard_current: true`), and the reply says where in `saved_current`. A .bimt template, or any \
          project with `as_template: true`, is read and let go: its content is a new project with no file, so `save` needs a `path` and \
          never writes over the template; the reply says `template: true`",
@@ -6310,7 +6310,7 @@ fn open_file(s: &mut Session, p: &Value) -> R {
             .filter(|e| matches!(e, Element::Component(c) if i.model.families.get(&c.family).is_some_and(|f| f.remembered().is_some())))
             .count();
         let reply = json!({"path": path, "name": i.model.name, "format": i.schema, "elements": counts, "generic": generic,
-            "skipped": i.skipped, "moved": i.moved});
+            "skipped": i.skipped, "plain": i.plain, "moved": i.moved});
         s.reset(i.model, None);
         return Ok(reply);
     }

@@ -4,7 +4,8 @@
 //! when it is a copy, and a copy is a new element with a new GUID. What the inserted elements point at among themselves
 //! follows them; what they point at that this project has (by GUID, or a level of the same name) they point at here. The
 //! library they use comes as they do: a type, a material, a family this project has by GUID is its own, whatever it's
-//! called here; one it has only by name is this project's; one it hasn't comes in, with its GUID. A project parameter is
+//! called here; one it has only by name is this project's; one it hasn't comes in, with its GUID. A family of a name this
+//! project has for another (two IFC files' `200 x 650mm`) comes in apart, as `name 2` ([`family_apart`]). A project parameter is
 //! the exception: what a parameter means is in its values, so one of a name taken here by another GUID comes in apart, as
 //! `name 2`, unless `same_parameters` says it's the same; and only the parameters what comes in uses come along.
 
@@ -205,6 +206,9 @@ fn bring_library(to: &mut Model, from: &Model, take: &BTreeSet<Id>, out: &mut In
             Some(_) if matches!(e.kind, Kind::DetailGroup | Kind::ModelGroup) => {
                 (2..).map(|k| format!("{} {k}", e.name)).find(|n| to.library.id(&e.kind, n).is_none()).unwrap_or_default()
             }
+            Some(_) if e.kind == Kind::Family && family_apart(to, from, &e.name, take) => {
+                (2..).map(|k| format!("{} {k}", e.name)).find(|n| !to.families.contains_key(n)).unwrap_or_default()
+            }
             Some(_) => continue,
         };
         if !copy_definition(to, from, &e.kind, &e.name, &name) {
@@ -219,12 +223,18 @@ fn bring_library(to: &mut Model, from: &Model, take: &BTreeSet<Id>, out: &mut In
         copied.push((e.kind.clone(), name));
     }
     // A family that came in brings its types and parameters, with their GUIDs.
-    let came: BTreeSet<String> = copied.iter().filter(|(k, _)| *k == Kind::Family).map(|(_, n)| n.clone()).collect();
+    let there: HashMap<&String, &String> =
+        renames.iter().filter(|((k, _), _)| *k == Kind::Family).map(|((_, old), new)| (new, old)).collect();
+    let came: Vec<(String, String)> = copied
+        .iter()
+        .filter(|(k, _)| *k == Kind::Family)
+        .map(|(_, n)| (format!("{}: ", there.get(n).copied().unwrap_or(n)), format!("{n}: ")))
+        .collect();
     for (_, e) in from.library.entries().filter(|(_, e)| matches!(e.kind, Kind::FamilyType | Kind::FamilyParameter)) {
-        let of = came.iter().any(|f| e.name.starts_with(&format!("{f}: ")));
-        if of && to.library.id(&e.kind, &e.name).is_none() && to.library.by_guid(e.guid).is_none() {
+        let Some(name) = came.iter().find_map(|(old, new)| Some(format!("{new}{}", e.name.strip_prefix(old.as_str())?))) else { continue };
+        if to.library.id(&e.kind, &name).is_none() && to.library.by_guid(e.guid).is_none() {
             let id = to.fresh_library_id();
-            to.library.insert(id, Entry { kind: e.kind.clone(), name: e.name.clone(), guid: e.guid })?;
+            to.library.insert(id, Entry { kind: e.kind.clone(), name, guid: e.guid })?;
         }
     }
     // What came in names the materials, pictures and line patterns it's made of as this project does.
@@ -333,6 +343,23 @@ fn bring_library(to: &mut Model, from: &Model, take: &BTreeSet<Id>, out: &mut In
         }
     }
     Ok(renames)
+}
+
+/// Whether `from`'s family `name`, which `to` has another of by that name, comes in apart: an element of `take` is of a type
+/// `to`'s hasn't, which left the whole insert refused, or the family is another program's own shapes (IFC's, meshes) and
+/// they differ, so that the element would stand here in another's shape.
+fn family_apart(to: &Model, from: &Model, name: &str, take: &BTreeSet<Id>) -> bool {
+    let (Some(here), Some(there)) = (to.families.get(name), from.families.get(name)) else { return false };
+    let used: BTreeSet<&str> =
+        take.iter().filter_map(|id| from.elements.get(*id)?.family()).filter(|(f, _)| *f == name).map(|(_, t)| t).collect();
+    if used.is_empty() {
+        return false;
+    }
+    let shapes =
+        |f: &crate::family::Family| f.forms.iter().map(|x| (x.mesh.clone(), x.sketch.clone(), x.visible.clone())).collect::<Vec<_>>();
+    let foreign = there.ifc.is_some() || there.forms.iter().any(|f| !f.mesh.is_empty());
+    used.iter().any(|t| !here.types.contains_key(*t))
+        || (foreign && (used.iter().any(|t| here.types.get(*t) != there.types.get(*t)) || shapes(here) != shapes(there)))
 }
 
 /// Whether the family element `id` of `from` is of has a parameter `name`, which makes its value of `name` the family's.

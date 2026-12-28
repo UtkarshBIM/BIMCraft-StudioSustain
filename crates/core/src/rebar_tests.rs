@@ -262,8 +262,8 @@ ENDSEC;END-ISO-10303-21;";
     assert_eq!(bars.len(), 3, "{:?}", back.skipped);
     let paths: Vec<_> = bars.iter().map(|b| (b.path.clone(), b.diameter)).collect();
     // The bar bent from the disks, the one whose body maps the same disks a quarter turn about an origin 1000 east and
-    // whose own placement stands it 1000 over Level 0, and the one extruded from a circle; the two other shapes are left
-    // out.
+    // whose own placement stands it 1000 over Level 0, and the one extruded from a circle; the two other shapes are no
+    // bars, and stand as their shapes.
     let direct = [[0.0, 0.0, 0.0], [1000.0, 0.0, 0.0], [1000.0, 500.0, 0.0]];
     let mapped = [[0.0, 1000.0, 1000.0], [0.0, 2000.0, 1000.0], [-500.0, 2000.0, 1000.0]];
     let straight = [[0.0, 500.0, 0.0], [2000.0, 500.0, 0.0]];
@@ -271,8 +271,8 @@ ENDSEC;END-ISO-10303-21;";
     assert_eq!(paths.iter().filter(|(p, _)| near(p, &direct)).count(), 1, "{paths:?}");
     assert_eq!(paths.iter().filter(|(p, _)| near(p, &mapped)).count(), 1, "{paths:?}");
     assert_eq!(paths.iter().filter(|(p, _)| near(p, &straight)).count(), 1, "{paths:?}");
-    assert_eq!(back.skipped.len(), 2, "{:?}", back.skipped);
-    assert!(back.skipped.iter().all(|s| s.contains("no swept disk or extruded circle")), "{:?}", back.skipped);
+    assert_eq!((back.plain.len(), back.skipped.len()), (2, 0), "{:?} {:?}", back.plain, back.skipped);
+    assert!(back.plain.iter().all(|s| s.contains("no swept disk or extruded circle")), "{:?}", back.plain);
     back.model.check().unwrap();
 }
 

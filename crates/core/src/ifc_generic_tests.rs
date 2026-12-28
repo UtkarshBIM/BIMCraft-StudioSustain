@@ -343,3 +343,91 @@ fn only_a_common_property_set_has_the_status_and_load_bearing_the_export_writes(
         assert!(!crate::ifc::own_property(set, "Status") && !crate::ifc::own_property(set, "LoadBearing"), "{set}");
     }
 }
+
+/// What BIMCraft can't make its own element of keeps its shape: a door in no wall, a beam standing upright, a stair of odd
+/// flights and a door wider than its wall come in as components of their classes, `plain` says why, and nothing is left out. A
+/// wall's empty opening is cut, and so is the hole of the door that didn't fit.
+#[test]
+fn nothing_with_a_shape_is_left_out() {
+    let mut f = F::new();
+    let loose = f.product("IFCDOOR", "Loose door", "$", [0.0, 5000.0, 0.0], Some([900.0, 50.0, 2100.0]), "2100.,900.,.DOOR.,$,$");
+    let post = f.product("IFCBEAM", "Post", "$", [3000.0, 5000.0, 0.0], Some([200.0, 200.0, 3000.0]), ".BEAM.");
+    let stair = f.product("IFCSTAIR", "Odd stair", "$", [0.0, 8000.0, 0.0], None, ".NOTDEFINED.");
+    let flights = [
+        f.product("IFCSTAIRFLIGHT", "Flight 1", "$", [0.0, 8000.0, 0.0], Some([1000.0, 2000.0, 1500.0]), "$,$,$,$,$"),
+        f.product("IFCSTAIRFLIGHT", "Flight 2", "$", [1500.0, 8000.0, 1500.0], Some([1200.0, 2500.0, 1500.0]), "$,$,$,$,$"),
+    ];
+    f.aggregate(stair, &flights);
+    let wall = f.product("IFCWALL", "Wall", "$", [0.0, 0.0, 0.0], Some([5000.0, 200.0, 3000.0]), ".SOLIDWALL.");
+    let short = f.product("IFCWALL", "Short wall", "$", [0.0, 2000.0, 0.0], Some([1000.0, 200.0, 3000.0]), ".SOLIDWALL.");
+    let wide = f.product("IFCDOOR", "Wide door", "$", [-100.0, 2050.0, 0.0], Some([1200.0, 50.0, 2100.0]), "2100.,1200.,.DOOR.,$,$");
+    for id in [loose, post, stair, wall, short, wide] {
+        f.contain(id);
+    }
+    let hole = f.product("IFCOPENINGELEMENT", "Hole", "$", [2000.0, -50.0, 1000.0], Some([800.0, 300.0, 600.0]), ".OPENING.");
+    let gap = f.product("IFCOPENINGELEMENT", "Gap", "$", [-100.0, 1950.0, 0.0], Some([1200.0, 300.0, 2100.0]), ".OPENING.");
+    for (n, (w, o)) in [(wall, hole), (short, gap)].into_iter().enumerate() {
+        f.add(&format!("IFCRELVOIDSELEMENT({},$,$,$,#{w},#{o})", F::global(9000 + n as u32)));
+    }
+    f.add(&format!("IFCRELFILLSELEMENT({},$,$,$,#{gap},#{wide})", F::global(9010)));
+    let path = temp("lossless.ifc");
+    std::fs::write(&path, f.finish()).unwrap();
+    let mut s = Session::new();
+    let r = run(&mut s, "open", json!({"path": path}));
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(r["skipped"], json!([]), "{r}");
+    let plain: Vec<&str> = r["plain"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert_eq!(plain.len(), 4, "{plain:?}");
+    for (name, why) in [("Loose door", "isn't in a wall"), ("Post", "column"), ("Odd stair", ""), ("Wide door", "doesn't fit")] {
+        assert!(plain.iter().any(|p| p.contains(name) && p.contains(why)), "{name}: {plain:?}");
+    }
+    assert_eq!((&r["elements"]["component"], &r["elements"]["wall"]), (&json!(5), &json!(2)), "{r}");
+    let classes: Vec<Value> = generics(&mut s).into_values().map(|c| c["class"].clone()).collect();
+    for class in ["IFCDOOR", "IFCBEAM", "IFCSTAIRFLIGHT"] {
+        assert!(classes.contains(&json!(class)), "{classes:?}");
+    }
+    let holes = run(&mut s, "elements", json!({"category": "window"}));
+    let mut holes: Vec<&str> = holes["elements"].as_array().unwrap().iter().filter_map(|e| e["type"].as_str()).collect();
+    holes.sort_unstable();
+    assert_eq!(holes, ["1000 x 2100", "800 x 600"]);
+    // And an edit after it takes nothing away.
+    let count = s.model.elements.len();
+    run(&mut s, "level", json!({"name": "Probe", "elevation": 9000}));
+    assert!(s.model.elements.len() > count);
+}
+
+/// Two IFC files that name a family alike, one's of another type and one's of another shape under the same type, both come into
+/// a project that has the first: each in its own shape, the project's family left as it is. (The first was refused whole.)
+#[test]
+fn files_that_name_a_family_alike_both_come_in_with_their_own_shapes() {
+    let file = |name: &str, object: &str, size: [f64; 3]| {
+        let mut f = F::new();
+        let post = f.product("IFCBEAM", object, "$", [0.0, 0.0, 0.0], Some(size), ".BEAM.");
+        f.contain(post);
+        let path = temp(name);
+        std::fs::write(&path, f.finish()).unwrap();
+        path
+    };
+    let files = [
+        file("a.ifc", "Post:200 x 200:1", [200.0, 200.0, 3000.0]),
+        file("b.ifc", "Post:300 x 300:2", [300.0, 300.0, 3000.0]),
+        file("c.ifc", "Post:200 x 200:3", [200.0, 200.0, 4000.0]),
+    ];
+    let mut s = Session::new();
+    let mut heights = Vec::new();
+    for path in &files {
+        let r = run(&mut s, "insert", json!({"path": path}));
+        let _ = std::fs::remove_file(path);
+        assert_eq!(r["left_out"], json!([]), "{r}");
+    }
+    for e in s.model.elements.values() {
+        if let crate::model::Element::Component(c) = e {
+            let z = s.model.component_local_pieces(c).into_iter().flat_map(|p| p.tris).flatten().map(|p| p[2]).fold(0.0, f64::max);
+            heights.push((c.family.clone(), c.type_name.clone(), z.round()));
+        }
+    }
+    heights.sort_by(|a, b| a.0.cmp(&b.0));
+    let want = [("Post", "200 x 200", 3000.0), ("Post 2", "300 x 300", 3000.0), ("Post 3", "200 x 200", 4000.0)];
+    assert_eq!(heights, want.map(|(f, t, z)| (f.to_string(), t.to_string(), z)));
+    s.model.check().unwrap();
+}

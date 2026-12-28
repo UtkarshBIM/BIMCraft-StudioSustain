@@ -27,6 +27,7 @@ fn imported(skipped: &[&str]) -> Imported {
         model: Model::new("Fake"),
         schema: "Revit 2099".into(),
         skipped: skipped.iter().map(|s| s.to_string()).collect(),
+        plain: Vec::new(),
         moved: None,
     }
 }

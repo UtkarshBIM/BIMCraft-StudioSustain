@@ -4268,13 +4268,14 @@ fn a_lofted_mass_goes_to_ifc_as_a_face_set_and_comes_back_only_where_its_corners
     assert_eq!((ms.boundary.clone(), ms.top.clone()), (was.boundary.clone(), was.top.clone()));
     let (bottom, top) = t.model.span(ms.level, ms.base_offset, ms.top_level, ms.height);
     assert!((t.model.mass_volume(&ms, bottom, top) - 200e9).abs() < 1e3);
-    // Without its property set, or with one that no longer fits the body, the corners can't be paired and it is left out, listed.
+    // Without its property set, or with one that no longer fits the body, the corners can't be paired and it is no mass: its shape, listed.
     for broken in [file.replace("'BIMCraft_Mass'", "'Other'"), file.replace("[2000.0,2000.0]", "[2100.0,2000.0]")] {
         assert_ne!(broken, file);
         let back = crate::import::ifc(broken.as_bytes(), "t").unwrap();
         let masses: Vec<_> = back.model.elements.values().filter(|e| e.category() == "mass").collect();
         assert_eq!(masses.len(), 1, "only the plain one: {:?}", back.skipped);
-        assert!(back.skipped.iter().any(|why| why.contains("BIMCraft_Mass")), "{:?}", back.skipped);
+        assert!(back.plain.iter().any(|why| why.contains("BIMCraft_Mass")), "{:?} {:?}", back.plain, back.skipped);
+        assert_eq!(back.model.elements.values().filter(|e| e.category() == "component").count(), 1);
     }
 }
 
