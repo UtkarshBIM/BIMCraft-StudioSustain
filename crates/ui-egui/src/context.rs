@@ -287,7 +287,7 @@ impl BimApp {
                     let joins = |f: &bimcraft_core::family::Family| f.connectors.iter().any(|k| k.kind.sectioned());
                     !bimcraft_core::fittings::made_here(f) && m.families.get(f).is_some_and(joins)
                 };
-                if self.selection.iter().all(|id| fitting(id).is_some_and(&placed)) {
+                if self.selection.iter().all(|id| fitting(id).is_some_and(placed)) {
                     groups.push(vec![Item::new(Action::JoinFitting, true)]);
                 }
                 if !self.made_selected().is_empty() {

@@ -368,6 +368,21 @@ pub(crate) const ITEMS: &[Item] = &[
         ],
     },
     Item {
+        command: "sloped_glazing",
+        label: "Sloped Glazing",
+        tip: msg!("Sloped Glazing: the selected roofs become glass, with mullions over them that follow them"),
+        icon: Icon::SlopedGlazing,
+        takes: Takes::Selection(&["roof"], 1),
+        fields: &[
+            length("across", msg!("Mullions Across"), 1000.0),
+            length("up", msg!("Mullions Up"), 2000.0),
+            length("width", msg!("Width"), 50.0),
+            length("depth", msg!("Depth"), 150.0),
+            length("glass", msg!("Glass Thickness"), 24.0),
+            MATERIAL,
+        ],
+    },
+    Item {
         command: "graded_region",
         label: "Graded Region",
         tip: msg!(
@@ -551,13 +566,14 @@ fn made_of(made: &Made) -> Option<(&'static str, Value)> {
             }
         }
         Made::Text { .. } => "model_text",
+        Made::Mullions { .. } => "sloped_glazing",
         Made::Cap { .. } => return None,
     };
     Some((command, v))
 }
 
 /// What a sweep, a hanger, a flexible run or a text placed takes changed: its window leaves out the rest.
-const FIXED: &[&str] = &["side", "spacing", "first", "angle"];
+const FIXED: &[&str] = &["side", "spacing", "first", "angle", "glass"];
 
 /// `fields` of `item`, drawn in a row or a column; `edits`: of what is placed.
 fn fields(ui: &mut Ui, app: &mut Modelling, item: &'static Item, m: &bimcraft_core::model::Model, edits: bool, row: bool) {

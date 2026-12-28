@@ -59,6 +59,8 @@ floor, roof, beam, wall and column, ceiling), so what they share is counted once
   four bends, `clearance` from it, insulation and the bends' own reach counted. `auto` takes over or under, whichever is the
   shorter; it doesn't look for what else stands there. It needs room along the run for the bends, and says how much.
 - `connect_into` takes several components (`ids`): each is joined to the piece of the run beside it, as every tee splits it.
+- `sloped_glazing`: a roof's type becomes a pane of glass and `Made::Mullions`, one component, stands along the edges of its faces and
+  on a grid over them, made again when the roof changes. A section cuts the pane as the roof's slab.
 - `footings_at_columns`: an isolated footing under each structural column that has none and stands on no other column, its top at the
   column's base. A footing of its own, which doesn't follow the column. `base_plate`: a plate and its anchor bolts under a column,
   a component IFC writes as `IfcDiscreteAccessory` (`ANCHORPLATE`); the column's base goes up by the plate's thickness.

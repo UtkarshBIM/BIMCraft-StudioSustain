@@ -36,6 +36,7 @@ A row is ticked when its command, its tests and its button are in.
 | 29 | Base Plates | A plate with anchor bolts under each column | Yes |
 | 30 | Building pad | Graded Region lays a floor on the pad it levels | Yes |
 | 31 | Openings for Runs, run again | The openings it made that no run goes through any more are deleted | Yes |
+| 32 | Sloped Glazing | A roof of glass with mullions that follow it | Yes |
 
 Not built, and why it isn't a small step: parts and assemblies (elements worked out of others, everywhere they're drawn, listed and
 exported), curtain systems on any face, stacked walls as one type, steel connections, fabric reinforcement, and 3D snapping

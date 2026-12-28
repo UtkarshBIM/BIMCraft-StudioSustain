@@ -809,6 +809,48 @@ pub(super) fn gutter(s: &mut Session, p: &Value) -> R {
     sweep(s, p, c, "Gutter", "roof", "gutter", (125.0, 125.0), Along::Eaves)
 }
 
+/// Sloped Glazing: roofs turned to glass, with mullions over them that follow them.
+pub(super) fn sloped_glazing(s: &mut Session, p: &Value) -> R {
+    let c = "sloped_glazing";
+    only(c, p, &["ids", "id", "across", "up", "width", "depth", "glass", "material"])?;
+    let ids = ids_param(c, &s.model, p)?;
+    let glass = within(c, p, "glass", 24.0, 2.0, 500.0)?;
+    let m = &s.model;
+    let mut roofs = Vec::new();
+    for id in ids {
+        let Some(Element::Roof(r)) = m.elements.get(id) else { return Err(bad(c, format!("{id} isn't a roof"))) };
+        let g = m.guid(id);
+        let glazed = |e: &Element| matches!(e, Element::Component(k) if matches!(k.made.as_deref(), Some(Made::Mullions { hosts, .. }) if hosts.contains(&g)));
+        if m.elements.values().any(glazed) {
+            return Err(bad(c, format!("roof {id} has its mullions already: `edit_made` changes them")));
+        }
+        roofs.push((id, r.level));
+    }
+    let (_, level) = *roofs.first().ok_or_else(|| bad(c, "give the roofs to glaze: `ids`"))?;
+    let made = Made::Mullions {
+        hosts: roofs.iter().map(|(id, _)| m.guid(*id)).collect(),
+        across: within(c, p, "across", 1000.0, 0.0, 100_000.0)?,
+        up: within(c, p, "up", 2000.0, 0.0, 100_000.0)?,
+        width: within(c, p, "width", 50.0, 5.0, 1000.0)?,
+        depth: within(c, p, "depth", 150.0, 5.0, 2000.0)?,
+        material: made_material(c, m, p)?,
+    };
+    let pane = m.language.word("Glass").to_string();
+    let pane = if m.materials.contains_key(&pane) { pane } else { String::new() };
+    let layer = crate::model::Layer { material: pane, thickness: glass, ..Default::default() };
+    let kind = RoofType { thickness: glass, layers: vec![layer], framing: None };
+    let name = format!("Sloped Glazing {}", hundredth(glass));
+    let m = s.model_mut();
+    m.types.roof.entry(name.clone()).or_insert(kind);
+    for (id, _) in &roofs {
+        if let Some(Element::Roof(r)) = m.elements.get_mut(*id) {
+            r.type_name.clone_from(&name);
+        }
+    }
+    let id = made::put(s, made, level, [0.0; 3], 0.0).map_err(|e| bad(c, e))?;
+    Ok(json!({"ids": [id], "type": name}))
+}
+
 pub(super) fn model_text(s: &mut Session, p: &Value) -> R {
     let c = "model_text";
     only(c, p, &["text", "at", "level", "offset", "angle", "size", "depth", "font", "bold", "flat", "material"])?;
@@ -836,10 +878,14 @@ pub(super) fn edit_made(s: &mut Session, p: &Value) -> R {
     for id in &ids {
         let m = &s.model;
         let Some(Element::Component(Component { made: Some(made), .. })) = m.elements.get(*id) else {
-            return Err(bad(c, format!("{id} isn't a sweep, a slab edge, a fascia, a gutter, a hanger, a flexible run or a model text")));
+            return Err(bad(
+                c,
+                format!("{id} isn't a sweep, a slab edge, a fascia, a gutter, a roof's mullions, a hanger, a flexible run or a model text"),
+            ));
         };
         let mut v = serde_json::to_value(made).map_err(|e| bad(c, e))?;
-        for (k, val) in fields.iter().filter(|(k, _)| !matches!(k.as_str(), "ids" | "id" | "width")) {
+        let sweeps = matches!(**made, Made::Sweep { .. });
+        for (k, val) in fields.iter().filter(|(k, _)| !matches!(k.as_str(), "ids" | "id") && !(sweeps && *k == "width")) {
             // A profile by name keeps its size unless `width` and `depth` say another.
             if k == "profile" && val.is_string() || k == "depth" && v["kind"] == "sweep" {
                 continue;
@@ -869,9 +915,11 @@ pub(super) fn edit_made(s: &mut Session, p: &Value) -> R {
         let new: Made = serde_json::from_value(v).map_err(|e| bad(c, format!("{id}: {e}")))?;
         new.check().map_err(|e| bad(c, e))?;
         let material = match &new {
-            Made::Sweep { material, .. } | Made::Hanger { material, .. } | Made::Flex { material, .. } | Made::Text { material, .. } => {
-                material.as_str()
-            }
+            Made::Sweep { material, .. }
+            | Made::Mullions { material, .. }
+            | Made::Hanger { material, .. }
+            | Made::Flex { material, .. }
+            | Made::Text { material, .. } => material.as_str(),
             Made::Cap { .. } => "",
         };
         if !material.is_empty() && !m.materials.contains_key(material) {

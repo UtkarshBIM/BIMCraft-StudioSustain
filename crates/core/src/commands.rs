@@ -3860,7 +3860,7 @@ pub static ALL: &[Command] = &[
         &[],
         "{ids, …fields} changes what `wall_sweep`, `slab_edge`, `fascia`, `gutter`, `hanger`, `flex_duct`, `flex_pipe` or `model_text` \
          placed, by the fields they take: a sweep's `profile`, `width`, `depth`, `height`, `out`, `from_top`, `edges`, `material`; a \
-         hanger's `at` (mm along its run), `shape`, `rod`, `top`; a flexible run's `points` (from its first, mm), `diameter`; a text's \
+         glazed roof's mullions' `across`, `up`, `width`, `depth`; a hanger's `at` (mm along its run), `shape`, `rod`, `top`; a flexible run's `points` (from its first, mm), `diameter`; a text's \
          `text`, `size`, `depth`, `font`, `bold`, `flat`. Returns {ids}",
         modelling::edit_made,
     ),
@@ -4028,6 +4028,17 @@ pub static ALL: &[Command] = &[
         coordination::pile_cap,
     )
     .menu("Structure > Pile Cap"),
+    edit(
+        "sloped_glazing",
+        ui_msg!("Sloped Glazing"),
+        &[],
+        "{ids: [id,…] | id, across?, up?, width?, depth?, glass?, material?} roofs `ids` in glass, as Revit's Sloped Glazing: their type becomes a \
+         pane `glass` mm thick (24), and mullions `width` by `depth` mm (50 by 150) stand along the edges of each face and over it, `across` \
+         mm apart along the eaves (1000) and `up` mm apart up the slope (2000); 0, none that way. The mullions are one component that \
+         follows its roofs; `edit_made` changes them. Returns {ids, type}",
+        modelling::sloped_glazing,
+    )
+    .menu("Architecture > Sloped Glazing"),
     edit(
         "footings_at_columns",
         ui_msg!("Footings at Columns"),
@@ -6426,21 +6437,6 @@ const MAX_IFC: u64 = 512 << 20;
 /// [`MAX_IFC`], a project at [`MAX_FILE`]. With a meter, what the machine has free is the limit ([`memory::Budget`]).
 fn max_file(extension: &str) -> u64 {
     if extension == "ifc" { MAX_IFC } else { MAX_FILE }
-}
-
-#[cfg(test)]
-mod max_file_tests {
-    use super::*;
-
-    #[test]
-    fn an_ifc_file_may_be_twice_as_large_as_a_project_so_issue_264s_opens() {
-        // Issue #264: an IFC file of 282,607,463 bytes was refused as too large; a project or a family keeps its 256 MiB.
-        assert!(max_file("ifc") > 282_607_463);
-        assert_eq!(max_file("ifc"), 512 << 20);
-        for other in ["bimcraft", "json", "", "ifczip", "IFC"] {
-            assert_eq!(max_file(other), MAX_FILE, "{other}");
-        }
-    }
 }
 
 fn ext(p: &Path) -> String {
@@ -32793,4 +32789,19 @@ fn adaptive_place(s: &mut Session, p: &Value) -> R {
         ids.push(id);
     }
     Ok(json!({"ids":ids}))
+}
+
+#[cfg(test)]
+mod max_file_tests {
+    use super::*;
+
+    #[test]
+    fn an_ifc_file_may_be_twice_as_large_as_a_project_so_issue_264s_opens() {
+        // Issue #264: an IFC file of 282,607,463 bytes was refused as too large; a project or a family keeps its 256 MiB.
+        assert!(max_file("ifc") > 282_607_463);
+        assert_eq!(max_file("ifc"), 512 << 20);
+        for other in ["bimcraft", "json", "", "ifczip", "IFC"] {
+            assert_eq!(max_file(other), MAX_FILE, "{other}");
+        }
+    }
 }

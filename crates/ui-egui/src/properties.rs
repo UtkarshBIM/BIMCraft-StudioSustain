@@ -5132,7 +5132,10 @@ impl BimApp {
                         {
                             tb.check(t(msg!("Auto Rotation")), on);
                         }
+                        // A ladder's or a perforated tray's trough is never round.
+                        let trough = d.tray.as_ref().is_some_and(|(kind, ..)| *kind != t_solid());
                         match (g, &mut d.shape) {
+                            ("Dimensions", Some((round, _))) if trough => *round = false,
                             ("Dimensions", Some((round, _))) if !part => tb.check(t("Round"), round),
                             ("Materials and Finishes", Some((_, material))) => tb.pick(t("Material"), material, &materials),
                             _ => {}

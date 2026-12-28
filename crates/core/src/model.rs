@@ -3431,7 +3431,7 @@ macro_rules! visit_refs {
                 }
                 if let Some(made) = & $($m)? c.made {
                     match & $($m)? **made {
-                        crate::made::Made::Sweep { hosts, .. } => for g in hosts { f(g) },
+                        crate::made::Made::Sweep { hosts, .. } | crate::made::Made::Mullions { hosts, .. } => for g in hosts { f(g) },
                         crate::made::Made::Hanger { run, .. } | crate::made::Made::Cap { run, .. } => f(run),
                         crate::made::Made::Flex { ends, .. } => for j in ends {
                             if let Some(j) = j { f(& $($m)? j.element) }

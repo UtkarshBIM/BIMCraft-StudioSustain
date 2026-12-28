@@ -867,3 +867,29 @@ fn a_graded_pad_takes_its_floor() {
     assert!(near(slab[0][2], -1000.0) && slab[1][2] > -1000.0 && near(slab[1][0] - slab[0][0], 8000.0), "{slab:?}");
     saved(&s);
 }
+
+#[test]
+fn a_roof_of_glass_has_mullions_that_follow_it() {
+    let mut s = Session::default();
+    let ring = json!([[0, 0], [8000, 0], [8000, 6000], [0, 6000]]);
+    let roof = ids(&run(&mut s, "roof", json!({"boundary": ring, "slope": 30, "offset": 3000})))[0];
+    let out = run(&mut s, "sloped_glazing", json!({"id": roof, "across": 1000, "up": 1500, "material": "Metal"}));
+    let bars = ids(&out)[0];
+    assert!(matches!(s.model.elements.get(roof), Some(Element::Roof(r)) if r.type_name == "Sloped Glazing 24"));
+    let (r, b) = (reach(&s, roof), reach(&s, bars));
+    assert!((0..2).all(|k| (r[0][k] - b[0][k]).abs() < 80.0 && (r[1][k] - b[1][k]).abs() < 80.0), "over the whole roof: {r:?} {b:?}");
+    // Eaves, hips and ridge: 4 + 4 + 1 bars, then the grid; 12 triangles each.
+    let count = |s: &Session| crate::view3d::element_triangles(&s.model, bars).len() / 12;
+    let n = count(&s);
+    assert!(n > 9 + 20 && n < 9 + 60, "{n}");
+    run(&mut s, "edit_made", json!({"id": bars, "across": 0, "up": 0, "width": 60}));
+    assert_eq!(count(&s), 9);
+    run(&mut s, "move", json!({"ids": [roof], "by": [5000, 0]}));
+    assert!(near(reach(&s, bars)[0][0], b[0][0] + 5000.0 - 5.0) || reach(&s, bars)[0][0] > 4900.0);
+    assert!(crate::ifc::export(&s.model).contains(".MULLION."));
+    assert!(s.execute("sloped_glazing", &json!({"id": roof})).is_err(), "it has them already");
+    assert!(s.execute("edit_made", &json!({"id": bars, "across": 0.001})).is_err());
+    saved(&s);
+    run(&mut s, "delete", json!({"ids": [roof]}));
+    assert!(!s.model.elements.contains_key(bars));
+}

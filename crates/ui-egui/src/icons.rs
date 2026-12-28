@@ -309,6 +309,7 @@ icon_names! {
     EditArray,
     ColumnFootings,
     BasePlate,
+    SlopedGlazing,
     Script,
     Player,
     Reload,
@@ -604,6 +605,12 @@ pub fn outlines(icon: Icon, compact: bool) -> Vec<Outline> {
             g.closed(&[(3.0, 14.0), (21.0, 14.0), (21.0, 17.0), (3.0, 17.0)]);
             g.line(&[(6.0, 11.0), (6.0, 21.0)]);
             g.line(&[(18.0, 11.0), (18.0, 21.0)]);
+        }
+        Icon::SlopedGlazing => {
+            // A sloped roof of glass panes.
+            g.closed(&[(3.0, 18.0), (8.0, 6.0), (21.0, 6.0), (16.0, 18.0)]);
+            g.line(&[(5.5, 12.0), (18.5, 12.0)]);
+            g.line(&[(9.5, 18.0), (14.5, 6.0)]);
         }
         Icon::Script => {
             // A page with a folded corner and code's angle brackets on it.

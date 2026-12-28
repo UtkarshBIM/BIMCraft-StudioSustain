@@ -144,6 +144,18 @@ pub enum Made {
         run: Guid,
         end: bool,
     },
+    /// The mullions of a glazed roof: bars on a grid over each of its faces, and along their edges.
+    Mullions {
+        hosts: Vec<Guid>,
+        /// How far apart they stand along the eaves and up the slope, mm; 0, none that way.
+        across: f64,
+        up: f64,
+        /// Each bar's width on the face and its depth through it, mm.
+        width: f64,
+        depth: f64,
+        #[serde(default)]
+        material: String,
+    },
     Flex {
         /// `duct` or `pipe`.
         run: String,
@@ -650,6 +662,127 @@ pub fn joint_at(m: &Model, run: &str, p: P2, z: Option<f64>, reach: f64) -> Opti
     best.map(|(_, j, at)| (j, at))
 }
 
+/// The most mullions one component is made of.
+const MOST_BARS: usize = 3000;
+
+/// A mullion: its middle line, on the middle of the glass, and the way out of the face.
+struct Bar {
+    a: P3,
+    b: P3,
+    out: P3,
+}
+
+impl Bar {
+    /// Its solid, `o` taken off.
+    fn solid(&self, o: P3, width: f64, depth: f64) -> Vec<Tri> {
+        let Some(d) = unit(sub(self.b, self.a)) else { return Vec::new() };
+        let (y, z) = (mul(cross(self.out, d), width / 2.0), mul(self.out, depth / 2.0));
+        let c = |i: usize| {
+            let end = sub(if i & 1 == 0 { self.a } else { self.b }, o);
+            add(add(end, mul(y, if i & 2 == 0 { -1.0 } else { 1.0 })), mul(z, if i & 4 == 0 { -1.0 } else { 1.0 }))
+        };
+        [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]
+            .into_iter()
+            .flat_map(|[p, q, r, s]| [[c(p), c(q), c(r)], [c(p), c(r), c(s)]])
+            .collect()
+    }
+}
+
+/// The mullions of roofs `hosts`: along the edges of each face, one where two faces meet and none where a face is only in pieces, and
+/// on a grid over it, `across` mm apart along its eaves from its middle and `up` mm apart up its slope from them.
+fn mullions(m: &Model, hosts: &[Guid], across: f64, up: f64, width: f64) -> Result<Vec<Bar>, String> {
+    let mut faces: Vec<(Vec<P3>, P3)> = Vec::new();
+    for h in hosts {
+        let Some(Element::Roof(r)) = m.elements.get(*h) else { continue };
+        for (ring, thickness) in m.roof_slabs(r) {
+            let ring: Vec<P3> = ring.iter().map(|q| add(*q, [0.0, 0.0, thickness / 2.0])).collect();
+            // Its normal, by Newell's sum.
+            let n = (0..ring.len()).fold([0.0; 3], |n, i| add(n, cross(sub(ring[i], ring[0]), sub(ring[(i + 1) % ring.len()], ring[0]))));
+            let Some(n) = unit(n) else { continue };
+            faces.push((ring, if n[2] < 0.0 { mul(n, -1.0) } else { n }));
+        }
+    }
+    let key = |p: P3| p.map(|v| (v / 2.0).round() as i64);
+    let mut edges: BTreeMap<[[i64; 3]; 2], (P3, P3, Vec<P3>)> = BTreeMap::new();
+    for (ring, n) in &faces {
+        for i in 0..ring.len() {
+            let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+            if len(sub(b, a)) < 10.0 {
+                continue;
+            }
+            let (ka, kb) = (key(a), key(b));
+            let k = if ka <= kb { [ka, kb] } else { [kb, ka] };
+            edges.entry(k).or_insert_with(|| (a, b, Vec::new())).2.push(*n);
+        }
+    }
+    let mut out = Vec::new();
+    for (a, b, ns) in edges.into_values() {
+        if ns.len() > 1 && ns.iter().all(|n| dot(*n, ns[0]) > 1.0 - 1e-9) {
+            continue;
+        }
+        let sum = ns.iter().fold([0.0; 3], |s, n| add(s, *n));
+        out.push(Bar { a, b, out: unit(sum).unwrap_or(ns[0]) });
+    }
+    for (i, (ring, n)) in faces.iter().enumerate() {
+        // Level along the eaves; a flat one's along its longest edge.
+        let longest = (0..ring.len())
+            .map(|i| sub(ring[(i + 1) % ring.len()], ring[i]))
+            .max_by(|a, b| len(*a).total_cmp(&len(*b)))
+            .unwrap_or([1.0, 0.0, 0.0]);
+        let level = if n[2] > 1.0 - 1e-9 { unit(longest) } else { unit(cross([0.0, 0.0, 1.0], *n)) };
+        let Some(x) = level else { continue };
+        let y = cross(*n, x);
+        // The grid of the whole face, so that its pieces' run on.
+        let same = |o: &(Vec<P3>, P3)| dot(o.1, *n) > 1.0 - 1e-9 && dot(sub(o.0[0], ring[0]), *n).abs() < 2.0;
+        let span = |w: P3| {
+            faces.iter().filter(|f| same(f)).flat_map(|f| f.0.iter()).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), q| {
+                let v = dot(*q, w);
+                (lo.min(v), hi.max(v))
+            })
+        };
+        let flat: Vec<P2> = ring.iter().map(|q| P2(dot(*q, x), dot(*q, y))).collect();
+        let depth = dot(ring[0], *n);
+        let space = |q: P2| add(add(mul(x, q.0), mul(y, q.1)), mul(*n, depth));
+        for (upright, step) in [(true, across), (false, up)] {
+            if step <= 0.0 {
+                continue;
+            }
+            let (lo, hi) = span(if upright { x } else { y });
+            let first = if upright { (lo + hi) / 2.0 - ((hi - lo) / 2.0 / step).floor() * step } else { lo + step };
+            let count = ((hi - first) / step).floor();
+            if !count.is_finite() || count >= MOST_BARS as f64 {
+                return Err(format!("that is more than {MOST_BARS} mullions: space them further apart"));
+            }
+            for k in 0..=(count.max(-1.0) + 1.0) as usize {
+                let v = first + k as f64 * step;
+                // None on, or against, the bar along the edge.
+                if v < lo + width || v > hi - width {
+                    continue;
+                }
+                // Where the line crosses the outline, in pairs.
+                let mut cuts: Vec<f64> = geom::ring_edges(&flat)
+                    .filter_map(|(a, b)| {
+                        let (p, q, s, t) = if upright { (a.0, b.0, a.1, b.1) } else { (a.1, b.1, a.0, b.0) };
+                        ((p > v) != (q > v)).then_some(s + (t - s) * (v - p) / (q - p))
+                    })
+                    .collect();
+                cuts.sort_by(f64::total_cmp);
+                for c in cuts.as_chunks::<2>().0 {
+                    if c[1] - c[0] < 10.0 {
+                        continue;
+                    }
+                    let at = |w: f64| space(if upright { P2(v, w) } else { P2(w, v) });
+                    out.push(Bar { a: at(c[0]), b: at(c[1]), out: *n });
+                }
+                if out.len() > MOST_BARS {
+                    return Err(format!("roof face {i} takes them past {MOST_BARS} mullions: space them further apart"));
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
 impl Made {
     /// Whether it cuts element `host` rather than standing on it: a reveal along it.
     pub fn cuts(&self, host: &Guid) -> bool {
@@ -659,7 +792,7 @@ impl Made {
     /// The elements it is made for, which it goes with.
     pub fn hosts(&self) -> Vec<Guid> {
         match self {
-            Made::Sweep { hosts, .. } => hosts.clone(),
+            Made::Sweep { hosts, .. } | Made::Mullions { hosts, .. } => hosts.clone(),
             Made::Hanger { run, .. } | Made::Cap { run, .. } => vec![*run],
             Made::Flex { ends, .. } => ends.iter().flatten().map(|j| j.element).collect(),
             Made::Text { .. } => Vec::new(),
@@ -670,7 +803,7 @@ impl Made {
     pub fn on_copies(&self, to: &dyn Fn(Guid) -> Option<Guid>) -> Option<Made> {
         let mut out = self.clone();
         match &mut out {
-            Made::Sweep { hosts, .. } => {
+            Made::Sweep { hosts, .. } | Made::Mullions { hosts, .. } => {
                 for h in hosts {
                     *h = to(*h)?;
                 }
@@ -701,9 +834,11 @@ impl Made {
     /// The material it is made in, where it takes one of its own.
     pub fn material_mut(&mut self) -> Option<&mut String> {
         match self {
-            Made::Sweep { material, .. } | Made::Hanger { material, .. } | Made::Flex { material, .. } | Made::Text { material, .. } => {
-                Some(material)
-            }
+            Made::Sweep { material, .. }
+            | Made::Mullions { material, .. }
+            | Made::Hanger { material, .. }
+            | Made::Flex { material, .. }
+            | Made::Text { material, .. } => Some(material),
             Made::Cap { .. } => None,
         }
     }
@@ -714,6 +849,7 @@ impl Made {
             Made::Sweep { name, .. } => name,
             Made::Hanger { .. } => "Hanger",
             Made::Cap { .. } => "Cap",
+            Made::Mullions { .. } => "Mullions",
             Made::Flex { run, .. } => {
                 if run == "duct" {
                     "Flex Duct"
@@ -755,6 +891,18 @@ impl Made {
                 top.map_or(Ok(()), |z| size("the `top` of a hanger's rods", z, -MAX_COORD, MAX_COORD))
             }
             Made::Cap { .. } => Ok(()),
+            Made::Mullions { hosts, across, up, width, depth, .. } => {
+                if hosts.is_empty() || hosts.len() > 1000 {
+                    return Err("mullions stand on 1 to 1000 roofs".into());
+                }
+                for (what, v) in [("across", *across), ("up", *up)] {
+                    if v != 0.0 {
+                        size(&format!("the mullions' `{what}`"), v, 100.0, 100_000.0)?;
+                    }
+                }
+                size("a mullion's `width`", *width, 5.0, 1000.0)?;
+                size("a mullion's `depth`", *depth, 5.0, 2000.0)
+            }
             Made::Flex { run, points, diameter, .. } => {
                 if !matches!(run.as_str(), "duct" | "pipe") {
                     return Err(format!("a flexible run is a duct or a pipe, not `{run}`"));
@@ -856,6 +1004,14 @@ impl Made {
                 let family =
                     family("generic", None, ("IFCDISCRETEACCESSORY", "NOTDEFINED"), tris, material, &[("Rod", *rod), ("Height", up)])?;
                 Ok(Built { name: Some(name), family, at: p, angle: d[1].atan2(d[0]).to_degrees(), tilt: None })
+            }
+            Made::Mullions { hosts, across, up, width, depth, material } => {
+                let bars = mullions(m, hosts, *across, *up, *width)?;
+                let o = bars.first().map(|b| b.a).ok_or("nothing is left for the mullions to stand on")?;
+                let length = bars.iter().map(|b| len(sub(b.b, b.a))).sum::<f64>();
+                let tris = bars.iter().flat_map(|b| b.solid(o, *width, *depth)).collect();
+                let family = family("generic", None, ("IFCMEMBER", "MULLION"), tris, material, &[("Length", length)])?;
+                Ok(Built { name: None, family, at: o, angle: 0.0, tilt: None })
             }
             Made::Cap { run, end } => {
                 let e = m.elements.get(*run).ok_or("the run it closes is gone")?;
@@ -1180,7 +1336,9 @@ pub(crate) fn keep(s: &mut Session, before: &Arc<Model>) -> Result<(), String> {
         let missing = hosts.iter().filter(|g| s.model.elements.get(**g).is_none()).count();
         match c.made.as_deref_mut() {
             // Along what is left of its walls, or free at the end it lost.
-            Some(Made::Sweep { hosts, .. }) if missing > 0 && missing < hosts.len() => hosts.retain(|g| s.model.elements.get(*g).is_some()),
+            Some(Made::Sweep { hosts, .. } | Made::Mullions { hosts, .. }) if missing > 0 && missing < hosts.len() => {
+                hosts.retain(|g| s.model.elements.get(*g).is_some())
+            }
             Some(Made::Flex { ends, .. }) => ends.iter_mut().for_each(|e| *e = e.filter(|j| s.model.elements.get(j.element).is_some())),
             _ if missing > 0 => {
                 gone.push(id);

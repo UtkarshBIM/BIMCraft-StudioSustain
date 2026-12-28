@@ -480,6 +480,7 @@ const DIALOG_COMMANDS: &[&str] = &[
     "footings_at_columns",
     "base_plate",
     "wall_reveal",
+    "sloped_glazing",
     "edit_array",
     "lay_out",
     "columns_at_grids",
@@ -823,8 +824,8 @@ fn command_category(id: &str, menu: Option<&str>) -> Category {
         | "edit_made" => Category::Edit,
         "wall" | "door" | "window" | "floor" | "ceiling" | "roof" | "stair" | "ramp" | "railing" | "room" | "room_separator" | "shaft"
         | "mass" | "show_mass" | "mass_floors" | "wall_by_face" | "floor_by_face" | "roof_by_face" | "update_by_face" | "component"
-        | "dormer" | "sketch" | "wall_sweep" | "wall_reveal" | "slab_edge" | "fascia" | "gutter" | "soffit" | "graded_region"
-        | "stacked_wall" | "model_text" => Category::Architecture,
+        | "dormer" | "sketch" | "wall_sweep" | "wall_reveal" | "sloped_glazing" | "slab_edge" | "fascia" | "gutter" | "soffit"
+        | "graded_region" | "stacked_wall" | "model_text" => Category::Architecture,
         "column"
         | "structural_column"
         | "beam"

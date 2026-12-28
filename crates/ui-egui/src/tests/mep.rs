@@ -542,8 +542,14 @@ fn a_selected_run_of_the_mep_has_its_palette_and_edit_type_changes_its_round_sec
         let (d, round) = if c.round { (63.0, true) } else { (t.depth, false) };
         assert_eq!((t.width, t.depth, t.round, t.material.as_str()), (63.0, d, round, "Copper"), "{}", c.category);
         assert_eq!(field(&h, a, "width"), json!(63.0));
-        // Made round or not, it takes the other shape.
+        // Made round or not, it takes the other shape; a perforated tray once it is a plain box.
         press(&mut h, "Edit Type");
+        if c.category == "cabletray" {
+            assert!(h.query_by_label("Round").is_none(), "a trough is never round");
+            h.get_by_role_and_label(Role::ComboBox, "Tray Shape").click();
+            h.run();
+            press(&mut h, "Solid Box");
+        }
         press(&mut h, "Round");
         if c.round {
             in_dialog(&mut h, "Depth", "40");

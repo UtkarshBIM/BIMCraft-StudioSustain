@@ -134,11 +134,11 @@ fn a_wall_sweep_and_model_text_come_from_the_architecture_tab() {
     let mut h = app("");
     let wall = made(&mut h, "wall", json!({"points": [[-3000, 0], [3000, 0]]}));
     select(&mut h, &wall);
-    on_tab(&mut h, Tab::Architecture, "Edges & Text", "Wall Sweep");
+    on_tab(&mut h, Tab::Architecture, "Build", "Wall Sweep");
     press(&mut h, "OK");
     assert_eq!(ids(&h, "component").len(), 1, "{}", said(&h));
     select(&mut h, &[]);
-    on_tab(&mut h, Tab::Architecture, "Edges & Text", "Model Text");
+    on_tab(&mut h, Tab::Architecture, "Build", "Model Text");
     type_into(&mut h, "Text:", "EXIT");
     click(&mut h, P2(-1000.0, 1500.0));
     let made = ids(&h, "component");
@@ -207,7 +207,7 @@ fn a_pad_is_graded_in_the_selected_toposolid_and_a_soffit_put_under_a_roof() {
         json!({"boundary": [[-4000, -3000], [4000, -3000], [4000, 3000], [-4000, 3000]], "slope": 30, "overhang": 400}),
     );
     select(&mut h, &roof);
-    on_tab(&mut h, Tab::Architecture, "Edges & Text", "Roof Soffit");
+    on_tab(&mut h, Tab::Architecture, "Build", "Roof Soffit");
     press(&mut h, "OK");
     assert_eq!(ids(&h, "ceiling").len(), 1, "{}", said(&h));
 }
@@ -236,7 +236,7 @@ fn a_reveal_is_cut_in_the_selected_wall_and_a_pile_cap_placed_at_a_click() {
     let mut h = app("");
     let wall = made(&mut h, "wall", json!({"points": [[0, 0], [6000, 0]]}));
     select(&mut h, &wall);
-    on_tab(&mut h, Tab::Architecture, "Edges & Text", "Wall Reveal");
+    on_tab(&mut h, Tab::Architecture, "Build", "Wall Reveal");
     type_into(&mut h, "Offset from Base", "1000");
     press(&mut h, "OK");
     let reveal = ids(&h, "component");
@@ -279,4 +279,29 @@ fn what_is_joined_offers_unjoin_and_switch() {
     press_in_panel(&mut h, "Geometry", "Switch Join Order");
     press_in_panel(&mut h, "Geometry", "Unjoin Geometry");
     assert!(h.state().session.model.cuts.is_empty(), "{}", said(&h));
+}
+
+#[test]
+fn a_selected_roof_becomes_glass_and_its_mullions_are_edited() {
+    let mut h = app("");
+    let roof = made(&mut h, "roof", json!({"boundary": [[0, 0], [8000, 0], [8000, 6000], [0, 6000]], "slope": 30}));
+    select(&mut h, &roof);
+    on_tab(&mut h, Tab::Architecture, "Build", "Sloped Glazing");
+    press(&mut h, "OK");
+    assert_eq!(ids(&h, "component").len(), 1, "{}", said(&h));
+    on_tab(&mut h, Tab::Modify, "Edit", "Edit Made");
+    type_into(&mut h, "Mullions Up", "1500");
+    press(&mut h, "OK");
+    assert!(!h.state().status.error, "{}", said(&h));
+}
+
+#[test]
+fn a_wide_window_has_the_edge_tools_on_the_ribbon_and_a_narrow_one_in_builds_list() {
+    let mut h = app("");
+    h.state_mut().tab = Tab::Architecture;
+    h.run();
+    assert!(h.query_by_label("Wall Sweep").is_none() && h.query_by_label("Grid").is_some(), "no room for both");
+    h.set_size(egui::vec2(2200.0, 800.0));
+    h.run();
+    assert!(h.query_by_label("Wall Sweep").is_some() && h.query_by_label("Grid").is_some());
 }

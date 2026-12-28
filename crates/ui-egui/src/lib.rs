@@ -1643,6 +1643,16 @@ fn top_params(m: &Model, level: Id, top: Option<Option<Id>>, height: &str) -> Re
     }
 }
 
+/// What runs along walls, floors and roofs, and model text: Architecture's Edges & Text panel.
+const EDGE_TOOLS: &[&str] =
+    &["wall_sweep", "wall_reveal", "slab_edge", "fascia", "gutter", "soffit", "sloped_glazing", "stacked_wall", "model_text"];
+
+/// Whether [`EDGE_TOOLS`] have a panel of their own: in the Tools palette and a window wide enough. A narrower one has no room for it
+/// beside Datum's Level and Grid, and offers them in the Build panel's list.
+fn edges_apart(ui: &Ui) -> bool {
+    ribbon::in_palette() || ui.ctx().content_rect().width() >= 1500.0
+}
+
 /// A ribbon button: an icon over its label, tinted while its tool is on; as wide as its label, which breaks over two lines
 /// when one would make it wider than `WIDE`.
 fn big_button(ui: &mut Ui, icon: Icon, label: &str, active: bool, tip: &str) -> Response {
@@ -5983,6 +5993,9 @@ impl BimApp {
                     self.set_tool(tool.clone());
                 }
             }
+            if name == "Build" && ribbon::listing() && !edges_apart(ui) {
+                self.modelling_buttons(ui, EDGE_TOOLS);
+            }
         });
     }
 
@@ -6094,12 +6107,9 @@ impl BimApp {
                 (Icon::Ceiling, "Ceiling", msg!("Ceiling: click inside a room for a ceiling out to its walls"), Tool::Ceiling),
             ],
         );
-        ribbon::yielding(ui, msg!("Edges & Text"), |ui| {
-            self.modelling_buttons(
-                ui,
-                &["wall_sweep", "wall_reveal", "slab_edge", "fascia", "gutter", "soffit", "stacked_wall", "model_text"],
-            );
-        });
+        if edges_apart(ui) {
+            ribbon::yielding(ui, msg!("Edges & Text"), |ui| self.modelling_buttons(ui, EDGE_TOOLS));
+        }
         self.tools(
             ui,
             msg!("Circulation"),

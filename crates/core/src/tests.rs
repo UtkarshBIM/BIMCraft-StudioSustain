@@ -2518,6 +2518,8 @@ fn hostile_params_never_panic_or_break_the_model() {
         json!({"id": 100002, "at": [0, 0], "length": 1e300, "by": 5e-324, "side": "up"}),
         json!({"id": 100002, "count": 1e300, "by": [1e300, 0], "angle": 1e-300, "last": 5}),
         json!({"at": [1e9, -1e9], "rows": 20, "columns": 20, "diameter": 5000, "spacing": 50000, "length": 200000, "angle": 1e300}),
+        json!({"ids": [100002], "across": 100, "up": 5e-324, "width": 5, "depth": 1e300, "glass": 2}),
+        json!({"ids": [100002], "across": 100, "up": 100, "width": 1000, "depth": 2000, "glass": 500}),
         json!({"ids": [100002], "thickness": 5e-324, "edge": 1e300, "bolts": 8, "diameter": f64::MAX}),
         json!({"ids": [100002], "thickness": 500, "edge": 2000, "bolts": 8, "diameter": 200, "material": "none"}),
         json!({"at": [0, 0], "rows": 1e300, "diameter": 5e-324, "edge": -1, "thickness": f64::MAX}),

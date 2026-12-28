@@ -147,6 +147,8 @@ stacked_wall {"points":[[50000,60000],[55000,60000]],"parts":[{"height":900},{"h
 model_text {"text":"EXIT","at":[50000,62000],"size":300}
 wall_reveal {"ids":["@pierced.ids.0"],"width":15,"height":300}
 pile_cap {"at":[30000,70000],"length":6000}
+@sky = roof {"boundary":[[52000,60000],[58000,60000],[58000,65000],[52000,65000]],"slope":25,"offset":2700}
+sloped_glazing {"ids":["@sky"]}
 @bp = structural_column {"at":[36000,70000],"height":3000}
 footings_at_columns {"ids":["@bp.id"]}
 base_plate {"ids":["@bp.id"]}
