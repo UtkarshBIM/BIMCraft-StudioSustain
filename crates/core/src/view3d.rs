@@ -2207,7 +2207,13 @@ fn solids_uncut(
                 let color = if matches!(e, Element::Column(_)) { WALL } else { STRUCTURE };
                 // Attached, its top follows what's over it, however that slopes: prisms, as a wall's.
                 let parts = walls::column_prisms(m, e);
-                if parts.is_empty() {
+                // A round one's sides are one surface, drawn with no edge between them; none of them runs to its middle.
+                let round = m.column_type(e).filter(|t| t.round && t.profile.is_none()).zip(e.column()).map(|(t, c)| (c.at, t.width / 4.0));
+                if let (true, Some(_)) = (parts.is_empty(), round) {
+                    let (ring, (lo, hi)) = (m.column_outline(e), m.column_span(e));
+                    let [bottom, top] = [lo, hi].map(walls::Plane::flat);
+                    out.push(Solid::Prism { owner: id, color, tex: 0, ring, bottom, top, curve: round, part: 0, vis: 0 });
+                } else if parts.is_empty() {
                     let span = m.column_span(e);
                     // A steel section's: its outline up its height, or a tube's pieces round its hole.
                     match e {
@@ -2222,7 +2228,7 @@ fn solids_uncut(
                     ring: p.ring,
                     bottom: p.bottom,
                     top: p.top,
-                    curve: None,
+                    curve: round,
                     part: 0,
                     vis: 0,
                 }));
@@ -8101,6 +8107,16 @@ mod tests {
         let (a, b) = (smooth.render(&cam, &[]), flat.render(&cam, &[]));
         let apart: Vec<u8> = a.rgba.iter().zip(&b.rgba).map(|(x, y)| x.abs_diff(*y)).collect();
         assert!(apart.iter().max().is_some_and(|d| (1..=6).contains(d)), "{:?}", apart.iter().max());
+    }
+
+    #[test]
+    fn a_round_columns_sides_are_one_surface_and_a_square_ones_are_not() {
+        for (kind, smooth) in [("Concrete Round 400", 48), ("Concrete 300 x 300", 0)] {
+            let mut s = crate::engine::Session::default();
+            s.execute("structural_column", &serde_json::json!({"at": [0, 0], "height": 3000, "type": kind})).unwrap();
+            let scene = Scene::new(&s.model);
+            assert_eq!(scene.smooth.iter().flatten().count(), smooth, "{kind}");
+        }
     }
 
     #[test]
