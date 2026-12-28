@@ -293,7 +293,17 @@ impl BimApp {
         });
         self.along_panel(
             ui,
-            &["parallel_runs", "route", "connect_into", "cap_open_ends", "cut_to_lengths", "hanger", "run_openings", "lay_out"],
+            &[
+                "parallel_runs",
+                "route",
+                "route_around",
+                "connect_into",
+                "cap_open_ends",
+                "cut_to_lengths",
+                "hanger",
+                "run_openings",
+                "lay_out",
+            ],
         );
     }
 
@@ -370,6 +380,7 @@ impl BimApp {
             &[
                 "parallel_runs",
                 "route",
+                "route_around",
                 "connect_into",
                 "cap_open_ends",
                 "cut_to_lengths",
@@ -400,6 +411,7 @@ impl BimApp {
             &[
                 "parallel_runs",
                 "route",
+                "route_around",
                 "connect_into",
                 "cap_open_ends",
                 "cut_to_lengths",

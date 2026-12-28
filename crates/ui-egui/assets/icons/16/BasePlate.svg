@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>BasePlate</title>
+<g transform="translate(0.8 0.8) scale(0.6)">
+<g fill="none" stroke="#353535" stroke-width="1.91" stroke-linecap="round" stroke-linejoin="round">
+<path d="M9 3L15 3L15 14L9 14Z" fill="none"/>
+<path d="M3 14L21 14L21 17L3 17Z" fill="none"/>
+<path d="M6 11L6 21" fill="none"/>
+<path d="M18 11L18 21" fill="none"/>
+</g>
+</g>
+</svg>

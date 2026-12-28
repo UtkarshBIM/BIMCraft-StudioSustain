@@ -406,9 +406,12 @@ pub fn section(g: &Geom, tray: &Tray) -> Vec<P2> {
     .collect()
 }
 
+/// A ladder's rungs: one's section across, and where each stands along the tray.
+pub type Rungs = (Vec<P2>, Vec<f64>);
+
 /// A tray's section as closed outlines, across and up from its middle, for a swept body: a perforated one's channel, a
 /// ladder's two rails; and, a ladder's, one rung's section across and where each stands along `length`.
-pub fn outlines(tray: &Tray, w: f64, d: f64, length: f64) -> (Vec<Vec<P2>>, Option<(Vec<P2>, Vec<f64>)>) {
+pub fn outlines(tray: &Tray, w: f64, d: f64, length: f64) -> (Vec<Vec<P2>>, Option<Rungs>) {
     let (t, f, hw, hd) = (tray.thickness, tray.fold(w), w / 2.0, d / 2.0);
     match tray.kind {
         Kind::Perforated => {

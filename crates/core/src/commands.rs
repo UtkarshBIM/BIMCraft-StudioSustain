@@ -3769,9 +3769,10 @@ pub static ALL: &[Command] = &[
         "connect_into",
         ui_msg!("Connect Into"),
         &[],
-        "{id, run, type?} joins component `id` (a fixture, a terminal, equipment) by its free connector nearest `run`, a pipe, a duct or a \
+        "{id | ids, run, type?} joins component `id` (a fixture, a terminal, equipment) by its free connector nearest `run`, a pipe, a duct or a \
          cable tray, to it: out of the connector, up or down to the run's height and square to it, with the elbows and the tee or tap \
-         it needs, of the connector's size (or `type`), in the run's system. Returns {ids, fittings, notes}",
+         it needs, of the connector's size (or `type`), in the run's system. Of several `ids`, each is joined to the piece of the run beside it, and \
+         those that can't be are named in `notes`. Returns {ids, fittings, notes}",
         modelling::connect_into,
     ),
     edit(
@@ -3887,7 +3888,8 @@ pub static ALL: &[Command] = &[
         &[],
         "{start, end, height?, rise?, panels?, shape?: pratt|howe|warren, chord?, web?, level?, offset?, group?} a truss of beams from `start` to \
          `end`, its bottom chord `offset` mm over the level, `height` deep at its ends (a tenth of the span) and `rise` more in the middle, \
-         in `panels` panels; `chord` and `web` are beam types. Returns {ids, group?}",
+         in `panels` panels; `chord` and `web` are beam types (steel tubes a tenth \
+         of the height across; `web` as `chord`). Returns {ids, group?}",
         modelling::truss,
     ),
     edit(
@@ -3934,8 +3936,9 @@ pub static ALL: &[Command] = &[
         "{ids?: [id,…], clearance?, join?} opens walls, floors and roofs where pipes, ducts, conduits and cable trays pass through them: in a wall \
          a Wall Opening, in a slab a shaft through it alone, each `clearance` mm (50) past the run and its insulation all round; in a wall \
          those less than `join` mm (100) apart share one. `ids` are the runs, the walls and slabs, or both; every one without them. A run \
-         that has its opening already is left, so run it again after a change. The openings are elements of their own and don't follow the \
-         run. Returns {openings: [ids], shafts: [ids], already, notes: [what was left]}",
+         that has its opening already is left. Run it again after a change: the openings it made that no run goes through any more are \
+         deleted. The openings are elements of their own and don't follow the run. Returns {openings: [ids], shafts: [ids], removed, \
+         already, notes: [what was left]}",
         coordination::run_openings,
     )
     .menu("Systems > Openings for Runs"),
@@ -3994,9 +3997,9 @@ pub static ALL: &[Command] = &[
         "graded_region",
         ui_msg!("Graded Region"),
         &[],
-        "{id, boundary: [[x,y],…], elevation, slope?} levels toposolid `id` to `elevation` (mm in the project) inside `boundary`, a building's pad, \
+        "{id, boundary: [[x,y],…], elevation, slope?, floor?} levels toposolid `id` to `elevation` (mm in the project) inside `boundary`, a building's pad, \
          and brings its ground back to where it was in banks of `slope` degrees (45) round it, cut or fill. The points and split lines it had \
-         there go. Returns {id, area_m2, net_m3 (fill less cut), banks_to (mm the furthest bank reaches)}",
+         there go. `floor`, a floor type (\"\" for the usual), lays a slab on the pad too, its underside at `elevation`. Returns {id, floor?, area_m2, net_m3 (fill less cut), banks_to (mm the furthest bank reaches)}",
         coordination::graded_region,
     )
     .menu("Massing & Site > Graded Region"),
@@ -4009,6 +4012,58 @@ pub static ALL: &[Command] = &[
         coordination::soffit,
     )
     .menu("Architecture > Roof Soffit"),
+    edit(
+        "route_around",
+        ui_msg!("Route Around"),
+        &[],
+        "{id, around: id | [id,…], side?: auto|over|under|left|right, clearance?, angle?} takes a pipe, a duct, a conduit or a cable tray over, under or beside what is in its way, and back to its line: bends of `angle` degrees (45; 15 to 90), `clearance` mm (50) from what it goes `around`; `auto`, over or under, whichever is the shorter way. Or {id, at: [x,y], length?, by, side?}: a jog `by` mm over (negative, under) or to `side`, `length` mm long (1000), its middle at `at`. Returns {ids: [its five pieces in order], by, fittings, notes}",
+        coordination::route_around,
+    )
+    .menu("Modify > Route Around"),
+    edit(
+        "pile_cap",
+        ui_msg!("Pile Cap"),
+        &[],
+        "{at: [x,y], rows?, columns?, diameter?, spacing?, length?, thickness?, edge?, offset?, level?, angle?, material?, group?} a footing on `rows` by `columns` (2 by 2) bored piles `diameter` mm across (400) and `length` long (10000), `spacing` apart (three diameters), the cap `thickness` mm thick (800), `edge` mm (150) past the piles, its top `offset` mm over the level. Returns {ids: [the cap, then its piles], piles, group?}",
+        coordination::pile_cap,
+    )
+    .menu("Structure > Pile Cap"),
+    edit(
+        "footings_at_columns",
+        ui_msg!("Footings at Columns"),
+        &[],
+        "{ids?: [id,…], type?, thickness?, group?} an isolated footing of `type`, `thickness` mm thick (400), under each structural column of `ids` \
+         (every one without them), its top at the column's base and turned with it. A column with a footing under it already, or that stands on \
+         another column, is left. Returns {ids, standing (left), notes, group?}",
+        coordination::footings_at_columns,
+    )
+    .menu("Structure > Footings at Columns"),
+    edit(
+        "base_plate",
+        ui_msg!("Base Plates"),
+        &[],
+        "{ids?: [id,…], thickness?, edge?, bolts?: 0|4|8, diameter?, material?} a plate `thickness` mm thick (25) and `edge` mm (100) past the \
+         column all round under each structural column of `ids` (every one without them), with `bolts` anchor bolts (4) `diameter` mm across \
+         (20); the column then starts on the plate, its head where it was. One with a plate is left. Returns {ids, standing (left), notes}",
+        coordination::base_plate,
+    )
+    .menu("Structure > Base Plates"),
+    edit(
+        "wall_reveal",
+        ui_msg!("Wall Reveal"),
+        &[],
+        "{ids, side?: exterior|interior, profile?, width?, depth?, height?, from_top?} a groove cut into walls `ids` along a face, as Revit's Reveal: `width` mm in (20) by `depth` mm high (20), or a `profile` as `wall_sweep`'s, its first numbers how far in; its foot `height` mm up from the walls' base, or, `from_top`, from their top. It follows its walls; `edit_made` changes it, and deleting it closes the wall. Returns {ids}",
+        modelling::wall_reveal,
+    )
+    .menu("Architecture > Wall Reveal"),
+    edit(
+        "edit_array",
+        ui_msg!("Edit Array"),
+        &[],
+        "{id, count?, by?, angle?, last?, forget?} changes the array that element `id` is in, as Revit's array count does: to `count` elements (2 to 1000), `by` or `angle` apart, or, `last`, that far from the first to the last; those over the count are deleted, those short of it are copied from the first. What was moved by hand keeps its distance from its place. `forget` leaves the elements and forgets they are an array. Returns {ids: [made], deleted, count}",
+        modelling::edit_array,
+    )
+    .menu("Modify > Edit Array"),
     edit(
         "cut_geometry",
         ui_msg!("Cut Geometry"),

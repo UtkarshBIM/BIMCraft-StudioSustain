@@ -2949,6 +2949,10 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
         };
         let opening = w.add(format!("IFCOPENINGELEMENT({},$,'Opening',$,$,#{opening_at},#{shape},$,.OPENING.)", w.guid(OPENING, id)));
         w.add(format!("IFCRELVOIDSELEMENT({},$,$,$,#{wall},#{opening})", w.guid(VOIDS, id)));
+        // A wall opening, of a family with no forms, is the hole alone: IFC has no body of nothing for a window to have.
+        if m.opening_local(e).is_some_and(|(pieces, _)| pieces.is_empty()) {
+            continue;
+        }
         // The door or window itself: a 50 mm panel centred in the wall; of a family, its forms as a component's are,
         // closed face sets in their materials' colours, standing at the middle of the opening.
         // In a slanted wall, across it where the wall has leant to: a slanted one at each height, a vertical one halfway up.

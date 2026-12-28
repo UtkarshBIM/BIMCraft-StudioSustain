@@ -109,11 +109,60 @@ fn tidy(v: f64) -> f64 {
     ((v - 0.01) / 10.0).ceil() * 10.0
 }
 
+/// The openings `run_openings` made that no run goes through whole any more: it moved, grew or went.
+fn stale_openings(m: &Model) -> Vec<Id> {
+    let runs: Vec<crate::runs::Geom> = m
+        .elements
+        .values()
+        .filter(|e| SERVICES.contains(&e.category()))
+        .filter_map(|e| Some(m.run_geom(e)?.grown(e.run()?.insulation.as_ref().map_or(0.0, |i| i.thickness))))
+        .collect();
+    let slabs: Vec<(Vec<P2>, walls::Plane, f64)> = m
+        .elements
+        .values()
+        .flat_map(|e| match e {
+            Element::Floor(f) => m.floor_slabs(f),
+            Element::Roof(r) => m.roof_slabs(r),
+            _ => Vec::new(),
+        })
+        .filter_map(|(ring, t)| Some((ring.iter().map(|q| flat(*q)).collect(), walls::Plane::of(&ring)?, t)))
+        .collect();
+    let used = |id: Id| match m.elements.get(id) {
+        Some(e @ (Element::Door(o) | Element::Window(o))) => {
+            let Some((w, h)) = m.wall(o.host).and_then(|w| Some((w, walls::hole(m, w, e, o)?))) else { return true };
+            let hole = Need { s: (h.s0, h.s1), z: (h.bottom, h.top) };
+            w.arc != 0.0 || runs.iter().filter(|g| !g.vertical()).any(|g| through_wall(m, w, g).is_some_and(|n| hole.holds(&n)))
+        }
+        Some(Element::Shaft(sh)) => {
+            let z0 = m.elevation(sh.level) + sh.base_offset;
+            let z1 = z0 + sh.height;
+            runs.iter().any(|g| {
+                let (lo, hi) = g.z_span();
+                hi >= z0
+                    && lo <= z1
+                    && slabs.iter().any(|(plan, under, t)| {
+                        through_slab(g, *under, *t).is_some_and(|hole| {
+                            let mid = geom::centroid(&hole);
+                            let z = under.at(mid) + t / 2.0;
+                            z > z0 && z < z1 && geom::contains(plan, mid) && hole.iter().all(|q| geom::contains(&sh.boundary, *q))
+                        })
+                    })
+            })
+        }
+        _ => true,
+    };
+    m.run_openings.iter().filter(|g| !m.pinned.contains(g)).filter_map(|g| m.elements.id(*g)).filter(|id| !used(*id)).collect()
+}
+
 pub(super) fn run_openings(s: &mut Session, p: &Value) -> R {
     let c = "run_openings";
     only(c, p, &["ids", "id", "clearance", "join"])?;
     let clearance = within(c, p, "clearance", 50.0, 0.0, 1000.0)?;
     let gap = within(c, p, "join", 100.0, 0.0, 5000.0)?;
+    let stale = stale_openings(&s.model);
+    if !stale.is_empty() {
+        delete(s, &json!({"ids": stale}))?;
+    }
     let m = &s.model;
     let given = if absent(p.get("ids")) && absent(p.get("id")) { Vec::new() } else { ids_param(c, m, p)? };
     let is_run = |e: &Element| SERVICES.contains(&e.category());
@@ -136,6 +185,9 @@ pub(super) fn run_openings(s: &mut Session, p: &Value) -> R {
             Some((i, g, [[lo.0, lo.1, z0], [hi.0, hi.1, z1]]))
         })
         .collect();
+    if runs.is_empty() && !stale.is_empty() {
+        return Ok(json!({"openings": [], "shafts": [], "removed": stale.len(), "already": 0, "notes": []}));
+    }
     if runs.is_empty() {
         return Err(bad(c, "there are no pipes, ducts, conduits or cable trays to open walls and slabs for"));
     }
@@ -301,9 +353,16 @@ pub(super) fn run_openings(s: &mut Session, p: &Value) -> R {
         )?;
         made.extend(done["id"].as_u64());
     }
+    if !stale.is_empty() {
+        notes.insert(0, format!("{} openings no run goes through any more were deleted.", stale.len()));
+    }
     let m = s.model_mut();
     let shafts: Vec<Id> = shafts.into_iter().map(|sh| m.insert(Element::Shaft(sh))).collect();
-    Ok(json!({"openings": made, "shafts": shafts, "already": already, "notes": notes}))
+    // Kept as its own, for it to take away once their run is elsewhere.
+    let mut own: std::collections::BTreeSet<Guid> = m.run_openings.iter().filter(|g| m.elements.id(**g).is_some()).copied().collect();
+    own.extend(made.iter().chain(&shafts).map(|id| m.guid(*id)));
+    m.run_openings = own;
+    Ok(json!({"openings": made, "shafts": shafts, "removed": stale.len(), "already": already, "notes": notes}))
 }
 
 /// Where segments `a`-`b` and `c`-`d` cross, or touch.
@@ -871,7 +930,7 @@ fn cross((a, b): (P2, P2), (p, q): (P2, P2)) -> bool {
 /// Graded Region: toposolid `id` levelled inside `boundary`, and its ground met again at `slope` round it.
 pub(super) fn graded_region(s: &mut Session, p: &Value) -> R {
     let c = "graded_region";
-    only(c, p, &["id", "boundary", "elevation", "slope"])?;
+    only(c, p, &["id", "boundary", "elevation", "slope", "floor", "group"])?;
     let key = id_opt(c, p, "id")?.ok_or_else(|| bad(c, "`id`, the toposolid to grade, is required"))?;
     let m = &s.model;
     let id = m.elements.id(key).ok_or_else(|| bad(c, format!("no element {key}")))?;
@@ -880,7 +939,7 @@ pub(super) fn graded_region(s: &mut Session, p: &Value) -> R {
     let before = m.toposolid_volume(t);
     let base = m.elevation(t.level) + t.offset;
     let z = num(c, p, "elevation")?.ok_or_else(|| bad(c, "`elevation`, the pad's height in the project, is required"))?;
-    if !(z.abs() <= MAX_COORD) {
+    if !z.is_finite() || z.abs() > MAX_COORD {
         return Err(bad(c, format!("`elevation` is a height in mm, not {z}")));
     }
     let slope = within(c, p, "slope", 45.0, 5.0, 85.0)?;
@@ -968,7 +1027,26 @@ pub(super) fn graded_region(s: &mut Session, p: &Value) -> R {
         _ => before,
     };
     let reach = rim.iter().zip(&foot).map(|(a, b)| a.dist(*b)).fold(0.0, f64::max);
-    Ok(json!({"id": id, "area_m2": m2(geom::area(&pad)), "net_m3": (after - before) / 1e9, "banks_to": reach.round()}))
+    let mut out = json!({"id": id, "area_m2": m2(geom::area(&pad)), "net_m3": (after - before) / 1e9, "banks_to": reach.round()});
+    // A building's pad: a floor that stands on the levelled ground.
+    if !absent(p.get("floor")) {
+        let kind = string(c, p, "floor")?.unwrap_or_default();
+        let level = level_param(c, &s.model, p, "level")?;
+        let mut q = json!({"boundary": pad.iter().map(|q| [q.0, q.1]).collect::<Vec<_>>(), "level": level, "offset": 0});
+        if !kind.is_empty() {
+            q["type"] = json!(kind);
+        }
+        let made = floor(s, &q)?;
+        let made: Vec<Id> = made["id"].as_u64().into_iter().chain(ids_in(&made)).collect();
+        let deep = made.first().map_or(0.0, |i| match s.model.elements.get(*i) {
+            Some(Element::Floor(f)) => s.model.floor_depth(f),
+            _ => 0.0,
+        });
+        let top = z + deep - s.model.elevation(level);
+        modify(s, &json!({"ids": made, "offset": hundredth(top)}))?;
+        out["floor"] = json!(made.first());
+    }
+    Ok(out)
 }
 
 /// Soffits: a ceiling under the eaves of each roof, from its walls out to its edge.
@@ -1019,4 +1097,304 @@ pub(super) fn soffit(s: &mut Session, p: &Value) -> R {
     let m = s.model_mut();
     let ids: Vec<Id> = new.into_iter().map(|x| m.insert(Element::Ceiling(x))).collect();
     Ok(json!({"ids": ids, "notes": notes}))
+}
+
+pub(super) fn route_around(s: &mut Session, p: &Value) -> R {
+    let c = "route_around";
+    only(c, p, &["id", "around", "at", "length", "by", "side", "clearance", "angle"])?;
+    let id = element_id(c, &s.model, p.get("id").unwrap_or(&Value::Null))?;
+    refuse_pinned(c, &s.model, &[id], "change")?;
+    let m = &s.model;
+    let e = m.elements.get(id).ok_or_else(|| bad(c, format!("no element {id}")))?;
+    let (category, Some(r), Some(g)) = (e.category(), e.run().cloned(), m.run_geom(e)) else {
+        return Err(bad(c, format!("{id} isn't a pipe, a duct, a conduit or a cable tray")));
+    };
+    if !SERVICES.contains(&category) {
+        return Err(bad(c, format!("{id} is a {category}, not a pipe, a duct, a conduit or a cable tray")));
+    }
+    if g.vertical() {
+        return Err(bad(c, format!("{id} is upright: only a level or a sloped run goes round something")));
+    }
+    let l = g.length();
+    let u = unit(sub(g.b, g.a)).ok_or_else(|| bad(c, format!("{id} has no length")))?;
+    let left = unit([-u[1], u[0], 0.0]).unwrap_or([0.0, 1.0, 0.0]);
+    let up = crate::view3d::cross(u, left);
+    let clearance = within(c, p, "clearance", 50.0, 0.0, 10_000.0)?;
+    let angle = within(c, p, "angle", 45.0, 15.0, 90.0)?.to_radians();
+    let wrap = r.insulation.as_ref().map_or(0.0, |i| i.thickness);
+    let (wide, high) = (g.width / 2.0 + wrap, (if g.round { g.width } else { g.depth }) / 2.0 + wrap);
+    // What it goes round, along the run, to its left and up from it.
+    let side = choice(c, p, "side", &["auto", "over", "under", "left", "right"], "auto")?;
+    let ways = [("over", up, high), ("under", mul(up, -1.0), high), ("left", left, wide), ("right", mul(left, -1.0), wide)];
+    let (span, way, by) = if absent(p.get("around")) {
+        let at = point_req(c, p, "at")?;
+        let mid = (at - flat(g.a)).dot(P2(u[0], u[1]).unit()) * l / g.plan_length();
+        let half = within(c, p, "length", 1000.0, 0.0, MAX_COORD)? / 2.0;
+        let by = num(c, p, "by")?.ok_or_else(|| bad(c, "give what it goes `around`, or `at` and how far it goes `by`"))?;
+        if !by.is_finite() || !(1.0..=100_000.0).contains(&by.abs()) {
+            return Err(bad(c, "`by` is how far aside it goes, 1 to 100000 mm"));
+        }
+        let (_, d, _) = ways.iter().find(|w| w.0 == side).copied().unwrap_or(ways[0]);
+        ((mid - half, mid + half), if by < 0.0 { mul(d, -1.0) } else { d }, by.abs())
+    } else {
+        let around: Vec<Id> = match p.get("around") {
+            Some(Value::Array(a)) => a.iter().map(|v| element_id(c, m, v)).collect::<Result<_, _>>()?,
+            v => vec![element_id(c, m, v.unwrap_or(&Value::Null))?],
+        };
+        let mut span = (f64::INFINITY, f64::NEG_INFINITY);
+        let mut past = [f64::NEG_INFINITY; 4];
+        for x in around {
+            if x == id {
+                return Err(bad(c, "a run doesn't go round itself"));
+            }
+            for q in crate::view3d::element_triangles(m, x).into_iter().flat_map(|(t, _)| t) {
+                let d = sub(q, g.a);
+                span = (span.0.min(dot(d, u)), span.1.max(dot(d, u)));
+                for (k, w) in ways.iter().enumerate() {
+                    past[k] = past[k].max(dot(d, w.1));
+                }
+            }
+        }
+        if !span.0.is_finite() {
+            return Err(bad(c, "what it goes `around` has no solid"));
+        }
+        // As far as it takes to clear it; left to itself, over or under, whichever is less.
+        let of = |k: usize| past[k] + clearance + ways[k].2;
+        let k = match side {
+            "auto" => usize::from(of(1) < of(0)),
+            s => ways.iter().position(|w| w.0 == s).unwrap_or(0),
+        };
+        if past[k] + clearance + ways[k].2 <= TOL || ways.iter().zip(past).any(|(w, x)| x < -w.2 - clearance) {
+            return Err(bad(c, format!("{id} clears it by {} mm already", hundredth(clearance))));
+        }
+        ((span.0 - clearance, span.1 + clearance), ways[k].1, of(k))
+    };
+    // Room for the bends: between the two of a leg, and past what it goes round.
+    let sideways = way[2].abs() < 0.5;
+    let across = if sideways || g.round { g.width } else { g.depth };
+    let reach = across * if category == "conduit" { 4.0 } else { 1.5 } * (angle / 2.0).tan();
+    let by = by.max((2.0 * reach + 5.0) * angle.sin()).ceil();
+    let run = if angle > 1.57 { 0.0 } else { by / angle.tan() };
+    let grow = (across / 2.0 + wrap) * (angle / 2.0).tan() + reach;
+    let (s2, s3) = (span.0 - grow, span.1 + grow);
+    let (s1, s4) = (s2 - run, s3 + run);
+    if s1 < reach + 1.0 || s4 > l - reach - 1.0 {
+        return Err(bad(
+            c,
+            format!(
+                "{id} has no room for the bends: it needs {} mm of it, from {} to {} mm along it",
+                (s4 - s1).round(),
+                s1.round(),
+                s4.round()
+            ),
+        ));
+    }
+    let at = |along: f64, aside: f64| add(add(g.a, mul(u, along)), mul(way, aside));
+    let [p1, p2, p3, p4] = [at(s1, 0.0), at(s2, by), at(s3, by), at(s4, 0.0)];
+    let cut = |s: &mut Session, id: Id, q: P3| -> Result<Id, String> {
+        ids_in(&split(s, &json!({"id": id, "at": [q[0], q[1]]}))?).get(1).copied().ok_or_else(|| bad(c, "it didn't split"))
+    };
+    let middle = cut(s, id, p1)?;
+    let end = cut(s, middle, p4)?;
+    let base = s.model.elevation(r.level);
+    let turn = u[1].atan2(u[0]).to_degrees() + 90.0;
+    let m = s.model_mut();
+    let Some(like) = m.elements.get(middle).cloned() else { return Err(bad(c, "it didn't split")) };
+    let place = |e: &mut Element, a: P3, b: P3| {
+        if let Some(r) = e.run_mut() {
+            (r.start, r.end) = (micron(flat(a)), micron(flat(b)));
+            let (z0, z1) = (thousandth(a[2] - base), thousandth(b[2] - base));
+            r.offset = z0;
+            r.end_offset = ((z1 - z0).abs() > 1e-6).then_some(z1);
+            r.justify = crate::model::Justify::Centre;
+            r.imported = None;
+            if flat(a).dist(flat(b)) < TOL {
+                (r.end, r.angle) = (r.start, turn);
+            }
+        }
+    };
+    let mut made = Vec::new();
+    for (a, b) in [(p1, p2), (p3, p4)] {
+        let mut e = like.clone();
+        place(&mut e, a, b);
+        made.push(m.insert(e));
+    }
+    if let Some(e) = m.elements.get_mut(middle) {
+        place(e, p2, p3);
+    }
+    let ids = vec![id, made[0], middle, made[1], end];
+    let placed = crate::fittings::place(s, &ids, &crate::fittings::Options::default())?;
+    Ok(json!({"ids": ids, "by": by, "fittings": placed.fittings, "notes": placed.notes}))
+}
+
+pub(super) fn pile_cap(s: &mut Session, p: &Value) -> R {
+    let c = "pile_cap";
+    only(
+        c,
+        p,
+        &["at", "level", "rows", "columns", "spacing", "diameter", "length", "thickness", "edge", "offset", "angle", "material", "group"],
+    )?;
+    let level = level_param(c, &s.model, p, "level")?;
+    let at = point_req(c, p, "at")?;
+    let (rows, columns) = (count(c, p, "rows", 2, 1, 20)?, count(c, p, "columns", 2, 1, 20)?);
+    let d = within(c, p, "diameter", 400.0, 50.0, 5000.0)?;
+    let spacing = within(c, p, "spacing", 3.0 * d, d, 50_000.0)?;
+    let length = within(c, p, "length", 10_000.0, 100.0, 200_000.0)?;
+    let thickness = within(c, p, "thickness", 800.0, 50.0, 10_000.0)?;
+    let edge = within(c, p, "edge", 150.0, 0.0, 5000.0)?;
+    let offset = within(c, p, "offset", 0.0, -MAX_COORD, MAX_COORD)?;
+    let angle = angle_param(c, p, "angle")?.unwrap_or(0.0);
+    let material = string(c, p, "material")?.unwrap_or_default();
+    if !material.is_empty() && !s.model.materials.contains_key(&material) {
+        return Err(bad(c, format!("there's no material `{material}`")));
+    }
+    let side = |n: usize| (n - 1) as f64 * spacing + d + 2.0 * edge;
+    let (w, h) = (side(columns), side(rows));
+    let kind = format!("Pile Cap {} x {}", hundredth(w), hundredth(h));
+    if !s.model.types.footing.contains_key(&kind) {
+        edit_type(s, &json!({"category": "footing", "name": kind, "width": hundredth(w), "depth": hundredth(h)}))?;
+    }
+    let cap =
+        footing(s, &json!({"at": [at.0, at.1], "type": kind, "level": level, "offset": offset, "thickness": thickness, "angle": angle}))?;
+    let mut ids: Vec<Id> = cap["id"].as_u64().into_iter().collect();
+    let ux = P2(angle.to_radians().cos(), angle.to_radians().sin());
+    let turned = |x: f64, y: f64| at + ux * x + ux.perp() * y;
+    let pile = crate::made::pile(s, d, length, &material).map_err(|e| bad(c, e))?;
+    for i in 0..rows {
+        for j in 0..columns {
+            let q = turned((j as f64 - (columns - 1) as f64 / 2.0) * spacing, (i as f64 - (rows - 1) as f64 / 2.0) * spacing);
+            // Its head 75 mm in the cap.
+            let head = offset - thickness + 75.0_f64.min(thickness / 2.0);
+            let k = component_cmd(s, &json!({"family": pile, "at": [q.0, q.1], "level": level, "offset": hundredth(head)}))?;
+            ids.extend(k["id"].as_u64());
+        }
+    }
+    let mut out = grouped(s, c, p, ids)?;
+    out["piles"] = json!(rows * columns);
+    Ok(out)
+}
+
+/// The structural columns told, or every one that stands on something of its own.
+fn feet(c: &str, m: &Model, p: &Value) -> Result<Vec<Id>, String> {
+    let given = !absent(p.get("ids")) || !absent(p.get("id"));
+    let from: Vec<Id> = if given { ids_param(c, m, p)? } else { m.elements.keys().copied().collect() };
+    let out: Vec<Id> = from.into_iter().filter(|i| matches!(m.elements.get(*i), Some(Element::StructuralColumn(_)))).collect();
+    if out.is_empty() {
+        return Err(bad(c, if given { "`ids` are structural columns" } else { "the project has no structural columns" }));
+    }
+    if out.len() > MOST {
+        return Err(bad(c, format!("{} columns are more than {MOST}: pick some", out.len())));
+    }
+    Ok(out)
+}
+
+/// Footings at Columns: an isolated footing under each structural column that has none.
+pub(super) fn footings_at_columns(s: &mut Session, p: &Value) -> R {
+    let c = "footings_at_columns";
+    only(c, p, &["ids", "id", "type", "thickness", "group"])?;
+    let feet = feet(c, &s.model, p)?;
+    let kind = string(c, p, "type")?;
+    let thickness = within(c, p, "thickness", 400.0, 50.0, 10_000.0)?;
+    let m = &s.model;
+    let there: Vec<(P2, f64, f64)> = m
+        .elements
+        .values()
+        .filter(|e| e.category() == "footing")
+        .filter_map(|e| Some((e.column()?.at, m.column_span(e))))
+        .map(|(at, (a, b))| (at, a, b))
+        .collect();
+    let mut plan: Vec<(P2, f64, f64, Guid)> = Vec::new();
+    let (mut standing, mut notes): (usize, Vec<String>) = (0, Vec::new());
+    for id in feet {
+        let Some(e) = m.elements.get(id) else { continue };
+        let Some(k) = e.column() else { continue };
+        let (z, _) = m.column_span(e);
+        // One on another column's head needs none, nor does one with a footing under it.
+        let on_column = m.elements.iter().any(|(i, o)| {
+            *i != id
+                && matches!(o, Element::StructuralColumn(_))
+                && o.column().is_some_and(|o| o.at.dist(k.at) < 50.0)
+                && m.column_span(o).0 < z - 1.0
+                && m.column_span(o).1 > z - 50.0
+        });
+        let founded = there.iter().any(|(at, a, b)| at.dist(k.at) < 50.0 && *a < z + 1.0 && *b > z - 50.0);
+        if on_column || founded || plan.iter().any(|o| o.0.dist(k.at) < 50.0 && (o.1 - z).abs() < 50.0) {
+            standing += 1;
+        } else if k.attach_base.is_some() {
+            notes.push(format!("{id} stands on what its base is attached to: it gets no footing"));
+        } else {
+            plan.push((k.at, z, k.angle, k.level));
+        }
+    }
+    let mut made = Vec::new();
+    for (at, z, angle, level) in plan {
+        let offset = hundredth(z - s.model.elevation(level));
+        let mut q = json!({"at": [at.0, at.1], "level": level, "offset": offset, "thickness": thickness, "angle": angle});
+        if let Some(k) = &kind {
+            q["type"] = json!(k);
+        }
+        made.extend(footing(s, &q)?["id"].as_u64());
+    }
+    let mut out = grouped(s, c, p, made)?;
+    out["standing"] = json!(standing);
+    out["notes"] = json!(notes);
+    Ok(out)
+}
+
+/// Base Plates: a plate with anchor bolts under each structural column, which starts on top of it.
+pub(super) fn base_plate(s: &mut Session, p: &Value) -> R {
+    let c = "base_plate";
+    only(c, p, &["ids", "id", "thickness", "edge", "bolts", "diameter", "material"])?;
+    let feet = feet(c, &s.model, p)?;
+    refuse_pinned(c, &s.model, &feet, "raised onto a plate")?;
+    let thickness = within(c, p, "thickness", 25.0, 5.0, 500.0)?;
+    let d = within(c, p, "diameter", 20.0, 5.0, 200.0)?;
+    let edge = within(c, p, "edge", 100.0, 0.0, 2000.0)?;
+    let bolts = count(c, p, "bolts", 4, 0, 8)?;
+    if ![0, 4, 8].contains(&bolts) {
+        return Err(bad(c, "`bolts` is 0, 4 or 8"));
+    }
+    if bolts > 0 && edge < 3.0 * d {
+        return Err(bad(c, format!("bolts of {d} mm need an `edge` of {} mm or more round the column", 3.0 * d)));
+    }
+    let material = string(c, p, "material")?.unwrap_or_else(|| if s.model.materials.contains_key("Metal") { "Metal" } else { "" }.into());
+    if !material.is_empty() && !s.model.materials.contains_key(&material) {
+        return Err(bad(c, format!("there's no material `{material}`")));
+    }
+    let (mut made, mut standing, mut notes) = (Vec::new(), 0, Vec::new());
+    for id in feet {
+        let m = &s.model;
+        let Some(e) = m.elements.get(id) else { continue };
+        let (Some(k), Some(t)) = (e.column().cloned(), m.column_type(e)) else { continue };
+        let (w, h) = (t.width, if t.round { t.width } else { t.depth });
+        let (z0, z1) = m.column_span(e);
+        let plated = m.elements.values().any(|o| match o {
+            Element::Component(o) => {
+                o.family.starts_with("Base Plate ") && o.at.dist(k.at) < 1.0 && (m.elevation(o.level) + o.offset - z0).abs() < 501.0
+            }
+            _ => false,
+        });
+        if plated {
+            standing += 1;
+            continue;
+        }
+        if k.attach_base.is_some() || z1 - z0 <= thickness + 1.0 {
+            notes.push(format!("{id}: its base is attached, or it is too short to stand on a plate"));
+            continue;
+        }
+        let family = crate::made::base_plate(s, [w + 2.0 * edge, h + 2.0 * edge, thickness], bolts, d, &material).map_err(|e| bad(c, e))?;
+        let done = component_cmd(
+            s,
+            &json!({"family": family, "at": [k.at.0, k.at.1], "level": k.level, "offset": hundredth(k.base_offset), "angle": k.angle}),
+        )?;
+        made.extend(done["id"].as_u64());
+        // The column starts on the plate, its head where it was.
+        if let Some(col) = s.model_mut().elements.get_mut(id).and_then(Element::column_mut) {
+            col.base_offset = hundredth(col.base_offset + thickness);
+            if col.top_level.is_none() {
+                col.height = hundredth(col.height - thickness);
+            }
+        }
+    }
+    Ok(json!({"ids": made, "standing": standing, "notes": notes}))
 }

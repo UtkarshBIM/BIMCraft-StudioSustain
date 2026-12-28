@@ -14,7 +14,10 @@ their shape as a mesh, so plans, sections, 3D, IFC and schedules draw them as an
 component (`Component::made`, `made.rs`):
 
 - `Sweep`: a profile ([out from the edge, up]) along the faces of walls, the edges of floors or roofs, or a roof's level edges
-  alone. Mitred at corners, closed where the path closes, broken at the doors and windows it meets.
+  alone. Mitred at corners, closed where the path closes, broken at the doors and windows it meets. With `cut` it is a reveal
+  (`wall_reveal`): its family's form is a void, which `Model::hosted_voids` takes out of the walls it runs along, in 3D, plans,
+  sections and IFC (an opening of the wall). A reveal draws nothing of its own, so it isn't picked in a view: it is selected
+  when made, in a schedule or by its id.
 - `Hanger`: a place along a run, clevis or trapeze, its rod's diameter, and the top of its rods; with none given they go up
   to the underside of the floor or roof over them, else to the next level.
 - `Cap`: an end of a run. `Flex`: points, a diameter, and what each end is joined to. `Text`: the letters.
@@ -29,9 +32,13 @@ older version draws the family as it was last made.
 
 ## What is made once
 
-An array, parallel runs, a beam system, braces, a truss and a stacked wall are ordinary elements, grouped when asked (`group`),
+Parallel runs, a beam system, braces, a truss and a stacked wall are ordinary elements, grouped when asked (`group`),
 and hold no definition: change them as elements, or in the group. A truss's bars meet at their centre lines and none is cut
 back (`join` off). A stacked wall's parts are walls one on another, each with its own type.
+
+An array's elements are ordinary ones too, but the project remembers them (`Model::arrays`), so `edit_array` changes their
+number or their spacing afterwards: the ones over the number are deleted, the ones short of it copied from the first, and what
+was moved by hand keeps its distance from its place. An array one of whose elements is left is forgotten.
 
 `join_geometry` is `cut_geometry` with the choice made: of two that overlap the weaker is cut (structural column, footing,
 floor, roof, beam, wall and column, ceiling), so what they share is counted once. `switch_join_order` turns a pair round.
@@ -43,11 +50,19 @@ floor, roof, beam, wall and column, ceiling), so what they share is counted once
 - `run_openings`, Openings for Runs: a Wall Opening in each straight upright wall a pipe, a duct, a conduit or a tray passes
   through from face to face, and a shaft through each slab alone, `clearance` past the run and its insulation. A run slantwise
   to its wall gets a longer hole. Those close together in a wall share one, sizes go up to a whole 10 mm, and a run that has
-  its opening is left. It opens for what is there now: the openings don't follow the run, so run it again after a change and
-  delete the old ones. A curved or slanted wall, and a hole that would run into a door, are named in `notes`.
+  its opening is left. It opens for what is there now: the openings don't follow the run, so run it again after a change;
+  those it made (`Model::run_openings`) that no run goes through any more are deleted then, one placed by hand never. A curved or slanted wall, and a hole that would run into a door, are named in `notes`.
 - `cut_to_lengths`: pieces of a stock length from a run's start, a union between every two of a pipe, a duct or a tray.
 - `route`, Route Between: the free ends of two elements joined in square turns, the fewest corners first, then the shortest.
   Runs grow to the first and the last corner. It doesn't look for what stands in the way: check with `clash`.
+- `route_around`, Route Around: a jog over, under or beside what is in a run's way and back to its line, in five pieces with
+  four bends, `clearance` from it, insulation and the bends' own reach counted. `auto` takes over or under, whichever is the
+  shorter; it doesn't look for what else stands there. It needs room along the run for the bends, and says how much.
+- `connect_into` takes several components (`ids`): each is joined to the piece of the run beside it, as every tee splits it.
+- `footings_at_columns`: an isolated footing under each structural column that has none and stands on no other column, its top at the
+  column's base. A footing of its own, which doesn't follow the column. `base_plate`: a plate and its anchor bolts under a column,
+  a component IFC writes as `IfcDiscreteAccessory` (`ANCHORPLATE`); the column's base goes up by the plate's thickness.
+- `pile_cap`: a footing on rows of bored piles, the piles components of a family that IFC writes as `IfcPile`.
 - `lay_out`: a family evenly over rooms or an outline, half as far from the walls as from one another.
 - `columns_at_grids` and `beams_on_grids`: Revit's At Grids and On Grids; what stands or spans already is left.
 - `graded_region`, Graded Region (Massing & Site): a level pad in a toposolid, with banks at a slope out to where they meet the
@@ -75,8 +90,9 @@ thickness. A plan draws rungs at Medium and slots at Fine, nothing at Coarse; IF
 
 ## In the desktop
 
-Modify: Array, Split with Gap, Join, Unjoin and Switch Join Order, and Edit on a made component selected (also in its
-right-click menu). Architecture: Wall Sweep, Slab Edge, Fascia, Gutter, Stacked Wall, Model Text. Structure: Columns at Grids, Beams
-on Grids, Beam System (BS), Brace (BR), Truss. Plumbing, HVAC and Electrical: Parallel Runs, Route Between, Connect Into, Cap Open
+Modify: Array, Edit Array, Split with Gap, Join, Unjoin and Switch Join Order, and Edit on a made component selected (also in its
+right-click menu). Architecture: Wall Sweep, Wall Reveal, Slab Edge, Fascia, Gutter,
+Roof Soffit, Stacked Wall, Model Text. Structure: Columns at Grids, Beams
+on Grids, Beam System (BS), Brace (BR), Truss, Pile Cap. Plumbing, HVAC and Electrical: Parallel Runs, Route Between, Route Around, Connect Into, Cap Open
 Ends, Cut to Lengths, Insulation, Hanger, Openings for Runs, Lay Out in Room, Flex Duct (FD), Flex Pipe (FP). A tool that takes the selection asks its fields in a window; one that takes clicks is `Tool::Make`, its
 fields in the Options Bar, and works in plans. A field left empty is the command's default, shown as a hint.

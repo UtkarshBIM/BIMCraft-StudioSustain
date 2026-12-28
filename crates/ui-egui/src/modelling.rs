@@ -103,6 +103,14 @@ pub(crate) const ITEMS: &[Item] = &[
         ],
     },
     Item {
+        command: "edit_array",
+        label: "Edit Array",
+        tip: msg!("Edit Array: another number of elements in the array the selected one is in, or another spacing between them"),
+        icon: Icon::EditArray,
+        takes: Takes::Selection(&[], 1),
+        fields: &[number("count", msg!("Number"), ""), number("angle", msg!("Angle"), "")],
+    },
+    Item {
         command: "split_with_gap",
         label: "Split with Gap",
         tip: msg!("Split with Gap: click a wall or a run where to split it; the two parts stand the gap apart"),
@@ -159,7 +167,9 @@ pub(crate) const ITEMS: &[Item] = &[
     Item {
         command: "connect_into",
         label: "Connect Into",
-        tip: msg!("Connect Into: select a fixture, a terminal or equipment and a run; it is joined to the run with the fittings it needs"),
+        tip: msg!(
+            "Connect Into: select fixtures, terminals or equipment and one run; each is joined to the run with the fittings it needs"
+        ),
         icon: Icon::ConnectInto,
         takes: Takes::Selection(&[], 2),
         fields: &[],
@@ -215,6 +225,30 @@ pub(crate) const ITEMS: &[Item] = &[
         icon: Icon::Route,
         takes: Takes::Selection(&[], 2),
         fields: &[],
+    },
+    Item {
+        command: "route_around",
+        label: "Route Around",
+        tip: msg!(
+            "Route Around: select a pipe, a duct, a conduit or a tray first, then what is in its way; it goes over, under or beside it and back to its line"
+        ),
+        icon: Icon::RouteAround,
+        takes: Takes::Selection(&[], 2),
+        fields: &[
+            choice(
+                "side",
+                msg!("Side"),
+                &[
+                    ("auto", msg!("Over or under")),
+                    ("over", msg!("Over")),
+                    ("under", msg!("Under")),
+                    ("left", msg!("Left")),
+                    ("right", msg!("Right")),
+                ],
+            ),
+            length("clearance", msg!("Clearance"), 50.0),
+            choice("angle", msg!("Angle"), &[("45", "45°"), ("30", "30°"), ("60", "60°"), ("90", "90°")]),
+        ],
     },
     Item {
         command: "lay_out",
@@ -285,6 +319,20 @@ pub(crate) const ITEMS: &[Item] = &[
         ],
     },
     Item {
+        command: "wall_reveal",
+        label: "Wall Reveal",
+        tip: msg!("Wall Reveal: a groove cut along a face of the selected walls"),
+        icon: Icon::WallReveal,
+        takes: Takes::Selection(&["wall"], 1),
+        fields: &[
+            choice("side", msg!("Side"), &[("exterior", msg!("Exterior")), ("interior", msg!("Interior"))]),
+            length("width", msg!("Depth"), 20.0),
+            length("depth", msg!("Height"), 20.0),
+            length("height", msg!("Offset from Base"), 0.0),
+            flag("from_top", msg!("From the walls' top")),
+        ],
+    },
+    Item {
         command: "slab_edge",
         label: "Slab Edge",
         tip: msg!("Slab Edge: a thicker edge along the selected floors"),
@@ -327,7 +375,11 @@ pub(crate) const ITEMS: &[Item] = &[
         ),
         icon: Icon::GradedRegion,
         takes: Takes::Path(3),
-        fields: &[length("elevation", msg!("Elevation"), 0.0), number("slope", msg!("Bank Slope"), "45")],
+        fields: &[
+            length("elevation", msg!("Elevation"), 0.0),
+            number("slope", msg!("Bank Slope"), "45"),
+            Field { key: "floor", label: msg!("Floor Type"), kind: Kind::Type("floor") },
+        ],
     },
     Item {
         command: "model_text",
@@ -391,6 +443,49 @@ pub(crate) const ITEMS: &[Item] = &[
         ],
     },
     Item {
+        command: "pile_cap",
+        label: "Pile Cap",
+        tip: msg!("Pile Cap: click where it stands; a footing on rows of bored piles"),
+        icon: Icon::PileCap,
+        takes: Takes::Clicks(1),
+        fields: &[
+            number("columns", msg!("Columns"), "2"),
+            number("rows", msg!("Rows"), "2"),
+            length("diameter", msg!("Diameter"), 400.0),
+            open("spacing", msg!("Spacing")),
+            length("length", msg!("Pile Length"), 10_000.0),
+            length("thickness", msg!("Thickness"), 800.0),
+            length("offset", msg!("Offset"), 0.0),
+            GROUP,
+        ],
+    },
+    Item {
+        command: "footings_at_columns",
+        label: "Footings at Columns",
+        tip: msg!("Footings at Columns: an isolated footing under each selected structural column that has none"),
+        icon: Icon::ColumnFootings,
+        takes: Takes::Selection(&["structuralcolumn"], 1),
+        fields: &[
+            Field { key: "type", label: msg!("Footing Type"), kind: Kind::Type("footing") },
+            length("thickness", msg!("Thickness"), 400.0),
+            GROUP,
+        ],
+    },
+    Item {
+        command: "base_plate",
+        label: "Base Plates",
+        tip: msg!("Base Plates: a plate with anchor bolts under each selected structural column, which then starts on it"),
+        icon: Icon::BasePlate,
+        takes: Takes::Selection(&["structuralcolumn"], 1),
+        fields: &[
+            length("thickness", msg!("Thickness"), 25.0),
+            length("edge", msg!("Past the Column"), 100.0),
+            number("bolts", msg!("Bolts"), "4"),
+            length("diameter", msg!("Diameter"), 20.0),
+            MATERIAL,
+        ],
+    },
+    Item {
         command: "stacked_wall",
         label: "Stacked Wall",
         tip: msg!("Stacked Wall: click the points of a wall made of two types, one on the other; Enter ends it"),
@@ -415,6 +510,8 @@ pub(crate) fn item(command: &str) -> Option<&'static Item> {
 pub(crate) struct Modelling {
     pub(crate) values: BTreeMap<(&'static str, &'static str), String>,
     window: Option<Window>,
+    /// What was selected when a tool that takes clicks for it was started: starting one clears the selection.
+    on: Vec<Id>,
 }
 
 struct Window {
@@ -442,6 +539,7 @@ fn made_of(made: &Made) -> Option<(&'static str, Value)> {
             "Slab Edge" => "slab_edge",
             "Fascia" => "fascia",
             "Gutter" => "gutter",
+            "Wall Reveal" => "wall_reveal",
             _ => "wall_sweep",
         },
         Made::Hanger { .. } => "hanger",
@@ -515,6 +613,8 @@ fn fields(ui: &mut Ui, app: &mut Modelling, item: &'static Item, m: &bimcraft_co
                 let names: Vec<String> = match f.kind {
                     Kind::Type("wall") => m.types.wall.keys().cloned().collect(),
                     Kind::Type("ceiling") => m.types.ceiling.keys().cloned().collect(),
+                    Kind::Type("floor") => m.types.floor.keys().cloned().collect(),
+                    Kind::Type("footing") => m.types.footing.keys().cloned().collect(),
                     Kind::Type("structuralcolumn") => m.types.structural_column.keys().cloned().collect(),
                     Kind::Type(of) => m.types.runs.get(of).map(|r| r.keys().cloned().collect()).unwrap_or_default(),
                     Kind::Family => m
@@ -530,6 +630,7 @@ fn fields(ui: &mut Ui, app: &mut Modelling, item: &'static Item, m: &bimcraft_co
                 let usual = match f.kind {
                     Kind::Material => t("<By default>"),
                     Kind::Family => t(msg!("<Choose>")),
+                    Kind::Type("floor") => t("<None>"),
                     _ => t("<As last used>"),
                 };
                 let shown = if value.is_empty() { usual.to_string() } else { value.clone() };
@@ -634,7 +735,14 @@ impl BimApp {
             _ if self.plan_level().is_none() => {
                 self.status = Status { text: tf("{}: open a floor plan to draw it in", &[t(item.label)]), error: true };
             }
-            _ => self.set_tool(Tool::Make(item.command, Vec::new())),
+            _ => {
+                let on = self.selection.to_vec();
+                self.set_tool(Tool::Make(item.command, Vec::new()));
+                if matches!(command, "array" | "graded_region") {
+                    self.selection.clone_from(&on);
+                    self.modelling.on = on;
+                }
+            }
         }
     }
 
@@ -652,13 +760,26 @@ impl BimApp {
             "connect_into" => {
                 let m = &self.session.model;
                 let (runs, others): (Vec<Id>, Vec<Id>) = ids.iter().partition(|id| m.run_of(**id).is_some());
-                let ([run], [id]) = (runs.as_slice(), others.as_slice()) else {
-                    self.modelling_error(t("Select one component and the pipe, duct or cable tray to join it to.").into());
+                let ([run], [_, ..]) = (runs.as_slice(), others.as_slice()) else {
+                    self.modelling_error(t("Select components and the one pipe, duct or cable tray to join them to.").into());
                     return false;
                 };
-                p["id"] = json!(id);
+                p["ids"] = json!(others);
                 p["run"] = json!(run);
             }
+            "route_around" => {
+                let m = &self.session.model;
+                let Some(run) = ids.iter().copied().find(|id| m.elements.get(*id).is_some_and(|e| RUNS.contains(&e.category()))) else {
+                    self.modelling_error(t("Select the pipe, duct, conduit or cable tray first, then what is in its way.").into());
+                    return false;
+                };
+                p["id"] = json!(run);
+                p["around"] = json!(ids.iter().filter(|id| **id != run).collect::<Vec<_>>());
+                if let Some(a) = p["angle"].as_str().and_then(|a| a.parse::<f64>().ok()) {
+                    p["angle"] = json!(a);
+                }
+            }
+            "edit_array" => p["id"] = json!(ids.first()),
             "brace" => p["columns"] = json!(ids),
             "route" => {
                 let [from, to] = ids[..] else {
@@ -709,7 +830,7 @@ impl BimApp {
 
     /// Selects what `item` made, and says what it notes.
     fn modelling_done(&mut self, item: &Item, made: &Value) {
-        if !matches!(item.command, "insulation" | "join_geometry") {
+        if !matches!(item.command, "insulation" | "join_geometry" | "edit_array") {
             let ids: Vec<Id> = made["ids"].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
             let group = made["group"].as_u64();
             if item.command != "array" && (group.is_some() || !ids.is_empty()) {
@@ -774,7 +895,7 @@ impl BimApp {
                 egui::Grid::new("modelling-fields").num_columns(2).spacing([14.0, 8.0]).show(ui, |ui| {
                     fields(ui, state, item, &model, !edits.is_empty(), false);
                 });
-                if !edits.is_empty() && matches!(item.command, "wall_sweep" | "slab_edge" | "fascia" | "gutter") {
+                if !edits.is_empty() && matches!(item.command, "wall_sweep" | "wall_reveal" | "slab_edge" | "fascia" | "gutter") {
                     ui.label(RichText::new(t("A size left empty stays as it is.")).color(pal().muted));
                 }
                 if let Some(e) = &w.error {
@@ -858,7 +979,7 @@ impl BimApp {
             }
             match command {
                 "array" => {
-                    p["ids"] = json!(self.selection.to_vec());
+                    p["ids"] = json!(self.modelling.on);
                     if p["mode"] == "radial" {
                         p["about"] = at(first);
                         if p.get("angle").is_none() {
@@ -875,13 +996,14 @@ impl BimApp {
                         p["text"] = json!(t("Model Text"));
                     }
                 }
+                "pile_cap" => p["at"] = at(first),
                 "brace" | "truss" => {
                     p["start"] = at(first);
                     p["end"] = at(last);
                 }
                 "beam_system" => p["boundary"] = json!(all),
                 "graded_region" => {
-                    p["id"] = json!(self.selection.first());
+                    p["id"] = json!(self.modelling.on.first());
                     p["boundary"] = json!(all);
                     if p.get("elevation").is_none() {
                         p["elevation"] = json!(0);
@@ -963,6 +1085,12 @@ impl BimApp {
         }
     }
 
+    /// Whether something selected cuts, or is cut by, another element: Unjoin and Switch Join Order have something to do.
+    pub(crate) fn joined_selected(&self) -> bool {
+        let m = &self.session.model;
+        !m.cuts.is_empty() && self.selection.iter().filter_map(|id| m.elements.guid(*id)).any(|g| m.cuts.iter().any(|c| c.contains(&g)))
+    }
+
     /// Small buttons of the tools `commands`.
     pub(crate) fn modelling_small(&mut self, ui: &mut Ui, commands: &[&str]) {
         for i in commands.iter().filter_map(|c| item(c)) {
@@ -974,6 +1102,15 @@ impl BimApp {
 
     /// With a sweep, a hanger, a flexible run or a model text selected: its Edit.
     pub(crate) fn made_panel(&mut self, ui: &mut Ui) {
+        let m = &self.session.model;
+        let arrayed = self
+            .selection
+            .iter()
+            .filter_map(|id| m.elements.guid(*id))
+            .any(|g| m.arrays.iter().any(|a| a.items.iter().flatten().any(|i| *i == g)));
+        if arrayed && self.tool == Tool::Modify {
+            panel(ui, msg!("Modify Array"), |ui| self.modelling_buttons(ui, &["edit_array"]));
+        }
         if self.made_selected().is_empty() {
             return;
         }

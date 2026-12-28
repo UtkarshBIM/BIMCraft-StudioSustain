@@ -475,6 +475,12 @@ const DIALOG_COMMANDS: &[&str] = &[
     "run_openings",
     "cut_to_lengths",
     "route",
+    "route_around",
+    "pile_cap",
+    "footings_at_columns",
+    "base_plate",
+    "wall_reveal",
+    "edit_array",
     "lay_out",
     "columns_at_grids",
     "beams_on_grids",
@@ -813,13 +819,12 @@ fn command_category(id: &str, menu: Option<&str>) -> Category {
         "undo" | "redo" | "modify" | "move" | "copy" | "rotate" | "mirror" | "align" | "offset" | "corner" | "split" | "trim_extend"
         | "delete" | "paint" | "linework" | "match_properties" | "fillet" | "join_polyline" | "explode" | "vertex" | "convert_spline"
         | "create_group" | "ungroup" | "detail_line" | "detail_group" | "repeating_detail" | "flip" | "select_by_id" | "ids_of"
-        | "filter_selection" | "array" | "split_with_gap" | "join_geometry" | "unjoin_geometry" | "switch_join_order" | "edit_made" => {
-            Category::Edit
-        }
+        | "filter_selection" | "array" | "edit_array" | "split_with_gap" | "join_geometry" | "unjoin_geometry" | "switch_join_order"
+        | "edit_made" => Category::Edit,
         "wall" | "door" | "window" | "floor" | "ceiling" | "roof" | "stair" | "ramp" | "railing" | "room" | "room_separator" | "shaft"
         | "mass" | "show_mass" | "mass_floors" | "wall_by_face" | "floor_by_face" | "roof_by_face" | "update_by_face" | "component"
-        | "dormer" | "sketch" | "wall_sweep" | "slab_edge" | "fascia" | "gutter" | "soffit" | "graded_region" | "stacked_wall"
-        | "model_text" => Category::Architecture,
+        | "dormer" | "sketch" | "wall_sweep" | "wall_reveal" | "slab_edge" | "fascia" | "gutter" | "soffit" | "graded_region"
+        | "stacked_wall" | "model_text" => Category::Architecture,
         "column"
         | "structural_column"
         | "beam"
@@ -832,7 +837,10 @@ fn command_category(id: &str, menu: Option<&str>) -> Category {
         | "beams_on_grids"
         | "beam_system"
         | "brace"
-        | "truss" => Category::Structure,
+        | "truss"
+        | "pile_cap"
+        | "footings_at_columns"
+        | "base_plate" => Category::Structure,
         "section"
         | "elevation"
         | "sheet"
@@ -915,6 +923,7 @@ fn command_category(id: &str, menu: Option<&str>) -> Category {
         | "run_openings"
         | "cut_to_lengths"
         | "route"
+        | "route_around"
         | "lay_out"
         | "insulation"
         | "flex_duct"

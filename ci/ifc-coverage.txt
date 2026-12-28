@@ -145,3 +145,11 @@ brace {"start":[30000,66000],"end":[33000,66000],"top":3000}
 truss {"start":[40000,60000],"end":[48000,60000],"height":1200,"offset":3000}
 stacked_wall {"points":[[50000,60000],[55000,60000]],"parts":[{"height":900},{"height":2100}]}
 model_text {"text":"EXIT","at":[50000,62000],"size":300}
+wall_reveal {"ids":["@pierced.ids.0"],"width":15,"height":300}
+pile_cap {"at":[30000,70000],"length":6000}
+@bp = structural_column {"at":[36000,70000],"height":3000}
+footings_at_columns {"ids":["@bp.id"]}
+base_plate {"ids":["@bp.id"]}
+@jogged = duct {"points":[[40000,70000],[49000,70000]],"offset":2500}
+@inway = beam {"points":[[44500,68000],[44500,72000]],"offset":2600}
+route_around {"id":"@jogged.ids.0","around":"@inway.ids.0"}

@@ -121,7 +121,7 @@ impl BimApp {
     /// The Structure tab: Revit's Structure panel (a column, a beam, a structural floor) and its Foundation panel.
     pub(crate) fn structure_tab(&mut self, ui: &mut Ui) {
         self.tools(ui, "Select", &[(Icon::Modify, "Modify", "Modify (MD): select elements", Tool::Modify)]);
-        panel(ui, "Structure", |ui| {
+        ribbon::kept(ui, "Structure", |ui| {
             let tools: [(Icon, &str, &str, Tool); 2] = [
                 (Icon::Column, "Column", msg!("Structural Column (CL): click where it stands"), Tool::Stand("structuralcolumn")),
                 (
@@ -140,7 +140,12 @@ impl BimApp {
             if big_button(ui, Icon::Floor, "Floor: Structural", self.tool == Tool::Floor && self.floor_structural, tip).clicked() {
                 self.structural_floor();
             }
-            self.modelling_buttons(ui, &["columns_at_grids", "beams_on_grids", "beam_system", "brace", "truss"]);
+        });
+        ribbon::yielding(ui, msg!("Structural Layout"), |ui| {
+            self.modelling_buttons(
+                ui,
+                &["columns_at_grids", "beams_on_grids", "beam_system", "brace", "truss", "pile_cap", "footings_at_columns", "base_plate"],
+            );
         });
         panel(ui, msg!("Reinforcement"), |ui| {
             let tip = msg!("Reinforce (RF): bars by rules for the selected beam, column, footing or floor");

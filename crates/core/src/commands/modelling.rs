@@ -3,8 +3,9 @@
 //! split with a gap, stacked walls and model text ([`crate::made`] holds the shapes that follow what they are made for).
 
 use super::*;
-use crate::made::{self, Along, Hanging, Joint, MAX_PROFILE, Made};
+use crate::made::{self, Along, Array, Hanging, Joint, MAX_PROFILE, Made, Step};
 use crate::model::{Component, Insulation};
+use crate::view3d::sub;
 
 /// The most elements one command makes.
 pub(super) const MOST: usize = 5000;
@@ -40,7 +41,6 @@ pub(super) fn array(s: &mut Session, p: &Value) -> R {
         return Err(bad(c, format!("{n} of {} elements are more than {MOST}", ids.len())));
     }
     let last = flag(c, p, "last")?;
-    let steps = if last { (n - 1) as f64 } else { 1.0 };
     let mut group = None;
     if flag(c, p, "group")? {
         let made = crate::groups::commands::create_group(s, &json!({"ids": ids}))?;
@@ -48,17 +48,13 @@ pub(super) fn array(s: &mut Session, p: &Value) -> R {
         ids = vec![id];
         group = Some(id);
     }
-    let mut made = Vec::new();
-    match choice(c, p, "mode", &["linear", "radial"], "linear")? {
+    let step = match choice(c, p, "mode", &["linear", "radial"], "linear")? {
         "linear" => {
             let (by, dz) = shift_param(c, p)?;
             if by.length() < TOL && dz.abs() < TOL {
                 return Err(bad(c, "`by` is how far each copy is from the one before (or, with `last`, the last from the first)"));
             }
-            for i in 1..n {
-                let k = i as f64 / steps;
-                made.extend(ids_in(&copy(s, &json!({"ids": ids, "by": [by.0 * k, by.1 * k, dz * k]}))?));
-            }
+            Step::Linear { by: [by.0, by.1, dz] }
         }
         _ => {
             let about = point_req(c, p, "about")?;
@@ -66,16 +62,19 @@ pub(super) fn array(s: &mut Session, p: &Value) -> R {
             if angle.abs() < 0.01 {
                 return Err(bad(c, "`angle` is how far each copy turns from the one before (or, with `last`, the last from the first)"));
             }
-            // All the way round, the last would stand on the first.
-            let steps = if last && angle.abs() > 359.99 { n as f64 } else { steps };
-            for i in 1..n {
-                made.extend(ids_in(&rotate(
-                    s,
-                    &json!({"ids": ids, "about": [about.0, about.1], "angle": angle * i as f64 / steps, "copy": true}),
-                )?));
-            }
+            Step::Radial { about, angle }
         }
+    };
+    let mut array = Array { items: vec![ids.iter().map(|id| s.model.guid(*id)).collect()], step, last };
+    let mut made = Vec::new();
+    for i in 1..n {
+        let new = array_copy(s, &array.step, &ids, array.place(i, n))?;
+        array.items.push(new.iter().map(|id| s.model.guid(*id)).collect());
+        made.extend(new);
     }
+    let m = s.model_mut();
+    drop_dead_arrays(m);
+    m.arrays.push(array);
     let mut out = json!({"ids": made, "count": n});
     if let Some(g) = group {
         out["group"] = json!(g);
@@ -83,8 +82,105 @@ pub(super) fn array(s: &mut Session, p: &Value) -> R {
     Ok(out)
 }
 
+/// Elements `ids` copied to `place` from where they stand: shifted, or turned about the array's middle.
+fn array_copy(s: &mut Session, step: &Step, ids: &[Id], place: P3) -> Result<Vec<Id>, String> {
+    Ok(ids_in(&match step {
+        Step::Linear { .. } => copy(s, &json!({"ids": ids, "by": place}))?,
+        Step::Radial { about, .. } => rotate(s, &json!({"ids": ids, "about": [about.0, about.1], "angle": place[0], "copy": true}))?,
+    }))
+}
+
+/// Forgets the arrays fewer than two of whose items are left.
+fn drop_dead_arrays(m: &mut Model) {
+    let live: Vec<Array> =
+        m.arrays.iter().filter(|a| a.items.iter().filter(|i| i.iter().any(|g| m.elements.id(*g).is_some())).count() > 1).cloned().collect();
+    m.arrays = live;
+}
+
+pub(super) fn edit_array(s: &mut Session, p: &Value) -> R {
+    let c = "edit_array";
+    only(c, p, &["id", "count", "by", "angle", "last", "forget"])?;
+    let id = element_id(c, &s.model, p.get("id").unwrap_or(&Value::Null))?;
+    let g = s.model.guid(id);
+    let k = s
+        .model
+        .arrays
+        .iter()
+        .rposition(|a| a.items.iter().flatten().any(|x| *x == g))
+        .ok_or_else(|| bad(c, format!("{id} isn't in an array: `array` makes one")))?;
+    let old = s.model.arrays[k].clone();
+    if flag(c, p, "forget")? {
+        s.model_mut().arrays.remove(k);
+        return Ok(json!({"ids": [], "count": old.items.len()}));
+    }
+    let n = count(c, p, "count", old.items.len(), 2, 1000)?;
+    let mut new = old.clone();
+    if !absent(p.get("last")) {
+        new.last = flag(c, p, "last")?;
+    }
+    match &mut new.step {
+        Step::Linear { by } => {
+            if !absent(p.get("angle")) {
+                return Err(bad(c, "this array is linear: give `by`"));
+            }
+            if !absent(p.get("by")) {
+                let (d, dz) = shift_param(c, p)?;
+                *by = [d.0, d.1, dz];
+            }
+            if by.iter().all(|v| v.abs() < TOL) {
+                return Err(bad(c, "`by` is how far its elements stand apart"));
+            }
+        }
+        Step::Radial { angle, .. } => {
+            if !absent(p.get("by")) {
+                return Err(bad(c, "this array is radial: give `angle`"));
+            }
+            *angle = within(c, p, "angle", *angle, -360.0, 360.0)?;
+            if angle.abs() < 0.01 {
+                return Err(bad(c, "`angle` is how far its elements turn from one another"));
+            }
+        }
+    }
+    let live = |s: &Session, item: &[Guid]| -> Vec<Id> { item.iter().filter_map(|g| s.model.elements.id(*g)).collect() };
+    let gone: Vec<Id> = new.items.iter().skip(n).flat_map(|i| live(s, i)).collect();
+    new.items.truncate(n);
+    let from = new.items.iter().position(|i| !live(s, i).is_empty()).ok_or_else(|| bad(c, "none of its first elements is left"))?;
+    if live(s, &new.items[from]).len() * n > MOST {
+        return Err(bad(c, format!("{n} are more than {MOST} elements")));
+    }
+    if !gone.is_empty() {
+        delete(s, &json!({"ids": gone}))?;
+    }
+    // Each goes from where it stood to where it stands now, what was moved by hand with it.
+    for i in 0..new.items.len() {
+        let ids = live(s, &new.items[i]);
+        let by = sub(new.place(i, n), old.place(i, old.items.len()));
+        if ids.is_empty() || by.iter().all(|v| v.abs() < 1e-6) {
+            continue;
+        }
+        match &new.step {
+            Step::Linear { .. } => move_elements(s, &json!({"ids": ids, "by": by}))?,
+            Step::Radial { about, .. } => rotate(s, &json!({"ids": ids, "about": [about.0, about.1], "angle": by[0]}))?,
+        };
+    }
+    let mut made = Vec::new();
+    let source = live(s, &new.items[from]);
+    for i in new.items.len()..n {
+        let ids = array_copy(s, &new.step, &source, sub(new.place(i, n), new.place(from, n)))?;
+        new.items.push(ids.iter().map(|id| s.model.guid(*id)).collect());
+        made.extend(ids);
+    }
+    if let Some(a) = s.model_mut().arrays.get_mut(k) {
+        *a = new;
+    }
+    Ok(json!({"ids": made, "deleted": gone.len(), "count": n}))
+}
+
+/// A path runs make: the runs in order, its corners, and whether it closes.
+type Path = (Vec<Id>, Vec<P2>, bool);
+
 /// The paths runs `ids` make: each the runs in it in order, and its corners; those joined end to end by a fitting or at a point.
-fn paths_of(c: &str, m: &Model, ids: &[Id]) -> Result<Vec<(Vec<Id>, Vec<P2>, bool)>, String> {
+fn paths_of(c: &str, m: &Model, ids: &[Id]) -> Result<Vec<Path>, String> {
     struct End {
         run: usize,
         end: bool,
@@ -293,10 +389,70 @@ pub(super) fn cap_open_ends(s: &mut Session, p: &Value) -> R {
 
 pub(super) fn connect_into(s: &mut Session, p: &Value) -> R {
     let c = "connect_into";
-    only(c, p, &["id", "run", "type"])?;
+    only(c, p, &["id", "ids", "run", "type"])?;
     let m = &s.model;
-    let id = element_id(c, m, p.get("id").unwrap_or(&Value::Null))?;
-    let main = element_id(c, m, p.get("run").unwrap_or(&Value::Null))?;
+    let run = element_id(c, m, p.get("run").unwrap_or(&Value::Null))?;
+    if absent(p.get("ids")) {
+        let id = element_id(c, m, p.get("id").unwrap_or(&Value::Null))?;
+        return connect_one(s, p, id, run);
+    }
+    // One after the other, each into the piece of the run beside it: a tee splits it.
+    let ids = ids_param(c, m, p)?;
+    let (category, line) = m
+        .elements
+        .get(run)
+        .and_then(|e| Some((e.category(), m.run_geom(e)?)))
+        .ok_or_else(|| bad(c, format!("{run} isn't a pipe, a duct or a cable tray")))?;
+    let (mut made, mut fittings, mut notes) = (Vec::new(), Vec::new(), Vec::new());
+    for id in &ids {
+        let m = &s.model;
+        let Some(Element::Component(comp)) = m.elements.get(*id) else {
+            return Err(bad(c, format!("{id} isn't a component: give fixtures, terminals or equipment with connectors")));
+        };
+        let at = comp.at;
+        let flat = |q: P3| P2(q[0], q[1]);
+        let on = |q: P3| {
+            let (d, l) = (sub(line.b, line.a), line.length().max(1e-9));
+            let t = (view3d::dot(sub(q, line.a), d) / (l * l)).clamp(0.0, 1.0);
+            let r = sub(q, view3d::add(line.a, view3d::mul(d, t)));
+            view3d::dot(r, r) < 4.0
+        };
+        let piece = m
+            .elements
+            .iter()
+            .filter(|(_, e)| e.category() == category)
+            .filter_map(|(x, e)| Some((*x, m.run_geom(e)?)))
+            .filter(|(_, g)| on(g.a) && on(g.b))
+            .min_by(|(_, x), (_, y)| {
+                geom::dist_to_segment(at, flat(x.a), flat(x.b)).total_cmp(&geom::dist_to_segment(at, flat(y.a), flat(y.b)))
+            })
+            .map_or(run, |(x, _)| x);
+        // What can't be joined is said, and the rest are.
+        let before = Arc::clone(&s.model);
+        match connect_one(s, p, *id, piece) {
+            Ok(v) => {
+                made.extend(ids_in(&v));
+                fittings.extend(v["fittings"].as_array().into_iter().flatten().filter_map(Value::as_u64));
+                notes.extend(v["notes"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from));
+            }
+            Err(e) => {
+                s.model = before;
+                notes.push(e.trim_start_matches("connect_into: ").to_string());
+            }
+        }
+    }
+    if made.is_empty() {
+        return Err(bad(c, notes.first().cloned().unwrap_or_else(|| "give the components to join: `ids`".into())));
+    }
+    made.retain(|id| s.model.elements.contains_key(*id));
+    fittings.retain(|id| s.model.elements.contains_key(*id));
+    Ok(json!({"ids": made, "fittings": fittings, "notes": notes}))
+}
+
+/// Component `id` joined to run `main` by its free connector nearest it.
+fn connect_one(s: &mut Session, p: &Value, id: Id, main: Id) -> R {
+    let c = "connect_into";
+    let m = &s.model;
     let Some(Element::Component(comp)) = m.elements.get(id) else {
         return Err(bad(c, format!("{id} isn't a component: give a fixture, a terminal or equipment with a connector")));
     };
@@ -572,7 +728,7 @@ fn sweep(s: &mut Session, p: &Value, c: &str, name: &str, category: &str, profil
         if e.category() != category {
             return Err(bad(c, format!("{id} is a {}, not a {category}", e.category())));
         }
-        level = level.or_else(|| match e {
+        level = level.or(match e {
             Element::Wall(w) => Some(w.level),
             Element::Floor(f) => Some(f.level),
             Element::Roof(r) => Some(r.level),
@@ -594,6 +750,10 @@ fn sweep(s: &mut Session, p: &Value, c: &str, name: &str, category: &str, profil
         None => Vec::new(),
     };
     let from_top = flag(c, p, "from_top")?;
+    let cut = c == "wall_reveal";
+    if cut && ring.as_ref().is_some_and(|r| r.iter().any(|q| q.0 < 0.0)) {
+        return Err(bad(c, "a reveal's `profile` goes in from the face: its first numbers are 0 or more"));
+    }
     let made = Made::Sweep {
         name: name.into(),
         hosts: ids.iter().map(|id| m.guid(*id)).collect(),
@@ -604,6 +764,7 @@ fn sweep(s: &mut Session, p: &Value, c: &str, name: &str, category: &str, profil
         from_top,
         out: within(c, p, "out", 0.0, -5000.0, 5000.0)?,
         material: made_material(c, m, p)?,
+        cut,
     };
     let id = made::put(s, made, level, [0.0; 3], 0.0).map_err(|e| bad(c, e))?;
     Ok(json!({"ids": [id]}))
@@ -614,6 +775,20 @@ pub(super) fn wall_sweep(s: &mut Session, p: &Value) -> R {
     only(c, p, &["ids", "id", "side", "profile", "width", "depth", "height", "from_top", "out", "material"])?;
     let along = if choice(c, p, "side", &["exterior", "interior"], "exterior")? == "exterior" { Along::Exterior } else { Along::Interior };
     sweep(s, p, c, "Wall Sweep", "wall", "rectangle", (20.0, 100.0), along)
+}
+
+pub(super) fn wall_reveal(s: &mut Session, p: &Value) -> R {
+    let c = "wall_reveal";
+    only(c, p, &["ids", "id", "side", "profile", "width", "depth", "height", "from_top"])?;
+    let along = if choice(c, p, "side", &["exterior", "interior"], "exterior")? == "exterior" { Along::Exterior } else { Along::Interior };
+    let deep = within(c, p, "width", 20.0, 1.0, 5000.0)?;
+    for id in ids_param(c, &s.model, p)? {
+        let thick = s.model.wall(id).map_or(f64::INFINITY, |w| s.model.thickness(w));
+        if deep > thick - 1.0 {
+            return Err(bad(c, format!("`width` is how deep it goes in: less than the {} mm wall {id} is thick", hundredth(thick))));
+        }
+    }
+    sweep(s, p, c, "Wall Reveal", "wall", "rectangle", (20.0, 20.0), along)
 }
 
 pub(super) fn slab_edge(s: &mut Session, p: &Value) -> R {
@@ -756,7 +931,7 @@ pub(super) fn beam_system(s: &mut Session, p: &Value) -> R {
             })
             .collect();
         cuts.sort_by(f64::total_cmp);
-        for w in cuts.chunks_exact(2) {
+        for w in cuts.as_chunks::<2>().0 {
             if w[1] - w[0] < 10.0 {
                 continue;
             }
@@ -872,11 +1047,25 @@ pub(super) fn truss(s: &mut Session, p: &Value) -> R {
     } else {
         bars.extend([0, n].map(|i| (at(i as f64), offset, at(i as f64), top(i as f64), "web")));
     }
+    // Left to itself it is of steel tubes a tenth of its height across, not of the deep beams last drawn.
+    let beams = &s.model.types.runs.get("beam");
+    let usual = beams.and_then(|t| t.get("Steel Tube 150")).filter(|_| absent(p.get("chord"))).cloned().map(|mut t| {
+        t.width = (height / 100.0).round().clamp(5.0, 15.0) * 10.0;
+        t.depth = t.width;
+        (format!("Steel Tube {}", t.width), t)
+    });
+    if let Some((name, t)) = &usual
+        && beams.is_none_or(|b| !b.contains_key(name))
+    {
+        s.model_mut().types.runs.entry("beam".into()).or_default().insert(name.clone(), t.clone());
+    }
     let mut made = Vec::new();
     for (from, z0, to, z1, part) in bars {
         let mut q = json!({"points": [[from.0, from.1], [to.0, to.1]], "level": level, "offset": hundredth(z0), "end_offset": hundredth(z1), "justify": "centre"});
         if let Some(t) = p.get(part).or_else(|| p.get("chord")) {
             q["type"] = t.clone();
+        } else if let Some((name, _)) = &usual {
+            q["type"] = json!(name);
         }
         if from.dist(to) < TOL {
             made.push(post(s, c, q["type"].as_str(), made.first().copied(), (from, level, z0, z1), (b - a).unit())?);
@@ -948,7 +1137,8 @@ pub(super) fn join_geometry(s: &mut Session, p: &Value) -> R {
         return Err(bad(c, "give 2 to 200 elements to join: `ids`"));
     }
     // Those whose boxes touch.
-    let boxes: Vec<(Id, u8, Option<(P3, P3)>)> = ids
+    type Boxed = (Id, u8, Option<(P3, P3)>);
+    let boxes: Vec<Boxed> = ids
         .iter()
         .map(|id| {
             let pts: Vec<P3> = view3d::element_triangles(&s.model, *id).into_iter().flat_map(|(t, _)| t).collect();

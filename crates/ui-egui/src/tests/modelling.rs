@@ -83,15 +83,15 @@ fn a_flexible_duct_is_drawn_by_clicks_and_ended_with_enter() {
 
 #[test]
 fn an_array_and_a_split_with_a_gap_take_clicks() {
-    let mut h = app("");
+    let mut h = wide("");
     let wall = made(&mut h, "wall", json!({"points": [[-3000, 0], [3000, 0]]}));
     select(&mut h, &wall);
-    on_tab(&mut h, Tab::Modify, "Repeat", "Array");
+    on_tab(&mut h, Tab::Modify, "Modify", "Array");
     click(&mut h, P2(0.0, 0.0));
     click(&mut h, P2(0.0, 1500.0));
     assert_eq!(ids(&h, "wall").len(), 2, "{}", said(&h));
     select(&mut h, &wall);
-    on_tab(&mut h, Tab::Modify, "Repeat", "Split with Gap");
+    on_tab(&mut h, Tab::Modify, "Modify", "Split with Gap");
     click(&mut h, P2(500.0, 0.0));
     assert_eq!(ids(&h, "wall").len(), 3, "{}", said(&h));
 }
@@ -107,15 +107,15 @@ fn structure_goes_on_the_grids_and_fills_an_outline() {
     ] {
         made(&mut h, "grid", json!({"name": n, "start": a, "end": b}));
     }
-    on_tab(&mut h, Tab::Structure, "Structure", "Columns at Grids");
+    on_tab(&mut h, Tab::Structure, "Structural Layout", "Columns at Grids");
     press(&mut h, "OK");
     assert_eq!(ids(&h, "structuralcolumn").len(), 4, "{}", said(&h));
     select(&mut h, &[]);
-    on_tab(&mut h, Tab::Structure, "Structure", "Beams on Grids");
+    on_tab(&mut h, Tab::Structure, "Structural Layout", "Beams on Grids");
     press(&mut h, "OK");
     assert_eq!(ids(&h, "beam").len(), 4, "{}", said(&h));
     select(&mut h, &[]);
-    on_tab(&mut h, Tab::Structure, "Structure", "Beam System");
+    on_tab(&mut h, Tab::Structure, "Structural Layout", "Beam System");
     for p in [P2(-2500.0, -1500.0), P2(2500.0, -1500.0), P2(2500.0, 1500.0), P2(-2500.0, 1500.0)] {
         click(&mut h, p);
     }
@@ -125,7 +125,7 @@ fn structure_goes_on_the_grids_and_fills_an_outline() {
     let columns = ids(&h, "structuralcolumn");
     let before = ids(&h, "beam").len();
     select(&mut h, &columns[..2]);
-    on_tab(&mut h, Tab::Structure, "Structure", "Brace");
+    on_tab(&mut h, Tab::Structure, "Structural Layout", "Brace");
     assert_eq!(ids(&h, "beam").len(), before + 1, "between the two selected, at once: {}", said(&h));
 }
 
@@ -210,4 +210,73 @@ fn a_pad_is_graded_in_the_selected_toposolid_and_a_soffit_put_under_a_roof() {
     on_tab(&mut h, Tab::Architecture, "Edges & Text", "Roof Soffit");
     press(&mut h, "OK");
     assert_eq!(ids(&h, "ceiling").len(), 1, "{}", said(&h));
+}
+
+#[test]
+fn a_tray_goes_around_a_beam_and_an_arrays_number_changes() {
+    let mut h = app("");
+    let tray = made(&mut h, "cable_tray", json!({"points": [[0, 0], [9000, 0]], "offset": 2500}));
+    let beam = made(&mut h, "beam", json!({"points": [[4500, -2000], [4500, 2000]], "offset": 2600}));
+    select(&mut h, &[tray[0], beam[0]]);
+    on_tab(&mut h, Tab::Electrical, "Along Runs", "Route Around");
+    type_into(&mut h, "Clearance", "100");
+    press(&mut h, "OK");
+    assert_eq!((ids(&h, "cabletray").len(), ids(&h, "component").len()), (5, 4), "{}", said(&h));
+    let column = made(&mut h, "structural_column", json!({"at": [0, 5000]}));
+    made(&mut h, "array", json!({"ids": column, "count": 3, "by": [1000, 0]}));
+    select(&mut h, &column);
+    on_tab(&mut h, Tab::Modify, "Modify Array", "Edit Array");
+    type_into(&mut h, "Number", "6");
+    press(&mut h, "OK");
+    assert_eq!(ids(&h, "structuralcolumn").len(), 6, "{}", said(&h));
+}
+
+#[test]
+fn a_reveal_is_cut_in_the_selected_wall_and_a_pile_cap_placed_at_a_click() {
+    let mut h = app("");
+    let wall = made(&mut h, "wall", json!({"points": [[0, 0], [6000, 0]]}));
+    select(&mut h, &wall);
+    on_tab(&mut h, Tab::Architecture, "Edges & Text", "Wall Reveal");
+    type_into(&mut h, "Offset from Base", "1000");
+    press(&mut h, "OK");
+    let reveal = ids(&h, "component");
+    assert!(reveal.len() == 1 && h.state().selection == reveal, "{}", said(&h));
+    on_tab(&mut h, Tab::Modify, "Edit", "Edit Made");
+    type_into(&mut h, "Depth", "40");
+    press(&mut h, "OK");
+    assert!(!h.state().status.error, "{}", said(&h));
+    on_tab(&mut h, Tab::Structure, "Structural Layout", "Pile Cap");
+    click(&mut h, P2(3000.0, 3000.0));
+    assert_eq!((ids(&h, "footing").len(), ids(&h, "component").len()), (1, 5), "{}", said(&h));
+}
+
+#[test]
+fn the_selected_columns_get_footings_and_base_plates() {
+    let mut h = app("");
+    let mut columns = made(&mut h, "structural_column", json!({"at": [0, 0], "height": 3000}));
+    columns.extend(made(&mut h, "structural_column", json!({"at": [5000, 0], "height": 3000})));
+    select(&mut h, &columns);
+    on_tab(&mut h, Tab::Structure, "Structural Layout", "Footings at Columns");
+    press(&mut h, "OK");
+    assert_eq!(ids(&h, "footing").len(), 2, "{}", said(&h));
+    select(&mut h, &columns);
+    on_tab(&mut h, Tab::Structure, "Structural Layout", "Base Plates");
+    press(&mut h, "OK");
+    assert_eq!(ids(&h, "component").len(), 2, "{}", said(&h));
+}
+
+#[test]
+fn what_is_joined_offers_unjoin_and_switch() {
+    let mut h = wide("");
+    let mut both = made(&mut h, "wall", json!({"points": [[-3000, 0], [3000, 0]]}));
+    both.extend(made(&mut h, "structural_column", json!({"at": [0, 0]})));
+    select(&mut h, &both);
+    h.state_mut().tab = Tab::Modify;
+    h.run();
+    assert!(h.query_by_label("Unjoin Geometry").is_none(), "nothing is joined yet");
+    press_in_panel(&mut h, "Geometry", "Join Geometry");
+    assert_eq!(h.state().session.model.cuts.len(), 1, "{}", said(&h));
+    press_in_panel(&mut h, "Geometry", "Switch Join Order");
+    press_in_panel(&mut h, "Geometry", "Unjoin Geometry");
+    assert!(h.state().session.model.cuts.is_empty(), "{}", said(&h));
 }

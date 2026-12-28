@@ -5662,8 +5662,11 @@ impl BimApp {
     fn ribbon_peek(&mut self, ctx: &Context) {
         let tool = self.tool.clone();
         let frame = Frame::popup(&ctx.global_style()).fill(pal().surface).inner_margin(0.0);
+        // As wide as the window lets it be, as the ribbon is: an area's own width would fold panels there is room for.
+        let wide = (ctx.content_rect().right() - self.ribbon_bottom.x - 16.0).max(200.0);
         let shown = Area::new(UiId::new("ribbon-peek"))
             .order(Order::Foreground)
+            .default_width(wide)
             .fixed_pos(self.ribbon_bottom)
             .show(ctx, |ui| frame.show(ui, |ui| self.ribbon_panels(ui)).response.rect);
         let rect = shown.inner;
@@ -6091,8 +6094,11 @@ impl BimApp {
                 (Icon::Ceiling, "Ceiling", msg!("Ceiling: click inside a room for a ceiling out to its walls"), Tool::Ceiling),
             ],
         );
-        panel(ui, msg!("Edges & Text"), |ui| {
-            self.modelling_buttons(ui, &["wall_sweep", "slab_edge", "fascia", "gutter", "soffit", "stacked_wall", "model_text"]);
+        ribbon::yielding(ui, msg!("Edges & Text"), |ui| {
+            self.modelling_buttons(
+                ui,
+                &["wall_sweep", "wall_reveal", "slab_edge", "fascia", "gutter", "soffit", "stacked_wall", "model_text"],
+            );
         });
         self.tools(
             ui,
@@ -7081,7 +7087,6 @@ impl BimApp {
                 (Icon::Delete, "Delete", msg!("Delete (DE) the selection"), None, some),
             ],
         ];
-        panel(ui, msg!("Repeat"), |ui| self.modelling_buttons(ui, &["array", "split_with_gap"]));
         // The Wall tool's and the Detail Line tool's Draw panels: lines, rectangles, polygons, circles, arcs and the rest.
         match self.tool {
             Tool::Wall(_) => self.draw_panel(ui, draw::Target::Wall),
@@ -7394,7 +7399,7 @@ impl BimApp {
         panel(ui, "Modify", |ui| {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
-                for row in rows {
+                for (n, row) in rows.into_iter().enumerate() {
                     ui.horizontal(|ui| {
                         let taken = |tool: &Option<Tool>| {
                             !images || matches!(tool, None | Some(Tool::Move(_) | Tool::Copy(_) | Tool::Scale(_) | Tool::Mirror { .. }))
@@ -7409,6 +7414,10 @@ impl BimApp {
                                     None => self.delete(),
                                 }
                             }
+                        }
+                        // Last, so a narrow ribbon hands them over before the rest.
+                        if n == 1 && !images {
+                            self.modelling_small(ui, &["array", "split_with_gap"]);
                         }
                     });
                 }
@@ -7432,11 +7441,6 @@ impl BimApp {
         });
         self.made_panel(ui);
         panel(ui, msg!("Geometry"), |ui| {
-            self.modelling_buttons(ui, &["join_geometry"]);
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                self.modelling_small(ui, &["unjoin_geometry", "switch_join_order"]);
-            });
             let tip = msg!("Paint (PT): lay a material, and its texture, over the face you click in the 3D view");
             if big_button(ui, Icon::Paint, "Paint", self.tool == Tool::Paint, tip).clicked() {
                 self.set_tool(Tool::Paint);
@@ -7483,7 +7487,15 @@ impl BimApp {
                     self.set_tool(Tool::PushPull);
                     self.push_free = true;
                 }
+                self.modelling_small(ui, &["join_geometry"]);
             });
+            // Something joined or cut selected: a narrow ribbon has no room for them otherwise.
+            if self.joined_selected() {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    self.modelling_small(ui, &["unjoin_geometry", "switch_join_order"]);
+                });
+            }
         });
         self.mode_panel(ui);
     }

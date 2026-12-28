@@ -26,3 +26,17 @@ A row is ticked when its command, its tests and its button are in.
 | 19 | Columns at Grids, Beams on Grids | A column at every crossing, a beam between every two columns | Yes |
 | 20 | Graded Region | A level pad in a toposolid with banks to the ground round it | Yes |
 | 21 | Roof Soffit | A level soffit under the eaves | Yes |
+| 22 | Conduit fittings | Bends and junction boxes where conduits meet, placed as runs' other fittings | Yes |
+| 23 | Route Around | A run over, under or beside what is in its way, with its bends | Yes |
+| 24 | Connect many | Several terminals or fixtures joined to one run at once | Yes |
+| 25 | Wall reveals | A groove cut along a wall's face, which follows its wall | Yes |
+| 26 | Edit Array | An array's number and spacing changed afterwards | Yes |
+| 27 | Pile Cap | A footing on rows of piles | Yes |
+| 28 | Footings at Columns | An isolated footing under each column that has none | Yes |
+| 29 | Base Plates | A plate with anchor bolts under each column | Yes |
+| 30 | Building pad | Graded Region lays a floor on the pad it levels | Yes |
+| 31 | Openings for Runs, run again | The openings it made that no run goes through any more are deleted | Yes |
+
+Not built, and why it isn't a small step: parts and assemblies (elements worked out of others, everywhere they're drawn, listed and
+exported), curtain systems on any face, stacked walls as one type, steel connections, fabric reinforcement, and 3D snapping
+to the same guides a plan has.

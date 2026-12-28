@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+<title>EditArray</title>
+<g transform="translate(0.4 0.4) scale(1.3)">
+<g fill="none" stroke="#353535" stroke-width="0.99" stroke-linecap="round" stroke-linejoin="round">
+<path d="M3 13L8 13L8 19L3 19Z" fill="#dededc"/>
+<path d="M10 13L15 13L15 19L10 19Z" fill="#dededc"/>
+<path d="M17 13L21 13L21 19L17 19Z" fill="#dededc"/>
+<path d="M7 3L6 9" fill="none"/>
+<path d="M11 3L10 9" fill="none"/>
+<path d="M5 5L12 5" fill="none"/>
+<path d="M4.5 7.5L11.5 7.5" fill="none"/>
+<path d="M14 6L20 6" fill="none"/>
+<path d="M17 3L17 9" fill="none"/>
+</g>
+</g>
+</svg>

@@ -46,6 +46,8 @@ fn same(at: &str, a: &Value, b: &Value) {
         (Value::Array(x), Value::Array(y)) if x.len() == y.len() => {
             x.iter().zip(y).enumerate().for_each(|(i, (v, w))| same(&format!("{at}[{i}]"), v, w));
         }
+        // The last digit of a direction may round.
+        (Value::Number(x), Value::Number(y)) if x.as_f64().zip(y.as_f64()).is_some_and(|(x, y)| (x - y).abs() < 1e-12) => {}
         _ => assert_eq!(a, b, "{at}"),
     }
 }
@@ -287,12 +289,15 @@ fn slab_edges_fascias_and_gutters_run_along_their_hosts() {
     let o = reach(&s, one[0]);
     assert!(near(o[1][0] - o[0][0], 6000.0) || near(o[1][1] - o[0][1], 6000.0) || near(o[1][1] - o[0][1], 150.0), "{o:?}");
     assert!(s.execute("slab_edge", &json!({"ids": [floor], "edges": [99]})).is_err());
-    let roof = run(&mut s, "roof", json!({"boundary": ring, "slope": 30, "base_offset": 3000}));
-    let roof = roof["id"].as_u64().or_else(|| ids(&roof).first().copied()).unwrap();
-    let g = ids(&run(&mut s, "gutter", json!({"ids": [roof]})));
-    let b = ids(&run(&mut s, "fascia", json!({"ids": [roof]})));
-    let (r, g, b) = (reach(&s, roof), reach(&s, g[0]), reach(&s, b[0]));
-    assert!(g[0][0] < r[0][0] - 100.0 && b[0][0] < r[0][0] - 10.0, "{r:?} {g:?} {b:?}");
+    // At the eaves, an overhang or none.
+    for overhang in [0, 600] {
+        let roof = ids(&run(&mut s, "roof", json!({"boundary": ring, "slope": 30, "offset": 3000, "overhang": overhang})))[0];
+        let g = ids(&run(&mut s, "gutter", json!({"ids": [roof]})));
+        let b = ids(&run(&mut s, "fascia", json!({"ids": [roof]})));
+        let (r, g, b) = (reach(&s, roof), reach(&s, g[0]), reach(&s, b[0]));
+        assert!(near(g[0][0], r[0][0] - 125.0) && near(b[0][0], r[0][0] - 20.0), "{overhang}: {r:?} {g:?} {b:?}");
+        assert!(b[1][2] > r[0][2] && b[0][2] < r[0][2] + 200.0, "{overhang}: beside its edge: {r:?} {b:?}");
+    }
     saved(&s);
 }
 
@@ -406,7 +411,7 @@ fn a_trusss_uprights_are_columns_of_its_beams_section() {
         out.iter().copied().filter(|i| s.model.elements.get(*i).is_some_and(|e| e.category() == "structuralcolumn")).collect();
     assert_eq!(posts.len(), 5);
     let r = reach(&s, posts[0]);
-    assert!(near(r[0][2], 3000.0) && near(r[1][2], 4000.0), "{r:?}");
+    assert!(near(r[0][2], 3000.0) && near(r[1][2], 4000.0) && near(r[1][0] - r[0][0], 100.0), "a tube of 100: {r:?}");
 }
 
 #[test]
@@ -627,5 +632,238 @@ fn conduits_get_wide_bends_couplings_and_caps() {
     assert!(ids(&joined).iter().all(|i| s.model.elements.get(*i).unwrap().category() == "conduit"), "{joined}");
     let g = s.model.run_geom(s.model.elements.get(end).unwrap()).unwrap();
     assert!(near(g.a[0].min(g.b[0]), 6050.0), "it grows to the box: {g:?}");
+    saved(&s);
+}
+
+#[test]
+fn a_wall_opening_reaches_ifc_as_a_hole_with_no_window_in_it() {
+    let mut s = Session::default();
+    let wall = ids(&run(&mut s, "wall", json!({"points": [[0, 0], [8000, 0]]})))[0];
+    run(&mut s, "wall_opening", json!({"host": wall, "offset": 3000, "width": 600, "height": 400, "sill": 1000}));
+    let ifc = crate::ifc::export(&s.model);
+    assert_eq!(ifc.matches("=IFCOPENINGELEMENT(").count(), 1);
+    assert_eq!((ifc.matches("=IFCWINDOW(").count(), ifc.matches("'Tessellation',()").count()), (0, 0));
+}
+
+/// Whether nothing of `a` is nearer to `b` than `gap`, by their boxes along z.
+fn over(s: &Session, a: Id, b: Id, gap: f64) -> bool {
+    reach(s, a)[0][2] >= reach(s, b)[1][2] + gap - 0.6
+}
+
+#[test]
+fn a_run_goes_around_what_is_in_its_way_and_back_to_its_line() {
+    for (category, params) in [
+        ("pipe", json!({"points": [[0, 0], [9000, 0]], "offset": 2500})),
+        ("duct", json!({"points": [[0, 0], [9000, 0]], "offset": 2500})),
+        ("cable_tray", json!({"points": [[0, 0], [9000, 0]], "offset": 2500})),
+        ("conduit", json!({"points": [[0, 0], [9000, 0]], "offset": 2500})),
+    ] {
+        for angle in [45, 90] {
+            let mut s = Session::default();
+            let r = ids(&run(&mut s, category, params.clone()))[0];
+            let beam = ids(&run(&mut s, "beam", json!({"points": [[4500, -2000], [4500, 2000]], "offset": 2600})))[0];
+            let line = s.model.run_geom(s.model.elements.get(r).unwrap()).unwrap();
+            let out = run(&mut s, "route_around", json!({"id": r, "around": beam, "side": "over", "angle": angle}));
+            let made = ids(&out);
+            assert!(made.len() == 5 && made[0] == r, "{category} {angle}: {out}");
+            assert_eq!(out["fittings"].as_array().unwrap().len(), 4, "{category} {angle}: {out}");
+            assert!(over(&s, made[2], beam, 50.0), "{category} {angle}: {out}");
+            let g = |i: usize| s.model.run_geom(s.model.elements.get(made[i]).unwrap()).unwrap();
+            assert!(near(g(0).a[0], line.a[0]) && near(g(4).b[0], line.b[0]) && near(g(4).b[2], line.b[2]), "{category} {angle}");
+            // Nothing it is made of now, its fittings among them, is in the beam.
+            let hit = run(
+                &mut s,
+                "clash",
+                json!({"a": ["beam"], "b": [category.replace('_', ""), format!("{}fitting", category.replace('_', ""))]}),
+            );
+            assert_eq!(hit["clashes"].as_array().map_or(0, Vec::len), 0, "{category} {angle}: {hit}");
+            saved(&s);
+        }
+    }
+}
+
+#[test]
+fn a_run_goes_the_shorter_way_round_or_as_far_as_told_and_says_why_it_cannot() {
+    let mut s = Session::default();
+    let pipe = ids(&run(&mut s, "pipe", json!({"points": [[0, 0], [9000, 0]], "offset": 2500})))[0];
+    let beam = ids(&run(&mut s, "beam", json!({"points": [[4500, -2000], [4500, 2000]], "offset": 2900})))[0];
+    let made = ids(&run(&mut s, "route_around", json!({"id": pipe, "around": [beam]})));
+    assert!(reach(&s, made[2])[1][2] <= reach(&s, beam)[0][2] - 49.0, "under the beam its top is in");
+    assert!(s.execute("route_around", &json!({"id": made[2], "around": beam})).unwrap_err().contains("already"));
+    let duct = ids(&run(&mut s, "duct", json!({"points": [[0, 5000], [9000, 5000]], "offset": 2500})))[0];
+    let out = run(&mut s, "route_around", json!({"id": duct, "at": [4500, 5000], "length": 1500, "by": 700, "side": "left"}));
+    let g = s.model.run_geom(s.model.elements.get(ids(&out)[2]).unwrap()).unwrap();
+    assert!(near(g.a[1], 5700.0) && near(g.a[2], g.b[2]), "{g:?}");
+    let short = ids(&run(&mut s, "pipe", json!({"points": [[4250, -500], [4750, -500]], "offset": 2900})))[0];
+    let before = s.model.clone();
+    assert!(s.execute("route_around", &json!({"id": short, "around": beam})).unwrap_err().contains("no room"));
+    assert!(*s.model == *before);
+}
+
+#[test]
+fn many_terminals_are_joined_to_one_duct_at_once() {
+    let mut s = Session::default();
+    let duct = ids(&run(&mut s, "duct", json!({"points": [[0, 0], [12000, 0]], "offset": 3900})))[0];
+    run(&mut s, "level", json!({"name": "Up", "elevation": 5000}));
+    let families = s.model.families.clone();
+    let (family, _) =
+        families.iter().find(|(_, f)| f.category == crate::family::Category::DuctTerminal && !f.connectors.is_empty()).unwrap();
+    let mut all = Vec::new();
+    for x in [2000, 5000, 8000, 11000, 30000] {
+        all.extend(ids(&run(&mut s, "component", json!({"family": family, "at": [x, 2000]}))));
+    }
+    let out = run(&mut s, "connect_into", json!({"ids": all, "run": duct}));
+    assert_eq!(out["notes"].as_array().unwrap().len(), 1, "the one past its end is named: {out}");
+    assert!(ids(&out).len() >= 4 && ids(&out).iter().all(|i| s.model.elements.contains_key(*i)), "{out}");
+    let fittings = out["fittings"].as_array().unwrap();
+    assert!(fittings.len() >= 8 && fittings.iter().all(|i| s.model.elements.contains_key(i.as_u64().unwrap())), "{out}");
+}
+
+#[test]
+fn a_reveal_cuts_its_wall_and_goes_with_it() {
+    let volume = |s: &Session, id: Id| -> f64 {
+        let pts: Vec<[f64; 3]> = crate::view3d::element_triangles(&s.model, id).into_iter().flat_map(|(t, _)| t).collect();
+        pts.chunks(3).map(|t| crate::view3d::dot(t[0], crate::view3d::cross(t[1], t[2])) / 6.0).sum::<f64>().abs()
+    };
+    let mut s = Session::default();
+    let wall = ids(&run(&mut s, "wall", json!({"points": [[0, 0], [6000, 0]], "height": 3000})))[0];
+    let whole = volume(&s, wall);
+    let reveal = ids(&run(&mut s, "wall_reveal", json!({"ids": [wall], "width": 30, "depth": 50, "height": 1000})))[0];
+    let cut = whole - volume(&s, wall);
+    assert!((cut - 6000.0 * 30.0 * 50.0).abs() < 1000.0, "{cut}");
+    run(&mut s, "edit_made", json!({"ids": [reveal], "height": 2000, "width": 60}));
+    let cut = whole - volume(&s, wall);
+    assert!((cut - 6000.0 * 60.0 * 50.0).abs() < 1000.0, "{cut}");
+    // Longer with its wall, and kept in a file and an IFC opening of it.
+    run(&mut s, "modify", json!({"id": wall, "end": [8000, 0]}));
+    let at = component(&s, reveal).family.clone();
+    let mesh = &s.model.families[&at].forms[0].mesh;
+    let (lo, hi) = mesh.iter().flatten().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p[0]), b.max(p[0])));
+    assert!(near(hi - lo, 8000.0), "{lo} {hi}");
+    saved(&s);
+    let ifc = crate::ifc::export(&s.model);
+    assert!(ifc.matches("=IFCOPENINGELEMENT(").count() == 1 && !ifc.contains("'Tessellation',()"), "a hole of its wall");
+    assert!(s.execute("wall_reveal", &json!({"ids": [wall], "width": 5000})).unwrap_err().contains("less than"));
+    run(&mut s, "delete", json!({"ids": [reveal]}));
+    assert!(near(volume(&s, wall) / whole, 8.0 / 6.0));
+}
+
+#[test]
+fn an_arrays_number_and_spacing_change_afterwards() {
+    let mut s = Session::default();
+    let first = ids(&run(&mut s, "structural_column", json!({"at": [0, 0]})))[0];
+    let xs = |s: &Session| -> Vec<i64> {
+        let mut x: Vec<i64> = s
+            .model
+            .elements
+            .values()
+            .filter_map(|e| if let Element::StructuralColumn(c) = e { Some(c.at.0.round() as i64) } else { None })
+            .collect();
+        x.sort_unstable();
+        x
+    };
+    let made = ids(&run(&mut s, "array", json!({"ids": [first], "count": 3, "by": [3000, 0]})));
+    run(&mut s, "edit_array", json!({"id": made[1], "count": 5}));
+    assert_eq!(xs(&s), [0, 3000, 6000, 9000, 12000]);
+    run(&mut s, "edit_array", json!({"id": first, "count": 3, "by": [2000, 0]}));
+    assert_eq!(xs(&s), [0, 2000, 4000]);
+    // To the last: the ends stay and the rest are spaced between.
+    run(&mut s, "edit_array", json!({"id": first, "count": 5, "by": [8000, 0], "last": true}));
+    assert_eq!(xs(&s), [0, 2000, 4000, 6000, 8000]);
+    saved(&s);
+    // The first deleted, the next stands for it.
+    run(&mut s, "delete", json!({"ids": [first]}));
+    run(&mut s, "edit_array", json!({"id": made[0], "last": false, "by": [2000, 0], "count": 6}));
+    assert_eq!(xs(&s), [2000, 4000, 6000, 8000, 10000]);
+    run(&mut s, "undo", json!({}));
+    assert_eq!(xs(&s), [2000, 4000, 6000, 8000]);
+    run(&mut s, "edit_array", json!({"id": made[0], "forget": true}));
+    assert!(s.execute("edit_array", &json!({"id": made[0], "count": 3})).unwrap_err().contains("isn't in an array"));
+    let c = ids(&run(&mut s, "structural_column", json!({"at": [20000, 0]})))[0];
+    run(&mut s, "array", json!({"ids": [c], "mode": "radial", "about": [15000, 0], "count": 4, "angle": 360, "last": true}));
+    run(&mut s, "edit_array", json!({"id": c, "count": 8}));
+    let round: Vec<f64> = s
+        .model
+        .elements
+        .values()
+        .filter_map(|e| if let Element::StructuralColumn(k) = e { Some(k.at.dist(P2(15000.0, 0.0))) } else { None })
+        .filter(|d| *d < 5001.0)
+        .collect();
+    assert!(round.len() == 8 && round.iter().all(|d| near(*d, 5000.0)), "{round:?}");
+}
+
+#[test]
+fn a_pile_cap_stands_on_its_piles() {
+    let mut s = Session::default();
+    let out = run(&mut s, "pile_cap", json!({"at": [1000, 1000], "rows": 2, "columns": 3, "diameter": 500, "length": 12000}));
+    let made = ids(&out);
+    assert!(made.len() == 7 && out["piles"] == 6 && count(&s, "footing") == 1, "{out}");
+    let (cap, pile) = (reach(&s, made[0]), reach(&s, made[1]));
+    assert!(near(cap[1][0] - cap[0][0], 2.0 * 1500.0 + 500.0 + 300.0) && near(cap[1][2], 0.0) && near(cap[0][2], -800.0), "{cap:?}");
+    assert!(near(pile[1][2], -725.0) && near(pile[0][2], -12725.0) && near(pile[0][0] - cap[0][0], 150.0), "{pile:?}");
+    assert_eq!(crate::ifc::export(&s.model).matches("=IFCPILE(").count(), 6);
+    saved(&s);
+}
+
+#[test]
+fn openings_for_runs_go_when_their_run_is_elsewhere() {
+    let mut s = Session::default();
+    let wall = ids(&run(&mut s, "wall", json!({"points": [[0, 0], [8000, 0]], "height": 3000})))[0];
+    run(&mut s, "floor", json!({"boundary": [[0, -5000], [8000, -5000], [8000, 5000], [0, 5000]], "offset": 0}));
+    let pipe = |s: &mut Session, x: f64| ids(&run(s, "pipe", json!({"points": [[x, -2000], [x, 2000]], "offset": 1500})))[0];
+    let (a, _) = (pipe(&mut s, 2000.0), pipe(&mut s, 4000.0));
+    let riser = ids(&run(&mut s, "pipe", json!({"points": [[6000, 2000], [6000, 2000]], "offset": -1000, "end_offset": 2000})))[0];
+    // One placed by hand stays whatever goes through it.
+    let own = run(&mut s, "wall_opening", json!({"host": wall, "offset": 7000, "width": 500, "height": 500, "sill": 500}))["id"].clone();
+    let out = run(&mut s, "run_openings", json!({}));
+    assert_eq!((out["openings"].as_array().unwrap().len(), out["shafts"].as_array().unwrap().len()), (2, 1), "{out}");
+    let again = run(&mut s, "run_openings", json!({}));
+    assert!(again["removed"] == 0 && again["already"] == 3 && again["openings"] == json!([]), "{again}");
+    run(&mut s, "move", json!({"ids": [a, riser], "by": [100, 0]}));
+    let out = run(&mut s, "run_openings", json!({}));
+    assert_eq!(out["removed"], 2, "{out}");
+    assert_eq!((out["openings"].as_array().unwrap().len(), out["shafts"].as_array().unwrap().len()), (1, 1), "{out}");
+    saved(&s);
+    run(&mut s, "delete", json!({"ids": [riser]}));
+    assert_eq!(run(&mut s, "run_openings", json!({}))["removed"], 1);
+    assert!(count(&s, "shaft") == 0 && count(&s, "window") == 3 && s.model.elements.contains_key(own.as_u64().unwrap()));
+}
+
+#[test]
+fn columns_get_footings_and_base_plates_once() {
+    let mut s = Session::default();
+    run(&mut s, "level", json!({"name": "Up", "elevation": 4000}));
+    let a = ids(&run(&mut s, "structural_column", json!({"at": [0, 0], "height": 4000, "angle": 30})))[0];
+    let b = ids(&run(&mut s, "structural_column", json!({"at": [6000, 0], "height": 3000, "base_offset": -500})))[0];
+    // One on the head of the first needs no footing.
+    let up = ids(&run(&mut s, "structural_column", json!({"at": [0, 0], "level": "Up", "height": 3000})))[0];
+    let out = run(&mut s, "footings_at_columns", json!({"thickness": 600}));
+    let made = ids(&out);
+    assert!(made.len() == 2 && out["standing"] == 1, "{out}");
+    let tops: Vec<f64> = made.iter().map(|i| reach(&s, *i)[1][2]).collect();
+    assert!(near(tops[0], 0.0) && near(tops[1], -500.0), "{tops:?}");
+    assert_eq!(run(&mut s, "footings_at_columns", json!({}))["standing"], 3);
+
+    let head = reach(&s, b)[1][2];
+    let out = run(&mut s, "base_plate", json!({"ids": [a, b, up], "thickness": 30, "bolts": 8}));
+    assert_eq!(ids(&out).len(), 3, "{out}");
+    let (col, plate) = (reach(&s, b), reach(&s, ids(&out)[1]));
+    assert!(near(col[0][2], -470.0) && near(col[1][2], head), "the column starts on its plate, its head as it was: {col:?}");
+    assert!(plate[0][2] < -800.0 && plate[1][2] > -470.0, "its bolts go down and stand out: {plate:?}");
+    assert_eq!(run(&mut s, "base_plate", json!({}))["standing"], 3);
+    assert_eq!(crate::ifc::export(&s.model).matches("=IFCDISCRETEACCESSORY(").count(), 3);
+    assert!(s.execute("base_plate", &json!({"bolts": 5})).is_err() && s.execute("base_plate", &json!({"edge": 10})).is_err());
+    saved(&s);
+}
+
+#[test]
+fn a_graded_pad_takes_its_floor() {
+    let mut s = Session::default();
+    let ground = json!({"boundary": [[0, 0], [30000, 0], [30000, 30000], [0, 30000]], "offset": 0});
+    let id = ids(&run(&mut s, "toposolid", ground))[0];
+    let pad = json!([[10000, 10000], [18000, 10000], [18000, 16000], [10000, 16000]]);
+    let out = run(&mut s, "graded_region", json!({"id": id, "elevation": -1000, "boundary": pad, "floor": ""}));
+    let slab = reach(&s, out["floor"].as_u64().unwrap());
+    assert!(near(slab[0][2], -1000.0) && slab[1][2] > -1000.0 && near(slab[1][0] - slab[0][0], 8000.0), "{slab:?}");
     saved(&s);
 }

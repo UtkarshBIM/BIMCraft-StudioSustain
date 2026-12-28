@@ -60,6 +60,46 @@ pub struct Joint {
     pub port: usize,
 }
 
+/// How each of an array's elements stands from the one before it; `last`, the first to the last, the rest spaced between.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Step {
+    Linear { by: P3 },
+    Radial { about: P2, angle: f64 },
+}
+
+/// The copies `array` made, for their number and their spacing to change.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Array {
+    /// The elements of each, the first those repeated.
+    pub items: Vec<Vec<Guid>>,
+    pub step: Step,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub last: bool,
+}
+
+impl Array {
+    /// How far item `i` of `n` stands from the first: a shift, or an angle in its first number.
+    pub fn place(&self, i: usize, n: usize) -> P3 {
+        let gaps = n.saturating_sub(1).max(1);
+        match &self.step {
+            Step::Linear { by } => mul(*by, i as f64 / if self.last { gaps as f64 } else { 1.0 }),
+            // All the way round, the last would stand on the first.
+            Step::Radial { angle, .. } => {
+                let over = if !self.last {
+                    1
+                } else if angle.abs() > 359.99 {
+                    n.max(1)
+                } else {
+                    gaps
+                };
+                [angle * i as f64 / over as f64, 0.0, 0.0]
+            }
+        }
+    }
+}
+
 /// What a component is made of, for it to be made again.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -83,6 +123,9 @@ pub enum Made {
         out: f64,
         #[serde(default)]
         material: String,
+        /// A reveal: a groove cut into the walls it runs along, its profile's x how far in.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        cut: bool,
     },
     Hanger {
         run: Guid,
@@ -499,13 +542,7 @@ fn ring_lines(ring: &[P2], edges: &[usize], z: impl Fn(P2, P2) -> Vec<P3>) -> Ve
     geom::ring_edges(ring).enumerate().filter(|(i, _)| edges.is_empty() || edges.contains(i)).map(|(_, (a, b))| z(a, b)).collect()
 }
 
-/// A roof's outline out to its overhang, and the top of its edge from `a` to `b`, bending where its slopes do.
-fn roof_edges(m: &Model, r: &crate::model::Roof) -> (Vec<P2>, Vec<crate::model::Slope>) {
-    let outline = m.roof_outline(r);
-    let ring = if r.overhang.abs() > 1e-6 && r.extrusion.is_none() { geom::grow(&outline, r.overhang) } else { outline };
-    (ring, m.roof_faces(r).unwrap_or_default())
-}
-
+/// The top of a roof's edge from `a` to `b`, bending where its `slopes` do.
 fn roof_line(m: &Model, r: &crate::model::Roof, slopes: &[crate::model::Slope], a: P2, b: P2) -> Vec<P3> {
     let l = a.dist(b);
     let mut pts: Vec<(f64, P3)> = Vec::new();
@@ -554,7 +591,8 @@ fn sweep_paths(
                 lines.extend(ring_lines(&ring, edges, |a, b| vec![[a.0, a.1, top.at(a) + height], [b.0, b.1, top.at(b) + height]]));
             }
             (Some(Element::Roof(r)), Along::Roof | Along::Eaves) => {
-                let (ring, slopes) = roof_edges(m, r);
+                // Its outline is its eaves, the overhang in it.
+                let (ring, slopes) = (m.roof_outline(r), m.roof_faces(r).unwrap_or_default());
                 let up = |mut l: Vec<P3>| {
                     l.iter_mut().for_each(|p| p[2] += height);
                     l
@@ -613,6 +651,11 @@ pub fn joint_at(m: &Model, run: &str, p: P2, z: Option<f64>, reach: f64) -> Opti
 }
 
 impl Made {
+    /// Whether it cuts element `host` rather than standing on it: a reveal along it.
+    pub fn cuts(&self, host: &Guid) -> bool {
+        matches!(self, Made::Sweep { cut: true, hosts, .. } if hosts.contains(host))
+    }
+
     /// The elements it is made for, which it goes with.
     pub fn hosts(&self) -> Vec<Guid> {
         match self {
@@ -736,8 +779,16 @@ impl Made {
     fn build(&self, m: &Model, c: &Component) -> Result<Built, String> {
         let here = [c.at.0, c.at.1, m.elevation(c.level) + c.offset];
         match self {
-            Made::Sweep { name, hosts, along, edges, profile, height, from_top, out, material } => {
-                let moved: Vec<P2> = profile.iter().map(|q| P2(q.0 + out, q.1)).collect();
+            Made::Sweep { name, hosts, along, edges, profile, height, from_top, out, material, cut } => {
+                // A groove goes in, from a little outside the face so nothing of the face is left over it.
+                let moved: Vec<P2> = profile
+                    .iter()
+                    .map(|q| match cut {
+                        true if q.0 < 0.5 => P2(2.0, q.1),
+                        true => P2(-q.0, q.1),
+                        false => P2(q.0 + out, q.1),
+                    })
+                    .collect();
                 let paths = sweep_paths(m, hosts, *along, edges, profile, *height, *from_top);
                 let o = paths.first().and_then(|(p, _)| p.first()).copied().ok_or("nothing is left for the sweep to run along")?;
                 let mut tris = Vec::new();
@@ -753,7 +804,8 @@ impl Made {
                     _ => ("IFCCOVERING", "MOLDING"),
                 };
                 let ifc = if name == "Slab Edge" { ("IFCBUILDINGELEMENTPROXY", "NOTDEFINED") } else { ifc };
-                let family = family("generic", None, ifc, tris, material, &[("Length", length)])?;
+                let mut family = family("generic", None, ifc, tris, material, &[("Length", length)])?;
+                family.forms.iter_mut().for_each(|f| f.void = *cut);
                 Ok(Built { name: None, family, at: o, angle: 0.0, tilt: None })
             }
             Made::Hanger { run, at, shape, rod, top, material } => {
@@ -989,6 +1041,45 @@ pub fn put(s: &mut Session, made: Made, level: Guid, at: P3, angle: f64) -> Resu
     };
     let c = settle(s, None, c)?;
     Ok(s.model_mut().insert(Element::Component(c)))
+}
+
+/// The name of the family of round piles `d` mm across and `length` mm long, down from its origin, made where there is none.
+pub fn pile(s: &mut Session, d: f64, length: f64, material: &str) -> Result<String, String> {
+    let name = format!("Pile {} x {}", number(d), number(length));
+    let name = if material.is_empty() { name } else { format!("{name} {material}") };
+    if !s.model.families.contains_key(&name) {
+        let tris = tube(&[[0.0, 0.0, -length], [0.0; 3]], &[d / 2.0, d / 2.0], 24);
+        let made = family("generic", None, ("IFCPILE", "BORED"), tris, material, &[("Diameter", d), ("Length", length)])?;
+        let m = s.model_mut();
+        m.families.insert(name.clone(), made);
+        m.adopt_materials();
+    }
+    Ok(name)
+}
+
+/// The name of the family of base plates `w` by `h` mm and `t` thick on the origin, with `bolts` anchor bolts `d` mm across near its
+/// edge, made where there is none.
+pub fn base_plate(s: &mut Session, [w, h, t]: [f64; 3], bolts: usize, d: f64, material: &str) -> Result<String, String> {
+    let name = format!("Base Plate {} x {} x {}", number(w), number(h), number(t));
+    let name = if bolts > 0 { format!("{name} {bolts}M{}", number(d)) } else { name };
+    let name = if material.is_empty() { name } else { format!("{name} {material}") };
+    if !s.model.families.contains_key(&name) {
+        let mut tris = block([-w / 2.0, -h / 2.0, 0.0], [w / 2.0, h / 2.0, t]);
+        let (x, y) = (w / 2.0 - 2.0 * d, h / 2.0 - 2.0 * d);
+        let corners = [(-x, -y), (x, -y), (x, y), (-x, y)];
+        let mids = [(0.0, -y), (x, 0.0), (0.0, y), (-x, 0.0)];
+        for (x, y) in corners.into_iter().chain(mids).take(bolts) {
+            tris.extend(tube(&[[x, y, -20.0 * d], [x, y, t + 2.0 * d]], &[d / 2.0, d / 2.0], 12));
+            // Its nut.
+            tris.extend(tube(&[[x, y, t], [x, y, t + 0.8 * d]], &[d * 0.92, d * 0.92], 6));
+        }
+        let sizes = [("Width", w), ("Length", h), ("Thickness", t)];
+        let made = family("generic", None, ("IFCDISCRETEACCESSORY", "ANCHORPLATE"), tris, material, &sizes)?;
+        let m = s.model_mut();
+        m.families.insert(name.clone(), made);
+        m.adopt_materials();
+    }
+    Ok(name)
 }
 
 /// `c` (component `id`, or a new one) made again of what it is made of, its family with it.

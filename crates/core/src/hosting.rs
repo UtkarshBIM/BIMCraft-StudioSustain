@@ -571,7 +571,8 @@ impl Model {
     /// component on a level or a plane, of a family with none, or one that doesn't build. Whether each reaches its host is
     /// for the host's solids to find: one that doesn't cuts nothing.
     pub fn face_voids(&self, c: &Component) -> Vec<Vec<P3Tri>> {
-        if !matches!(c.host, Some(Hosted { host: HostRef::Face { .. }, .. })) || self.placed_by_points(c) {
+        let reveal = matches!(c.made.as_deref(), Some(crate::made::Made::Sweep { cut: true, .. }));
+        if !reveal && !matches!(c.host, Some(Hosted { host: HostRef::Face { .. }, .. })) || self.placed_by_points(c) {
             return Vec::new();
         }
         let Some(f) = self.families.get(&c.family) else { return Vec::new() };
@@ -592,7 +593,7 @@ impl Model {
             .collect()
     }
 
-    /// The components on a face of wall, floor, ceiling or roof `host` whose voids cut it, each with its voids
+    /// The components on a face of wall, floor, ceiling or roof `host` whose voids cut it, and the reveals along it, each with its voids
     /// ([`Model::face_voids`]); none for another kind of element, or one nothing with voids is placed on.
     pub fn hosted_voids(&self, host: Id) -> Vec<(Id, Vec<Vec<P3Tri>>)> {
         let (Some(e), Some(g)) = (self.elements.get(host), self.elements.guid(host)) else { return Vec::new() };
@@ -605,7 +606,9 @@ impl Model {
         ids.dedup();
         ids.into_iter()
             .filter_map(|id| match self.elements.get(id) {
-                Some(Element::Component(c)) if matches!(c.host, Some(Hosted { host: HostRef::Face { element, .. }, .. }) if element == g) =>
+                Some(Element::Component(c))
+                    if matches!(c.host, Some(Hosted { host: HostRef::Face { element, .. }, .. }) if element == g)
+                        || c.made.as_deref().is_some_and(|k| k.cuts(&g)) =>
                 {
                     let voids = self.face_voids(c);
                     (!voids.is_empty()).then_some((id, voids))

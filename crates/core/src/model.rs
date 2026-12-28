@@ -5933,6 +5933,12 @@ pub struct Model {
     /// (`morph::cut_solids`). A pair one of whose elements is gone cuts nothing, and `cut_geometry` drops it.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub cuts: BTreeSet<[Guid; 2]>,
+    /// The arrays made with `array`, for `edit_array` to change; one whose elements are gone is dropped by the next.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub arrays: Vec<crate::made::Array>,
+    /// The openings and shafts `run_openings` made, by GUID: run again, it deletes those no run goes through any more.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub run_openings: BTreeSet<Guid>,
     /// The factor that counts of the load of the circuits of a classification (above 0 up to 1), applied in a board's totals and
     /// its panel schedule on top of each circuit's own; a classification with none counts whole.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -6540,6 +6546,8 @@ impl Model {
             title_values: BTreeMap::new(),
             pinned: BTreeSet::new(),
             cuts: BTreeSet::new(),
+            arrays: Vec::new(),
+            run_openings: BTreeSet::new(),
             reinforcement: BTreeMap::new(),
             print_sets: BTreeMap::new(),
             publish_sets: BTreeMap::new(),
@@ -14753,6 +14761,8 @@ impl Model {
             spatial_guids,
             pinned,
             cuts,
+            arrays,
+            run_openings,
             demand_factors,
             coordinates,
             classification,
@@ -14821,6 +14831,8 @@ impl Model {
             && *spatial_guids == o.spatial_guids
             && *pinned == o.pinned
             && *cuts == o.cuts
+            && *arrays == o.arrays
+            && *run_openings == o.run_openings
             && *demand_factors == o.demand_factors
             && *coordinates == o.coordinates
             && *classification == o.classification
