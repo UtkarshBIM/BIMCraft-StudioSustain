@@ -2988,7 +2988,10 @@ impl BimApp {
             "Visibility/Graphics" => self.open_graphics(0),
             "View Range" => match self.sheet {
                 crate::Sheet::Plan(k) | crate::Sheet::Ceiling(k) => self.open_view_ranges(&[k]),
-                _ => self.status = crate::Status { text: t("View Range is a plan's: open a floor plan or a ceiling plan first").into(), error: true },
+                _ => {
+                    self.status =
+                        crate::Status { text: t("View Range is a plan's: open a floor plan or a ceiling plan first").into(), error: true }
+                }
             },
             "Hide Element" => self.hide_selection(false),
             "Hide Category" => self.hide_selection(true),
@@ -3081,6 +3084,7 @@ impl BimApp {
                 }
             }
             "Replace Panel with Wall" => self.replace_panel_with_wall(),
+            "Curtain Wall Door" => self.replace_panel_with_door("single"),
             // The plan, section or elevation on screen: its underlay's settings, where a view with none picks one.
             "Underlay Settings" => match self.underlay_target() {
                 Some(view) => self.underlay_dialog = Some(view),

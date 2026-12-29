@@ -306,7 +306,9 @@ fn curves(e: &dxf::Entity) -> Vec<Curve> {
                 vec![Curve::arc(on(*c, *r, *start), on(*c, *r, *end), sweep)]
             }
         }
-        Shape::Polyline { .. } | Shape::Fill { .. } => paths(&e.shape).into_iter().flat_map(|(pts, closed)| unflattened(pts, closed)).collect(),
+        Shape::Polyline { .. } | Shape::Fill { .. } => {
+            paths(&e.shape).into_iter().flat_map(|(pts, closed)| unflattened(pts, closed)).collect()
+        }
         Shape::Point(_) | Shape::Text { .. } => Vec::new(),
     }
 }

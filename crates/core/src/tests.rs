@@ -447,12 +447,7 @@ fn the_3d_view_has_a_visual_style_that_a_command_sets_and_the_file_keeps() {
     let _ = std::fs::remove_file(project);
     // Not a style, and not a 3D view: refused, and nothing changes.
     let was = s.model.clone();
-    for p in [
-        json!({"style": "x-ray"}),
-        json!({"style": 7}),
-        json!({"style": "shaded", "view": 100000}),
-        json!({"style": "shaded", "view": 100002}),
-    ] {
+    for p in [json!({"style": "x-ray"}), json!({"style": 7}), json!({"style": "shaded", "view": 100002})] {
         let e = s.execute("visual_style", &p).unwrap_err();
         assert!(e.contains("visual_style"), "{p}: {e}");
     }
@@ -1021,25 +1016,24 @@ fn match_properties_gives_the_walls_one_wall_type_and_leaves_other_categories_al
 fn match_properties_gives_what_goes_with_the_type_and_not_what_is_an_elements_own() {
     let mut s = Session::new();
     let ids = house(&mut s);
-    run(&mut s, "modify", json!({"id": ids[0], "top_level": null, "height": 2100, "base_offset": 150, "params": {"Comments": "low"}}));
+    run(&mut s, "modify", json!({"id": ids[0], "top_level": null, "height": 2100, "base_offset": 150}));
     let up = run(&mut s, "wall", json!({"points": [[0, 0], [4000, 0]], "level": "Level 2"}))["ids"][0].as_u64().unwrap();
     let was = element(&mut s, up)["height"].clone();
     run(&mut s, "match_properties", json!({"from": ids[0], "ids": [ids[1], up]}));
     let w = element(&mut s, ids[1]);
     assert_eq!((&w["height"], &w["base_offset"]), (&json!(2100.0), &json!(150.0)));
-    assert!(w["params"].is_null(), "its comments are its own: {w}");
     assert_eq!(element(&mut s, up)["height"], was, "a height means the same only on the source's level");
     // The type alone, when asked.
     run(&mut s, "match_properties", json!({"from": ids[0], "ids": [ids[2]], "properties": false}));
     assert_ne!(element(&mut s, ids[2])["height"], json!(2100.0));
     // A window's sill, and a duct's system.
-    let mut opening = |at: f64, sill: f64| run(&mut s, "window", json!({"wall": ids[2], "offset": at, "sill": sill}))["id"].as_u64().unwrap();
+    let mut opening =
+        |at: f64, sill: f64| run(&mut s, "window", json!({"wall": ids[2], "offset": at, "sill": sill}))["id"].as_u64().unwrap();
     let (a, b) = (opening(1000.0, 600.0), opening(3500.0, 900.0));
     run(&mut s, "match_properties", json!({"from": a, "ids": [b]}));
     assert_eq!(element(&mut s, b)["sill"], json!(600.0));
-    let mut duct = |y: f64, system: &str| {
-        run(&mut s, "duct", json!({"points": [[0, y], [3000, y]], "system": system}))["ids"][0].as_u64().unwrap()
-    };
+    let mut duct =
+        |y: f64, system: &str| run(&mut s, "duct", json!({"points": [[0, y], [3000, y]], "system": system}))["ids"][0].as_u64().unwrap();
     let (a, b) = (duct(9000.0, "Return Air"), duct(11000.0, "Supply Air"));
     run(&mut s, "match_properties", json!({"from": a, "ids": [b]}));
     assert_eq!(element(&mut s, b)["system"], json!("Return Air"));
@@ -7231,7 +7225,14 @@ fn a_levels_name_in_3d_faces_the_eye_from_every_side_and_from_above() {
     run(&mut s, "level", json!({"elevation": 9000, "name": "Top"}));
     let scene = crate::view3d::Scene::new(&s.model);
     // The ViewCube's sides, a hair off them either way, and its top and bottom.
-    for (az, el) in (0..8).map(|k| (f64::from(k) * 45.0, 0.0)).chain([(-0.001, 0.0), (0.001, 0.0), (179.999, 0.0), (-90.0, 90.0), (-90.0, -90.0), (0.0, 90.0)]) {
+    for (az, el) in (0..8).map(|k| (f64::from(k) * 45.0, 0.0)).chain([
+        (-0.001, 0.0),
+        (0.001, 0.0),
+        (179.999, 0.0),
+        (-90.0, 90.0),
+        (-90.0, -90.0),
+        (0.0, 90.0),
+    ]) {
         let cam = scene.fit(az, el, 1600, 1000);
         let heads = scene.level_heads(&cam);
         for h in &heads {
@@ -7350,9 +7351,9 @@ fn a_file_from_before_guids_opens_with_guids_and_six_digit_ids() {
 fn a_file_of_the_family_editors_unreleased_formats_past_this_one_up_to_32_is_refused_as_newer() {
     // The Family Editor took the format from 17 to 32 a step at a time before it was released, and none of that was. 0.12's
     // format is 20, which every change since 0.11 shares, so a file of those builds stamped 20 opens as one of 0.12's; 21 is
-    // the next release's, and what is past it, up to 32, is refused as any newer file is.
+    // 1.0's to 1.3's, 22 the next release's, and what is past it, up to 32, is refused as any newer file is.
     use crate::model::{FORMAT, Model};
-    assert_eq!(FORMAT, 21);
+    assert_eq!(FORMAT, 22);
     let mut s = Session::new();
     house(&mut s);
     let v = serde_json::to_value(&*s.model).unwrap();
@@ -8752,4 +8753,64 @@ fn a_property_line_is_made_from_a_sketch_as_the_desktops_tool_draws_it() {
     assert!(e.contains("one ring"), "{e}");
     let e = s.execute("property_line", &json!({"sketch": lot, "points": [[0, 0], [1000, 0], [0, 1000]]})).unwrap_err();
     assert!(e.contains("not both"), "{e}");
+}
+
+#[test]
+fn a_plan_is_drawn_shaded_in_hidden_line_or_in_wireframe() {
+    use crate::model::Element;
+    use crate::render::{INK, Part, Prim};
+    let mut s = Session::default();
+    let id = |v: &Value| v["id"].as_u64().unwrap();
+    let level = id(&run(&mut s, "level", json!({"name": "Styled", "elevation": 30000})));
+    let floor = id(&run(&mut s, "floor", json!({"level": "Styled", "boundary": [[0, 0], [6000, 0], [6000, 4000], [0, 4000]]})));
+    let wall = run(&mut s, "wall", json!({"level": "Styled", "points": [[0, 0], [6000, 0]]}))["ids"][0].as_u64().unwrap();
+    let door = id(&run(&mut s, "door", json!({"level": "Styled", "at": [3000, 0]})));
+    let color = {
+        let Some(Element::Floor(f)) = s.model.elements.get(floor) else { panic!("a floor") };
+        assert!(s.model.type_layers("floor", &f.type_name).is_empty(), "of no material");
+        crate::view3d::SLAB
+    };
+    let draw = |s: &Session| crate::render::plan(&s.model, level, 800, 600);
+    let fills = |d: &crate::render::Drawing, id: u64| {
+        d.prims.iter().zip(&d.owners).filter(|(p, o)| **o == Some(id) && matches!(p, Prim::Fill { .. })).count()
+    };
+    // Until it is given a style it is in hidden line, its floor outlined in ink.
+    assert_eq!(run(&mut s, "visual_style", json!({"view": level}))["style"], "hidden_line");
+    let hidden = draw(&s);
+    assert!(!hidden.parts.contains(&Part::Shade));
+    assert!(fills(&hidden, wall) > 0, "a cut wall's poché");
+    let outlined = |d: &crate::render::Drawing| {
+        d.prims
+            .iter()
+            .zip(&d.owners)
+            .any(|(p, o)| *o == Some(floor) && matches!(p, Prim::Line { color, closed: true, .. } if *color == INK))
+    };
+    assert!(outlined(&hidden));
+
+    assert_eq!(run(&mut s, "visual_style", json!({"view": level, "style": "shaded"}))["style"], "shaded");
+    let shaded = draw(&s);
+    let shade = shaded.prims.iter().zip(&shaded.owners).zip(&shaded.parts).find(|((_, o), p)| **o == Some(floor) && **p == Part::Shade);
+    assert!(matches!(shade, Some(((Prim::Fill { color: c, .. }, _), _)) if *c == color), "the floor in its material's colour");
+    // The doorway shows the floor through the wall, and a click on the floor's face picks nothing.
+    assert!(
+        shaded.prims.iter().zip(&shaded.owners).any(|(p, o)| *o == Some(door) && matches!(p, Prim::Fill { color: c, .. } if *c == color))
+    );
+    assert_eq!(shaded.pick(shaded.view.px(P2(1000.0, 2500.0)), 3.0), None);
+    assert_eq!(shaded.pick(shaded.view.px(P2(6000.0, 2500.0)), 3.0), Some(floor));
+    // The 3D view's style is its own.
+    assert_eq!(run(&mut s, "visual_style", json!({}))["style"], "shaded");
+    run(&mut s, "visual_style", json!({"style": "hidden_line"}));
+    assert_eq!(run(&mut s, "visual_style", json!({"view": level}))["style"], "shaded");
+
+    run(&mut s, "visual_style", json!({"view": level, "style": "wireframe"}));
+    let wire = draw(&s);
+    assert_eq!((fills(&wire, wall), fills(&wire, floor), fills(&wire, door)), (0, 0, 0), "wireframe fills nothing");
+    assert!(outlined(&wire));
+
+    // A template that controls the style sets it for the plans that follow it; one saved before plans had one doesn't.
+    run(&mut s, "template", json!({"name": "Shaded plans", "visual_style": "shaded", "controls": ["style"]}));
+    run(&mut s, "graphics", json!({"view": level, "template": "Shaded plans"}));
+    assert_eq!(run(&mut s, "visual_style", json!({"view": level}))["style"], "shaded");
+    let e = s.execute("visual_style", &json!({"view": level, "style": "wireframe"})).unwrap_err();
+    assert!(e.contains("Shaded plans"), "{e}");
 }

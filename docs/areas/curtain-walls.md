@@ -120,9 +120,25 @@ through its corner mullion there, its mullions there each followed by its grid, 
 `next_part`). A plan looks at its cut plane; the 3D view casts the cursor's ray on the grid plane (`on_plane`), which
 reaches every row, and a section or an elevation casts its camera's ray the same way (`curtain::parts_on_ray`); a wall seen edge-on offers
 none. Tab skips what the view hides (`shown_parts`), though not a grid, which is no part to hide. Properties then shows the part's type,
-As in the Pattern and Replace with Wall, and Delete takes the part, never the wall. A mullion's right-click has Select Along Grid
+As in the Pattern, Replace with Wall and Replace with Door, and Delete takes the part, never the wall. A mullion's right-click has Select Along Grid
 (`Layout::along_grid`, `BimApp::curtain_more`): the mullions along its line picked together, which take a type or are deleted in one
 step (`curtain_part {parts: […]}`).
+
+## Doors
+
+`curtain_door {wall, column, row, kind, type?}` (CD) puts a glass door in place of a panel: `single`, `double` or `sliding`. `door` with `at` on a curtain wall does so in
+the panel at its foot there, and so does the desktop's Door tool. It is a real `Element::Door` hosted on the curtain wall itself, its `Opening::cell` (`DoorCell`)
+naming its cell, so its mark, tags, flips, schedules and phases are any door's. Its size is what the mullions leave of the cell, kept by `sync` after every
+command and read by `Model::opening_type` in place of its type's; its type says how it opens (`DOORS`, added to the project as its first such door is
+made; any door type of the project's serves, a family's or a gate's doesn't). A panel under 400 x 1500 mm (`MIN_DOOR`) takes none.
+
+Its cell is in `CurtainEdits.walled`, so the layout leaves its panel out, and in `doorways`, so no border mullion crosses it at the wall's foot. A merged panel takes one
+door over all of it. A cell that goes takes its door with it, with a `warning`, unless something is tagged or dimensioned to the door: then the command is refused
+(`check_door`). Curved, slanted and free-pattern walls take none yet, as they take no walls.
+
+`doors::glass` makes the leaves (stiles, rails, glass, a pull bar on each side) and what a plan draws of how they open, on the grid's plane, the frame in the material of the
+pattern's mullions; `Model::opening_local` hands them to the 3D view, sections and IFC as it does a family's. In IFC the `IfcDoor` is a part of the `IfcCurtainWall`
+(`IfcRelAggregates`), with no `IfcOpeningElement`: it cuts nothing.
 
 ## Corner mullions
 

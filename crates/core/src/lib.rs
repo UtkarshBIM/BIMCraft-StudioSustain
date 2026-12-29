@@ -271,6 +271,7 @@ pub mod pen;
 pub mod phasing;
 pub mod places;
 pub mod plumbing;
+pub mod preview;
 pub mod printset;
 pub mod progress;
 pub mod project_info;

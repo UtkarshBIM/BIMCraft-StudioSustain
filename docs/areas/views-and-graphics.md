@@ -7,7 +7,10 @@ commands, which the view control bar's menus, Properties' View Scale, Scale Valu
 3D view has a detail level too (F8), which only a family's forms' Visibility Settings read; its bar's Detail Level menu and its Properties' row run `detail` on it ([families](families.md), *Visibility Settings*). A
 view template controls them as groups of their own (`Group::Scale`, `Detail`, `Style`, in `Graphics::resolved`, `check_followed` and the three
 commands, which refuse what a template controls); `render::scale_of`, `detail_of` and `Look::with` read the value in force, never the view's own, and
-the bar and Properties show it greyed out, the template named on hover (`controlled_note`). A scale is the n of 1 : n (`graphics::SCALES`);
+the bar and Properties show it greyed out, the template named on hover (`controlled_note`). A plan has a visual style too (`Graphics::plan_style`, set by `visual_style` with the plan as `view`; none is hidden line, which is how every plan was drawn before): Shaded
+fills what is seen in its material's colour (`render/shade.rs`: floors, toposolids, roofs, stairs, ceilings from below, and what stands under the cut, lowest first, as
+`Part::Shade`, which is neither picked nor lit), and Wireframe fills nothing and shows what would be hidden behind a component (`Look::for_plan`). A shaded plan is always drawn whole, not from tiles. A
+template's Style group carries both. A floor's outline is drawn in ink, a crease of its top faint. A scale is the n of 1 : n (`graphics::SCALES`);
 `render::annotation` turns it and the zoom into `Drawing::k`, the factor annotation is drawn at (`Drawing::px`, `Drawing::grow`: annotation is
 laid out one pixel to the pixel and grown about its anchor), and 1 on a sheet (`draw_at`, `section_at`), where the viewport's scale already
 sets paper size. Every plan, section and elevation has a scale: one with none of its own is at its project units' default,
@@ -876,6 +879,11 @@ preview, OK, Apply and Cancel.
 The processor's picture has it painted in where nothing is drawn (`Background::paint`: no surface, nothing seen through and the
 paper showing), and so does `render`'s PNG. The card leaves those pixels clear (`Gpu::see_through`, the post pass's `display.w`),
 and the window paints the background under its picture, the colours as a mesh and a picture as a texture made once.
+
+## Levels in a 3D view
+
+A level's line and name show at the right end of its extent, on a plane facing the eye. Where that edge is seen nearly end-on the name goes on the other far edge, and in a view
+from above or below it lies flat (`view3d.rs`), so Front, Right and Top all show it.
 
 ## View range and the underlay
 

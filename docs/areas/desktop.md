@@ -399,6 +399,20 @@ plan or a ceiling plan however it is turned, along its line or up in a section o
 `NUDGE_PX` pixels at the view's zoom rounded down to 1, 2 or 5 times a power of ten, at least a millimetre (`nudge_step`); Shift
 makes it ten. Each press is one `move` and one Undo step, under Move's rules. A field with the keyboard, a dialog or another tool
 keeps the arrows.
+In a 3D view they move it along the project's axis nearest the screen's right and square to it away from the eye, and up and down in a
+view near level (`nudge_3d`, `NUDGE_LEVEL`).
+
+A guide, a line drawn over the view because the cursor lined up with something, waits until the cursor has been on it for a moment and then fades in
+(`canvas::shown_after_rest`): each drawn at once was a line that flashed and was gone. The point snaps to it from the first.
+
+A dialog keeps its size while what is in it changes (`popup.rs`), and a drop-down's list opens as wide as its longest name, so nothing shrinks or jumps
+as a type is picked. The Type Selector shows a picture of the type, and its list one beside each name (`previews.rs`, drawn on a thread by the core's
+`preview.rs`: families, doors, windows, columns, beams, pipes, ducts, conduits and cable trays), while an element is placed and after.
+
+Undo takes back what a view hid for now (HH, HC, HI, IC) as a step of its own, in its turn among the project's, and Redo gives it again; the project
+doesn't change (`footer.rs`, `Session` is not asked).
+
+In a Visibility/Graphics list All and None pick or drop rows, and a tick on a picked row ticks them all, as Revit's do.
 A 3D mouse (a 3Dconnexion SpaceMouse, SpaceNavigator, SpacePilot) moves the active 3D view as 3DxWare's object mode moves a
 model (`spacemouse.rs`): the cap pans, pulling it toward you zooms in, twisting it turns the view about the vertical and tilting
 it raises or lowers the eye, about the middle of the picture, while the window has focus. Like the hand it moves only the active
@@ -908,7 +922,9 @@ menus keep all global bindings away. A key never carries Revit's name for a tool
 Reference Plane, the duct tools): it waits for the tool.
 `BimApp::keys` checks bindings before the tool's contextual keys, and a binding that finds nothing to run reports it in the status bar rather than falling through.
 Tests: `tests/shortcuts_kept.rs` and the unit tests in `shortcuts.rs`. Match Properties (MA) is the `match_properties`
-command; with one element selected the window remembers its type for the next one drawn, with several it gives the others of the first's category its type.
+command, which gives elements another's type and properties. With several elements selected, the others of the first's category take the first's at once. Else it is
+a tool that stays on (`Tool::MatchType`): the element selected, or the first one clicked, is what each one clicked after is matched to, until Esc; the next
+element drawn of its category takes its type too.
 The user-facing format, the ЙЦУКЕН table and the migration are described in [`shortcuts.md`](shortcuts.md).
 
 Annotation dialogs and draw tools. Manage > Annotation Settings lists Line Weights, Line Styles, Line Patterns (Line Styles on its
@@ -1118,6 +1134,12 @@ and the shortcuts use too). The Select panel's list, under its name's ▾, holds
 in the settings file, on by default). Off, a click or a window in a plan, a section or the 3D view passes over what is
 pinned, as a pinned CAD drawing under the model: the plan's picks and `BimApp::group_picks` leave pinned elements out, and the
 3D view lights none under the cursor.
+
+## Picking linked models
+
+A click in a plan, a section or a 3D view takes the whole link (`linked.rs`), as Revit's does, a window the links wholly inside it, and Move, Copy, Rotate, Pin and
+Delete act on it. Tab takes the one element of it under the cursor: Properties show its link, what it is and its parameters, greyed, and it is never in
+the selection (`BimApp::picked_linked`), so no command reaches it. Select Links, beside Select Pinned Elements, passes links over when off.
 
 ## Placing and editing in the 3D view
 

@@ -378,6 +378,10 @@ fn restyle(m: &Model, u: &Underlay, raw: Drawing, view: View) -> Drawing {
     };
     let mut d = Drawing::new(view);
     for ((prim, owner), part) in raw.prims.into_iter().zip(raw.owners).zip(raw.parts) {
+        // An underlay is lines: what a shaded plan fills its surfaces with stays out.
+        if part == Part::Shade {
+            continue;
+        }
         let text = part == Part::Text;
         if u.hide_annotation && (text || annotation(owner)) {
             continue;

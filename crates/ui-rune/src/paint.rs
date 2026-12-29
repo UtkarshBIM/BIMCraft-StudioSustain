@@ -260,7 +260,7 @@ fn paint(
                     }
                     let c = color(*c, true);
                     // Ordinary fills are independent polygons; lettering and compound patterns are non-zero fills, with counters.
-                    if matches!(part, Part::Text | Part::Picture) || (*part == Part::LinePattern && rings.len() > 1) {
+                    if matches!(part, Part::Text | Part::Picture | Part::Shade) || (*part == Part::LinePattern && rings.len() > 1) {
                         for tri in bimcraft_core::text::triangles(rings) {
                             shape = shape.fill(points(&tri), c);
                             pieces += 1;

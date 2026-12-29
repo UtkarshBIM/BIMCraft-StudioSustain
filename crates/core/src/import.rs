@@ -4784,6 +4784,7 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
             flip_facing,
             flip_hand,
             slanted: false,
+            cell: None,
         };
         let oid = m.insert(if is_door { Element::Door(op) } else { Element::Window(op) });
         from.insert(oid, who(id));
@@ -5609,6 +5610,7 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
                 flip_facing: false,
                 flip_hand: false,
                 slanted: false,
+                cell: None,
             }));
             from.insert(oid, who(id));
             origin.entry(id).or_insert(oid);

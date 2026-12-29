@@ -418,16 +418,41 @@ impl BimApp {
                 }
             }
         });
+        if let Some(now) = self.visual_style_shown() {
+            let tip = msg!(
+                "Visual Style: how the plan draws surfaces: Shaded in their materials' colours, Hidden Line or Wireframe (SD, HL and WF set them)"
+            );
+            let r = menu_button(ui, "Visual Style", now.name(), tip, self.controlled_by(Group::Style).as_deref());
+            Popup::menu(&r).show(|ui| {
+                for v in VisualStyle::ALL {
+                    if ui.selectable_label(now == v, t(v.name())).clicked() {
+                        self.set_visual_style(v);
+                    }
+                }
+            });
+        }
         ui.separator();
     }
 
-    /// Visual Style (WF, HL, SD): how the 3D view draws its surfaces; in another view, says there is none to set.
+    /// The visual style the active view draws in, a 3D view or a plan's; none, it has none to set.
+    pub(crate) fn visual_style_shown(&self) -> Option<VisualStyle> {
+        match self.sheet {
+            Sheet::View3D => Some(self.graphics_shown().style),
+            Sheet::Plan(_) | Sheet::Ceiling(_) => Some(self.graphics_shown().plan_style()),
+            _ => None,
+        }
+    }
+
+    /// Visual Style (WF, HL, SD): how a 3D view or a plan draws its surfaces; in another view, says there is none to set.
     pub(crate) fn set_visual_style(&mut self, style: VisualStyle) {
-        if self.sheet == Sheet::View3D {
+        if let (Sheet::Plan(_) | Sheet::Ceiling(_), Some(view)) = (&self.sheet, self.graphic_view()) {
+            self.run("visual_style", json!({"view": view, "style": style.name()}));
+        } else if self.sheet == Sheet::View3D {
             let view = self.active_3d().map_or_else(|| json!("{3D}"), |id| json!(id));
             self.run("visual_style", json!({"view": view, "style": style.name()}));
         } else {
-            self.status = Status { text: t("visual styles are for the 3D view: open it from the Project Browser").into(), error: true };
+            self.status =
+                Status { text: t("Visual styles are for plans and 3D views: open one from the Project Browser").into(), error: true };
         }
     }
 

@@ -670,6 +670,17 @@ impl BimApp {
         let edited = w.curtain.as_ref().is_some_and(|e| e.parts.iter().any(|x| picks.contains(&x.at)));
         let reset = edited && ui.button(t("As in the Pattern")).clicked();
         let replace = matches!(at, Address::Cell { .. }) && ui.button(t("Replace with Wall")).clicked();
+        let mut door = None;
+        if matches!(at, Address::Cell { .. }) {
+            ui.label(t("Replace with Door"));
+            ui.horizontal(|ui| {
+                for (name, kind) in [(msg!("Single"), "single"), (msg!("Double"), "double"), (msg!("Sliding"), "sliding")] {
+                    if ui.button(t(name)).on_hover_text(t("A glass door in place of this panel, fitted to it")).clicked() {
+                        door = Some(kind);
+                    }
+                }
+            });
+        }
         ui.separator();
         if let Some(name) = pick {
             self.set_curtain_part_type(name);
@@ -678,6 +689,18 @@ impl BimApp {
             self.run("curtain_part", params);
         } else if replace {
             self.replace_panel_with_wall();
+        } else if let Some(kind) = door {
+            self.replace_panel_with_door(kind);
+        }
+    }
+
+    /// Curtain Wall Door (CD): a glass door of `kind` in place of the panel Tab picked, selected.
+    pub(crate) fn replace_panel_with_door(&mut self, kind: &str) {
+        let Some((id, Address::Cell { column, row })) = self.curtain_part else { return };
+        let made = self.run("curtain_door", json!({"wall": id, "column": column, "row": row, "kind": kind}));
+        if let Some(door) = made.and_then(|v| v["id"].as_u64()) {
+            self.selection = vec![door];
+            self.curtain_part = None;
         }
     }
 

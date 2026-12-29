@@ -219,7 +219,12 @@ impl Modal {
             let listing = egui::Popup::is_any_open(&ctx);
             let popups: Vec<Rect> = ctx.memory(|m| {
                 let layers = m.areas().visible_layer_ids();
-                layers.iter().filter(|l| matches!(l.order, Order::Middle | Order::Foreground)).filter_map(|l| m.area_rect(l.id)).filter(|_| listing).collect()
+                layers
+                    .iter()
+                    .filter(|l| matches!(l.order, Order::Middle | Order::Foreground))
+                    .filter_map(|l| m.area_rect(l.id))
+                    .filter(|_| listing)
+                    .collect()
             });
             let pointer = ctx.input(|i| i.pointer.interact_pos().or(i.pointer.latest_pos()));
             (close || escape || asked, holding(all, dialog, &popups, pointer), popups.is_empty())

@@ -271,7 +271,10 @@ pub const MAX_SLOPE: f64 = 75.0;
 /// 21 also: a component family's symbol may be a `fill` (filled solid or with a fill `pattern`), and any symbol may draw in a
 /// `color` of its own; a build that reads up to 20 would leave `color` out as a field it doesn't know, drawing the symbol in
 /// the element's colour, and refuse a component's fill. A file of 20 needs no step: it holds neither.
-pub const FORMAT: u32 = 21;
+/// 22: a door may stand in a curtain wall's panel (`Opening::cell`, and its wall's `doorways`); a build that reads up to 21 would
+/// leave its cell out as a field it doesn't know, and refuse the file for a door in a curtain wall with no word of a newer
+/// version. And a plan may have a visual style (`plan_style`). A file of 21 needs no step: it holds neither.
+pub const FORMAT: u32 = 22;
 /// How far past the model a level reaches without an extent of its own, mm.
 pub const LEVEL_PAST: f64 = 1000.0;
 
@@ -1229,6 +1232,9 @@ pub struct Opening {
     /// the wall has leant to halfway up it. The wall is cut the same either way. Nothing changes in an upright wall.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub slanted: bool,
+    /// The panel of its curtain wall a door stands in place of, whose size it takes; none in any other wall.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cell: Option<crate::curtain::DoorCell>,
     /// Its values of the project's parameters, by name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub params: BTreeMap<String, serde_json::Value>,
@@ -8643,7 +8649,11 @@ impl Model {
         let is_door = matches!(e, Element::Door(_));
         let Some(name) = &o.family else {
             let types = if is_door { &self.types.door } else { &self.types.window };
-            return types.get(&o.type_name).copied().ok_or_else(|| {
+            let sized = |t: &OpeningType| match o.cell {
+                Some(cell) => OpeningType { width: cell.width, height: cell.height, sill: 0.0, ..*t },
+                None => *t,
+            };
+            return types.get(&o.type_name).map(sized).ok_or_else(|| {
                 let names: Vec<&str> = types.keys().map(String::as_str).collect();
                 format!("type `{}` doesn't exist (there are: {})", o.type_name, names.join(", "))
             });
@@ -8759,6 +8769,9 @@ impl Model {
 
     /// A door's or window's height, as its type or family says; 0 where neither does.
     fn opening_rise(&self, o: &Opening) -> f64 {
+        if let Some(cell) = o.cell {
+            return cell.height;
+        }
         let Some(name) = &o.family else {
             return self.types.door.get(&o.type_name).or_else(|| self.types.window.get(&o.type_name)).map_or(0.0, |t| t.height);
         };
@@ -8822,6 +8835,12 @@ impl Model {
                 None => f.marks_tagged(&values),
             };
             (f.pieces(&values).ok()?, marks.ok()?)
+        } else if let Some(cell) = o.cell {
+            let (frame, glass, plane) = crate::curtain::door_make(self, self.wall(o.host)?);
+            let operation = self.opening_type(e)?.operation.unwrap_or(Operation::Swing);
+            // On the grid's plane whichever way it is flipped.
+            let across = if o.flip_facing { -plane } else { plane };
+            crate::doors::glass(operation, (cell.width, cell.height), across, &frame, &glass).ok()?
         } else {
             let t = self.opening_type(e)?;
             let operation = t.operation.filter(|op| matches!(e, Element::Door(_)) && op.industrial())?;
@@ -15477,6 +15496,7 @@ mod tests {
             flip_facing: false,
             flip_hand: false,
             slanted: false,
+            cell: None,
         })
     }
 

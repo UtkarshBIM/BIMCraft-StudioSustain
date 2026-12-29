@@ -39,7 +39,7 @@ use crate::icons::{self, Icon};
 use crate::lang::{self, t, tf};
 use crate::style::{GuideStyle, pal};
 use crate::typeprops::{self, Head, Naming};
-use crate::{BimApp, Sheet, Status, Tool};
+use crate::{BimApp, Sheet, Status, Tool, previews};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -3317,7 +3317,7 @@ impl BimApp {
         // A floor or a ceiling that follows a room is of the type the room's type names.
         let followed = matches!(subject, Subject::Element(_) | Subject::Elements(_)) && self.follows_a_room(&self.palette_ids());
         let enabled = !names.is_empty() && !followed;
-        let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 50.0), if enabled { Sense::click() } else { Sense::hover() });
+        let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 66.0), if enabled { Sense::click() } else { Sense::hover() });
         r.widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, enabled, t("Type Selector")));
         let p = ui.painter();
         p.rect(
@@ -3327,9 +3327,21 @@ impl BimApp {
             Stroke::new(1.0, if r.hovered() && enabled { pal().hover } else { pal().border }),
             StrokeKind::Inside,
         );
-        let swatch = Rect::from_min_size(rect.min + vec2(5.0, 5.0), vec2(40.0, 40.0));
+        let swatch = Rect::from_min_size(rect.min + vec2(5.0, 5.0), vec2(56.0, 56.0));
         p.rect_filled(swatch, 2.0, pal().bar);
-        icons::paint(p, icon(category), swatch.shrink(8.0), pal().icon);
+        // What it places, as it looks; the category's icon until that is drawn, and where there is nothing to draw.
+        let pictured = bimcraft_core::preview::has(category);
+        let key_of = |name: &str| -> previews::Key {
+            match pairs.iter().find(|p| label(p) == name) {
+                Some((f, t)) => (category.to_string(), Some(f.clone()), t.clone()),
+                None => (category.to_string(), None, name.to_string()),
+            }
+        };
+        let picture = current.as_ref().filter(|_| pictured).and_then(|n| self.previews.of(ui.ctx(), model, &key_of(n)));
+        match &picture {
+            Some(t) => previews::paint(p, swatch, t),
+            None => icons::paint(p, icon(category), swatch.shrink(14.0), pal().icon),
+        }
         let x = swatch.right() + 10.0;
         let family = match subject {
             Subject::Plan(_) => t("Floor Plan").to_string(),
@@ -3342,10 +3354,10 @@ impl BimApp {
             Some((f, t)) => (f.clone(), Some(t.clone())),
             None => (family, current.clone()),
         };
-        let first = if below.is_some() { rect.top() + 16.0 } else { rect.center().y };
+        let first = if below.is_some() { rect.top() + 24.0 } else { rect.center().y };
         p.text(egui::pos2(x, first), Align2::LEFT_CENTER, family, FontId::proportional(13.0), pal().text);
         if let Some(t) = &below {
-            p.text(egui::pos2(x, rect.top() + 34.0), Align2::LEFT_CENTER, t, FontId::proportional(12.5), pal().muted);
+            p.text(egui::pos2(x, rect.top() + 43.0), Align2::LEFT_CENTER, t, FontId::proportional(12.5), pal().muted);
         }
         if enabled {
             let c = egui::pos2(rect.right() - 14.0, rect.center().y);
@@ -3380,9 +3392,23 @@ impl BimApp {
                                 wall_type_sample(ui, swatch, model, n);
                                 clicked |= sample.clicked();
                             }
+                            // Those in sight alone are asked for: a long list draws what is looked at.
+                            if pictured {
+                                let (at, sample) = ui.allocate_exact_size(previews::ROW, Sense::click());
+                                if ui.is_rect_visible(at) {
+                                    match self.previews.of(ui.ctx(), model, &key_of(n)) {
+                                        Some(t) => previews::paint(ui.painter(), at, &t),
+                                        None => icons::paint(ui.painter(), icon(category), at.shrink(8.0), pal().icon),
+                                    }
+                                }
+                                clicked |= sample.clicked();
+                            }
                             let row = egui::Button::selectable(current.as_ref() == Some(n), (n.as_str(), egui::Atom::grow())).truncate();
                             let wide = ui.available_width();
-                            clicked |= ui.add_sized(vec2(wide, 22.0), row).on_hover_text(n.as_str()).clicked();
+                            clicked |= ui
+                                .add_sized(vec2(wide, if pictured { previews::ROW.y } else { 22.0 }), row)
+                                .on_hover_text(n.as_str())
+                                .clicked();
                             if clicked {
                                 picked = Some(n.clone());
                             }

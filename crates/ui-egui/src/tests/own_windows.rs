@@ -349,11 +349,8 @@ fn sizes_with_a_list(which: usize, items: usize, late: usize) -> Vec<Vec2> {
     let mut frame = |events: Vec<Event>, at: &mut Pos2| {
         queue.borrow_mut().extend(events);
         time += 0.05;
-        let input = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1400.0, 1000.0))),
-            time: Some(time),
-            ..RawInput::default()
-        };
+        let input =
+            RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1400.0, 1000.0))), time: Some(time), ..RawInput::default() };
         let mut out = ctx.run_ui(input, |ui| {
             let _ = crate::popup::Modal::new(egui::Id::new("list-dialog"), "Columns at Grids").width(380.0).show(ui.ctx(), |ui| {
                 crate::popup::body(ui, |ui| {

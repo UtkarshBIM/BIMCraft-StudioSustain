@@ -402,7 +402,7 @@ const DIGITS: &[u8; 64] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnop
 /// A curtain wall: no body of its own, the sum of its mullions (`IfcMember`) and panels (`IfcPlate`), placed from it. Parts of
 /// the same shape share one `IfcProductDefinitionShape`, so identical parts are written once. A part's GlobalId is made from
 /// the wall's GUID and its address on the pattern, so it stays through every export while the wall does. Returns the wall.
-fn curtain_wall(w: &mut Step, m: &Model, id: Id, wl: &crate::model::Wall, storey: u64) -> u64 {
+fn curtain_wall(w: &mut Step, m: &Model, id: Id, wl: &crate::model::Wall, storey: u64) -> (u64, u64) {
     use crate::curtain::{self, PartKind};
     let u = Axis::of(wl).tangent(0.0);
     let at = w.place(Some(storey), (wl.start.0, wl.start.1, wl.base_offset), Some(u));
@@ -484,7 +484,7 @@ fn curtain_wall(w: &mut Step, m: &Model, id: Id, wl: &crate::model::Wall, storey
     if !parts.is_empty() {
         w.add(format!("IFCRELAGGREGATES({},$,$,$,#{ent},({}))", w.guid(PARTS, id), refs(&parts)));
     }
-    ent
+    (ent, at)
 }
 
 /// A curtain wall part's GlobalId, from a hash of the wall's GUID and the part's address (its kind, column and row), so it
@@ -1877,6 +1877,8 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
     }
     // Walls as (entity, placement), for the openings in them.
     let mut placed: BTreeMap<Id, (u64, u64)> = BTreeMap::new();
+    // Curtain walls likewise, which the doors in their panels are parts of.
+    let mut curtains: BTreeMap<Id, (u64, u64)> = BTreeMap::new();
     // Floors, ceilings and roofs as (entity, placement, its height), for the shafts through them.
     let mut hosts: BTreeMap<Id, (u64, u64, f64)> = BTreeMap::new();
     // Stairs and ramps as (entity, placement, its height, its parts), for the railings along them.
@@ -1895,7 +1897,8 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
         match e {
             Element::Wall(wl) if crate::curtain::pattern(m, wl).is_some() => {
                 let Some(&(_, storey)) = storeys.get(&wl.level) else { continue };
-                let ent = curtain_wall(&mut w, m, id, wl, storey);
+                let (ent, at) = curtain_wall(&mut w, m, id, wl, storey);
+                curtains.insert(id, (ent, at));
                 contained.entry(wl.level).or_default().push(ent);
                 products.insert(id, ent);
             }
@@ -2909,7 +2912,7 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
     for (&id, e) in &m.elements {
         let (Element::Door(o) | Element::Window(o)) = e else { continue };
         let (Some(t), Some(wl), Some(&(wall, wall_at))) =
-            (m.opening_type(e), m.wall(o.host), m.elements.id(o.host).and_then(|h| placed.get(&h)))
+            (m.opening_type(e), m.wall(o.host), m.elements.id(o.host).and_then(|h| placed.get(&h).or_else(|| curtains.get(&h))))
         else {
             continue;
         };
@@ -2939,16 +2942,20 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
         let lean = rate.abs() * (2.0 * (o.sill.abs() + t.height));
         let (thick, _) = walls::faces_at(m, wl, Some(m.own_base(wl)));
         let thick = (thick - walls::faces_at(m, wl, Some(m.own_base(wl))).1).max(m.thickness(wl));
-        let (opening_at, shape) = if voids.is_empty() {
-            let profile = w.rectangle(P2(t.width / 2.0, 0.0), P2(t.width, thick + 20.0 + 2.0 * bow + 2.0 * lean));
-            (at, w.body(profile, 0.0, t.height, &[]))
-        } else {
-            let items: Vec<u64> = voids.iter().map(|v| w.faceset(v)).collect();
-            let rep = w.add(format!("IFCSHAPEREPRESENTATION(#{},'Body','Tessellation',({}))", w.body, refs(&items)));
-            (w.place(Some(at), (t.width / 2.0, across, 0.0), None), w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
-        };
-        let opening = w.add(format!("IFCOPENINGELEMENT({},$,'Opening',$,$,#{opening_at},#{shape},$,.OPENING.)", w.guid(OPENING, id)));
-        w.add(format!("IFCRELVOIDSELEMENT({},$,$,$,#{wall},#{opening})", w.guid(VOIDS, id)));
+        // A door in a curtain wall's panel is a part of the wall, in place of a panel: it cuts nothing.
+        let opening = o.cell.is_none().then(|| {
+            let (opening_at, shape) = if voids.is_empty() {
+                let profile = w.rectangle(P2(t.width / 2.0, 0.0), P2(t.width, thick + 20.0 + 2.0 * bow + 2.0 * lean));
+                (at, w.body(profile, 0.0, t.height, &[]))
+            } else {
+                let items: Vec<u64> = voids.iter().map(|v| w.faceset(v)).collect();
+                let rep = w.add(format!("IFCSHAPEREPRESENTATION(#{},'Body','Tessellation',({}))", w.body, refs(&items)));
+                (w.place(Some(at), (t.width / 2.0, across, 0.0), None), w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
+            };
+            let opening = w.add(format!("IFCOPENINGELEMENT({},$,'Opening',$,$,#{opening_at},#{shape},$,.OPENING.)", w.guid(OPENING, id)));
+            w.add(format!("IFCRELVOIDSELEMENT({},$,$,$,#{wall},#{opening})", w.guid(VOIDS, id)));
+            opening
+        });
         // A wall opening, of a family with no forms, is the hole alone: IFC has no body of nothing for a window to have.
         if m.opening_local(e).is_some_and(|(pieces, _)| pieces.is_empty()) {
             continue;
@@ -3023,7 +3030,14 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
         };
         let user_operation = if matches!(e, Element::Door(_)) { user_operation } else { "$".into() };
         w.typed_with(class, "", predefined, &format!(",{how},.T.,{user_operation}"), &label, ent);
-        w.add(format!("IFCRELFILLSELEMENT({},$,$,$,#{opening},#{ent})", w.guid(FILLS, id)));
+        match opening {
+            Some(opening) => {
+                w.add(format!("IFCRELFILLSELEMENT({},$,$,$,#{opening},#{ent})", w.guid(FILLS, id)));
+            }
+            None => {
+                w.add(format!("IFCRELAGGREGATES({},$,$,$,#{wall},(#{ent}))", w.guid(FILLS, id)));
+            }
+        }
         let qto = if matches!(e, Element::Door(_)) { "Qto_DoorBaseQuantities" } else { "Qto_WindowBaseQuantities" };
         let values = [
             ("Width", "LENGTH", t.width),
@@ -3041,7 +3055,9 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
         if let Some(r) = relating {
             w.add(format!("IFCRELASSOCIATESMATERIAL({},$,$,$,(#{ent}),#{r})", w.guid(COMPONENT_MATERIALS, id)));
         }
-        contained.entry(wl.level).or_default().push(ent);
+        if opening.is_some() {
+            contained.entry(wl.level).or_default().push(ent);
+        }
         products.insert(id, ent);
     }
     // Compound types' layers: a layer set for each type used, each layer's material once, with its

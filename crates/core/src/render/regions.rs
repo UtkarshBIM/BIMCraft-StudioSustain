@@ -405,7 +405,7 @@ fn keeps_ink(m: &Model, prim: &Prim, owner: Option<Id>, part: Part) -> bool {
     let model = owner.and_then(|id| m.elements.get(id)).is_some_and(|e| crate::graphics::is_model(e.category()));
     match prim {
         Prim::Line { .. } => model && part != Part::Text,
-        Prim::Fill { .. } => model && part == Part::Pattern,
+        Prim::Fill { .. } => model && matches!(part, Part::Pattern | Part::Shade),
         _ => false,
     }
 }

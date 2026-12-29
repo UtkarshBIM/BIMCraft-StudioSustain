@@ -94,22 +94,22 @@ impl PictureScale {
 pub const EDGE: Rgb = Rgb(48, 48, 48);
 /// What a level's plane is outlined in.
 const DATUM: Rgb = Rgb(60, 100, 150);
-const WALL: Rgb = Rgb(236, 236, 232);
-const SLAB: Rgb = Rgb(214, 214, 210);
+pub(crate) const WALL: Rgb = Rgb(236, 236, 232);
+pub(crate) const SLAB: Rgb = Rgb(214, 214, 210);
 /// A stair's headroom, the room clear over it, seen through.
 const HEADROOM: Rgb = Rgb(110, 165, 230);
 const DOOR: Rgb = Rgb(198, 168, 128);
 const GLASS: Rgb = Rgb(166, 200, 228);
-const ROOF: Rgb = Rgb(176, 118, 96);
-const CEILING: Rgb = Rgb(244, 242, 236);
+pub(crate) const ROOF: Rgb = Rgb(176, 118, 96);
+pub(crate) const CEILING: Rgb = Rgb(244, 242, 236);
 const MASS: Rgb = Rgb(158, 190, 224);
 const RAIL: Rgb = Rgb(120, 122, 128);
 /// A beam, a footing, a structural column made of nothing the library has.
-const STRUCTURE: Rgb = Rgb(182, 184, 190);
+pub(crate) const STRUCTURE: Rgb = Rgb(182, 184, 190);
 /// Steel, darker than the concrete round it.
 const REBAR: Rgb = Rgb(92, 96, 104);
 /// A component's form made of nothing the library has.
-const COMPONENT: Rgb = Rgb(214, 204, 188);
+pub(crate) const COMPONENT: Rgb = Rgb(214, 204, 188);
 /// Room around a fitted model, px.
 const MARGIN: f64 = 30.0;
 

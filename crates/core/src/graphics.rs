@@ -740,6 +740,9 @@ pub struct Graphics {
     /// How a 3D view draws its surfaces.
     #[serde(skip_serializing_if = "is_shaded")]
     pub style: VisualStyle,
+    /// How a plan or a ceiling plan draws its surfaces; none, in hidden line, as a plan is until it is given one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plan_style: Option<VisualStyle>,
     /// Canvas grid owned by this view, or supplied by its view template.
     #[serde(skip_serializing_if = "crate::background_grid::BackgroundGrid::is_default")]
     pub background_grid: crate::background_grid::BackgroundGrid,
@@ -822,11 +825,17 @@ impl Graphics {
         }
         if t.controls.contains(&Group::Style) {
             g.style = t.graphics.style;
+            g.plan_style = t.graphics.plan_style;
         }
         if t.controls.contains(&Group::BackgroundGrid) {
             g.background_grid = t.graphics.background_grid;
         }
         std::borrow::Cow::Owned(g)
+    }
+
+    /// How a plan with these graphics draws its surfaces: in hidden line until it is given a style.
+    pub fn plan_style(&self) -> VisualStyle {
+        self.plan_style.unwrap_or(VisualStyle::HiddenLine)
     }
 
     /// The view template it follows, when that controls `group`: the group's settings aren't the view's own to change.
@@ -1216,7 +1225,7 @@ pub fn check_followed(m: &Model, old: &Element, new: &Element) -> Result<(), Str
     follows(Group::Options, a.options == b.options, "design options")?;
     follows(Group::Scale, a.scale == b.scale, "scale")?;
     follows(Group::Detail, a.detail == b.detail, "detail level")?;
-    follows(Group::Style, a.style == b.style, "visual style")?;
+    follows(Group::Style, (a.style, a.plan_style) == (b.style, b.plan_style), "visual style")?;
     follows(Group::BackgroundGrid, a.background_grid == b.background_grid, "background grids")?;
     if let (Element::Level(x), Element::Level(y)) = (old, new) {
         follows(Group::Range, x.view_range == y.view_range, "view range")?;
@@ -1287,6 +1296,10 @@ pub struct Look {
     linked: bool,
     plain: Arc<BTreeSet<Id>>,
     style: VisualStyle,
+    /// How it draws a plan's surfaces: none, in hidden line.
+    plan_style: Option<VisualStyle>,
+    /// Whether it draws outlines alone, as a plan in wireframe does ([`Look::for_plan`]).
+    outlines: bool,
     /// The section box a 3D view is cut to, its min and max corners, while it's on.
     section: Option<([f64; 3], [f64; 3])>,
     /// A 3D view's Graphic Display Options: its edges, silhouettes and ambient shadows.
@@ -1421,7 +1434,7 @@ impl Look {
 
     /// Whether a plan draws only the outline of this cut or projected surface.
     pub(crate) fn no_fill(&self, id: Id, cut: bool) -> bool {
-        self.paint.get(&id).and_then(|o| if cut { o.cut.no_fill } else { o.projection.no_fill }) == Some(true)
+        self.outlines || self.paint.get(&id).and_then(|o| if cut { o.cut.no_fill } else { o.projection.no_fill }) == Some(true)
     }
 
     /// The resolved fill layers for the renderer, after category, filter and element precedence.
@@ -1558,6 +1571,7 @@ impl Look {
         let forms = crate::family::visibility::FormView { detail: g.detail, ..Default::default() };
         let mut look = Look {
             style: g.style,
+            plan_style: g.plan_style,
             layers: own.layers.clone(),
             forms,
             parts_hidden: Some(parts_mask(Some(g))),
@@ -1634,6 +1648,14 @@ impl Look {
     /// How the view draws surfaces in 3D.
     pub fn style(&self) -> VisualStyle {
         self.style
+    }
+
+    /// The same look as a plan draws it, and the style it draws in: in wireframe nothing is filled, so nothing hides what is
+    /// under it.
+    pub(crate) fn for_plan(mut self) -> (Look, VisualStyle) {
+        let style = self.plan_style.unwrap_or(VisualStyle::HiddenLine);
+        self.outlines = style == VisualStyle::Wireframe;
+        (self, style)
     }
 
     /// The same look in hidden line, as a section's or an elevation's picture always is, whatever its view says.

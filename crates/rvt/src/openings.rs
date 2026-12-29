@@ -441,6 +441,7 @@ pub(crate) fn import(cx: &mut Import, f: &Facts, g: &Gathered) {
             }
         };
         let opening = Opening {
+            cell: None,
             type_name,
             family,
             host: cx.model.guid(p.host),

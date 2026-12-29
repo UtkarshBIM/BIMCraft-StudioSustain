@@ -195,6 +195,10 @@ guides, which a National Annex may change; the column's least steel that needs t
 kept at the XD2 and XS2 values until a public text confirms the step up, so a note about it errs low. A third standard that has tables (cover by class, steel ratios) would be
 the time to lift them into the structural code's Concrete section, as NBR 6118's are.
 
+Indian Standards. `check` `"IS 456"` checks by the structural code IS 456:2000 (`data/codes/structural/is-456.json`), through the same rules as NBR 6118's. Presets come with
+BIMCraft too (`data/codes/reinforcement.json`, `reinforce::preset_sets`): starting points for beams, columns, footings and slabs of the size each name says, their stirrups' and ties' spacing by the clauses each names, never a design. `reinforce` takes one by name; a project's preset of the same name stands before it, and the dialog lists them
+apart from the project's. The numbers are typed from handbooks, not from the standards' text: check them against a copy before relying on them.
+
 The Reinforce dialog (`crates/ui-egui/src/reinforce.rs`, Structure > Reinforcement, RF; tests in `tests/reinforce.rs`). It opens on the one beam, column,
 structural column, footing or floor selected (anything else says what to select), with the form of its kind (`BEAM`, `COLUMN`, `FOOTING`, `FLOOR`: tables of
 groups of fields, each field the path of the parameter it sets, such as `bottom.count`). Every field is text: a count is a whole number, a bar size is mm,

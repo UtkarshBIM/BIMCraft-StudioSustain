@@ -2717,12 +2717,10 @@ impl BimApp {
             fresh.then_some(scene),
         );
         // A box let go: what it picks, as the picture is now.
-        let boxed_ids = selected_box
-            .filter(|_| sketch_z.is_none() && self.roof_edge_edit.is_none())
-            .map(|(from, to)| {
-                let key = |id: Id| if bimcraft_core::link::is_linked(id) { origins.get(&id).map(|(link, _)| *link) } else { Some(id) };
-                scene.in_box_by(&cam, px(from), px(to), to.x < from.x, &o.look(&model), &key)
-            });
+        let boxed_ids = selected_box.filter(|_| sketch_z.is_none() && self.roof_edge_edit.is_none()).map(|(from, to)| {
+            let key = |id: Id| if bimcraft_core::link::is_linked(id) { origins.get(&id).map(|(link, _)| *link) } else { Some(id) };
+            scene.in_box_by(&cam, px(from), px(to), to.x < from.x, &o.look(&model), &key)
+        });
         // On the card when the user asked for it and it can draw what the view shows; else on the processor.
         let mesh = match o.card_mesh(ui.ctx(), &mut self.card, card_ready) {
             OnCard::Loading => {
@@ -2757,7 +2755,17 @@ impl BimApp {
         let pinned_too = self.select_pinned;
         let hovered = hover
             .filter(|_| {
-                (modify || demolish || matching || paint || unpaint || attaching || trimming || splitting || aligning || offsetting || pushing)
+                (modify
+                    || demolish
+                    || matching
+                    || paint
+                    || unpaint
+                    || attaching
+                    || trimming
+                    || splitting
+                    || aligning
+                    || offsetting
+                    || pushing)
                     && o.drag.is_none()
                     && o.hot_grip.is_none()
                     && o.hot_handle.is_none()

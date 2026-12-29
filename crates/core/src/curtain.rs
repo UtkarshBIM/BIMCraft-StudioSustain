@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use bimcraft_i18n::ui_msg;
+use bimcraft_i18n::{msg, ui_msg};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde_json::{Value, json};
@@ -215,8 +215,15 @@ pub(crate) fn check_element(m: &Model, id: u64, e: &Element, taken: &mut BTreeSe
             }
             check_panel_wall(m, id, w, taken)
         }
+        Element::Door(o) if o.cell.is_some() => check_door(m, id, o, taken),
+        Element::Window(o) if o.cell.is_some() => Err(format!("window {id} stands in a curtain wall's cell; only a door may")),
         Element::Door(o) | Element::Window(o) if m.wall(o.host).is_some_and(|w| pattern(m, w).is_some()) => {
-            Err(format!("{} {id} is in a curtain wall: replace a panel with a wall first, and put it in that wall", e.category()))
+            let how = if matches!(e, Element::Door(_)) {
+                "place it with `curtain_door`, or replace a panel with a wall and put it in that wall"
+            } else {
+                "replace a panel with a wall first, and put it in that wall"
+            };
+            Err(format!("{} {id} is in a curtain wall: {how}", e.category()))
         }
         _ => Ok(()),
     }
@@ -398,6 +405,9 @@ pub struct CurtainEdits {
     /// The cells walls stand in ([`PanelOf`]): what the walls say, kept here so a layout doesn't look through the model.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub walled: Vec<(i64, i64)>,
+    /// Those of `walled` a door stands in ([`DoorCell`]): with no mullion under it at the wall's foot.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub doorways: Vec<(i64, i64)>,
     /// The grid lines this wall has by hand: they stay where they are when its pattern changes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub grids: Vec<Grid>,
@@ -417,6 +427,7 @@ impl CurtainEdits {
             && !self.absorb_rows
             && self.parts.is_empty()
             && self.walled.is_empty()
+            && self.doorways.is_empty()
             && self.grids.is_empty()
             && self.levels.is_empty()
             && self.removed.is_empty()
@@ -430,7 +441,7 @@ impl CurtainEdits {
         for a in &mut self.removed {
             *a = a.renamed(way, from, to);
         }
-        for (column, row) in &mut self.walled {
+        for (column, row) in self.walled.iter_mut().chain(&mut self.doorways) {
             let index = if way == GridWay::Vertical { column } else { row };
             if *index == from {
                 *index = to;
@@ -511,6 +522,37 @@ pub struct PanelOf {
     pub host: Guid,
     pub column: i64,
     pub row: i64,
+}
+
+/// The cell of its curtain wall a door stands in, and what its mullions leave of it, which the door fills: kept fitted after every
+/// command ([`sync`]), so its type says how it opens and not how big it is.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DoorCell {
+    pub column: i64,
+    pub row: i64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// The least a door in a cell may be, wide and high: less is no way through.
+pub const MIN_DOOR: (f64, f64) = (400.0, 1500.0);
+
+/// The door types a curtain wall's doors come in, and how each opens: made as the first is placed.
+pub const DOORS: [(&str, crate::model::Operation, f64); 3] = [
+    (msg!("Curtain Wall Single Glass"), crate::model::Operation::Swing, 900.0),
+    (msg!("Curtain Wall Double Glass"), crate::model::Operation::DoubleSwing, 1800.0),
+    (msg!("Curtain Wall Sliding Glass"), crate::model::Operation::Sliding, 1800.0),
+];
+
+/// How a door of a cell is made: its frame's and its glass's materials, and how far the plane it stands in is from the middle of its
+/// wall's thickness.
+pub(crate) fn door_make(m: &Model, w: &Wall) -> (String, String, f64) {
+    let l = pattern(m, w);
+    let frame = l.and_then(|l| l.picks().find_map(|p| m.types.mullion.get(&p.type_name))).map(|t| t.material.clone());
+    let panel = l.and_then(|l| l.panels.iter().flatten().flatten().find_map(|n| m.types.curtain_panel.get(n)));
+    let plane = grid_plane(m, w) + panel.map_or(0.0, |t| t.offset) - crate::walls::centre(m, w);
+    (frame.unwrap_or_else(|| m.language.word("Metal").to_string()), m.language.word("Glass").to_string(), plane)
 }
 
 /// A cell a wall stands in, and what the mullions leave of it: along and up, from and to.
@@ -1334,6 +1376,7 @@ pub(crate) fn segments_after(
 struct Edits<'a> {
     parts: HashMap<Address, Option<&'a str>>,
     walled: Vec<(i64, i64)>,
+    doorways: Vec<(i64, i64)>,
     /// The segments taken off its grid lines.
     removed: Vec<Address>,
     /// What stands at the wall's start and end in place of its borders.
@@ -1345,10 +1388,11 @@ struct Edits<'a> {
 }
 
 impl<'a> Edits<'a> {
-    fn of(e: Option<&'a CurtainEdits>, walled: &[(i64, i64)]) -> Self {
+    fn of(e: Option<&'a CurtainEdits>, walled: &[(i64, i64)], doorways: &[(i64, i64)]) -> Self {
         let parts = e.map_or_else(HashMap::new, |e| e.parts.iter().map(|p| (p.at, p.type_name.as_deref())).collect());
         let removed = e.map_or_else(Vec::new, |e| e.removed.clone());
-        Edits { parts, walled: walled.to_vec(), removed, posts: [None, None], mitres: [None, None], shaped: false }
+        let doorways = doorways.to_vec();
+        Edits { parts, walled: walled.to_vec(), doorways, removed, posts: [None, None], mitres: [None, None], shaped: false }
     }
 }
 
@@ -1412,6 +1456,16 @@ fn build<'a>(
             runs.push(bar(Address::Horizontal { column: c.index, row: index(&rows, j) }, p, place).filter(|_| !border));
         }
         horizontal.push(runs);
+    }
+    // No mullion at the wall's foot runs across a doorway.
+    for (c, column) in columns.iter().enumerate() {
+        if !rows.first().is_some_and(|r| edits.doorways.contains(&(column.index, r.index))) {
+            continue;
+        }
+        let last = merged.last.get(&(c, 0)).map_or(c, |l| l.0);
+        if let Some(foot) = horizontal.first_mut() {
+            foot.iter_mut().take(last + 1).skip(c).for_each(|bar| *bar = None);
+        }
     }
     drop_clashes(&mut vertical);
     drop_clashes(&mut horizontal);
@@ -1705,12 +1759,12 @@ fn absorbed(spans: &mut Vec<Span>, short: &[usize]) -> bool {
 
 /// What wall `w` is made of; nothing if it isn't a curtain wall, or isn't one that can be built.
 pub fn layout(m: &Model, w: &Wall) -> Layout {
-    let walled = w.curtain.as_ref().map_or(&[][..], |e| &e.walled[..]);
-    layout_with(m, w, walled)
+    let (walled, doorways) = w.curtain.as_ref().map_or((&[][..], &[][..]), |e| (&e.walled[..], &e.doorways[..]));
+    layout_with(m, w, walled, doorways)
 }
 
-/// As [`layout`], with walls standing in the cells `walled`.
-fn layout_with(m: &Model, w: &Wall, walled: &[(i64, i64)]) -> Layout {
+/// As [`layout`], with walls or doors standing in the cells `walled`, doors in those of `doorways`.
+fn layout_with(m: &Model, w: &Wall, walled: &[(i64, i64)], doorways: &[(i64, i64)]) -> Layout {
     let Some(l) = pattern(m, w) else { return Layout::default() };
     if cells(m, l, w) > MAX_CELLS {
         return Layout::default();
@@ -1721,7 +1775,7 @@ fn layout_with(m: &Model, w: &Wall, walled: &[(i64, i64)]) -> Layout {
     let length = surface::unrolled(w, &l.columns, l.columns.segments.len()).unwrap_or_else(|| Axis::of(w).length());
     let height = straight.height(m.own_top(w) - m.own_base(w));
     let region = region_of(m, w, length, height);
-    let mut edits = Edits::of(w.curtain.as_ref(), walled);
+    let mut edits = Edits::of(w.curtain.as_ref(), walled, doorways);
     if l.is_free() {
         return free_layout(m, l, &edits, region, straight, length, height);
     }
@@ -2972,6 +3026,7 @@ pub(crate) fn may_be_out_of_date(m: &Model, before: &Model) -> bool {
     let reaches = |e: &Element| match e {
         Element::Level(_) => true,
         Element::Wall(w) => w.panel_of.is_some() || pattern(m, w).is_some() || pattern(before, w).is_some(),
+        Element::Door(o) => o.cell.is_some(),
         _ => false,
     };
     changed.iter().any(|id| [m, before].iter().any(|x| x.elements.get(*id).is_some_and(reaches)))
@@ -3010,23 +3065,28 @@ pub(crate) fn sync(m: &mut Model) -> Vec<u64> {
             *w = fitted;
         }
     }
+    for (id, fitted) in plan.doors {
+        if let Some(Element::Door(o)) = m.elements.get_mut(id) {
+            *o = fitted;
+        }
+    }
     for id in &plan.gone {
         m.elements.remove(*id);
     }
-    for (id, walled) in plan.walled {
+    for (id, walled, doorways) in plan.walled {
         if let Some(Element::Wall(w)) = m.elements.get_mut(id) {
             let mut e = w.curtain.take().unwrap_or_default();
-            e.walled = walled;
+            (e.walled, e.doorways) = (walled, doorways);
             w.curtain = (!e.is_empty()).then_some(e);
         }
     }
     plan.gone
 }
 
-/// A command's reply, saying which walls went with their cells.
+/// A command's reply, saying which walls and doors went with their cells.
 pub(crate) fn warn_of_lost(mut v: serde_json::Value, lost: &[u64]) -> serde_json::Value {
     if let (false, Some(o)) = (lost.is_empty(), v.as_object_mut()) {
-        let says = format!("the cells of walls {lost:?} are no longer on their curtain walls, so those walls were removed");
+        let says = format!("the cells of {lost:?} are no longer on their curtain walls, so those walls and doors were removed");
         let warning = match o.get("warning").and_then(serde_json::Value::as_str) {
             Some(was) => format!("{was}; {says}"),
             None => says,
@@ -3036,31 +3096,38 @@ pub(crate) fn warn_of_lost(mut v: serde_json::Value, lost: &[u64]) -> serde_json
     v
 }
 
-/// What the walls standing in cells need done, after each command.
+/// What the walls and the doors standing in cells need done, after each command.
 #[derive(Default)]
 struct PanelPlan {
     /// Walls not as their cells say, as they should be.
     fits: Vec<(u64, Wall)>,
-    /// Walls whose cells went, with nothing on them.
+    /// Doors, likewise.
+    doors: Vec<(u64, crate::model::Opening)>,
+    /// Walls and doors whose cells went, with nothing on them.
     gone: Vec<u64>,
-    /// Curtain walls whose `walled` is out of date, and what it should be.
-    walled: Vec<(u64, Vec<(i64, i64)>)>,
+    /// Curtain walls whose `walled` or `doorways` is out of date, and what they should be.
+    walled: Vec<(u64, Vec<(i64, i64)>, Vec<(i64, i64)>)>,
 }
 
 impl PanelPlan {
     fn is_empty(&self) -> bool {
-        self.fits.is_empty() && self.gone.is_empty() && self.walled.is_empty()
+        self.fits.is_empty() && self.doors.is_empty() && self.gone.is_empty() && self.walled.is_empty()
     }
 }
 
 fn panel_plan(m: &Model) -> PanelPlan {
     let mut plan = PanelPlan::default();
-    let mut hosts: BTreeMap<Guid, Vec<(u64, &Wall, PanelOf)>> = BTreeMap::new();
+    let mut hosts: BTreeMap<Guid, (Vec<(u64, &Wall, PanelOf)>, Vec<(u64, &crate::model::Opening, DoorCell)>)> = BTreeMap::new();
     let mut holding = Vec::new();
     for (id, e) in m.elements.iter() {
+        if let Element::Door(o) = e
+            && let Some(cell) = o.cell
+        {
+            hosts.entry(o.host).or_default().1.push((*id, o, cell));
+        }
         let Element::Wall(w) = e else { continue };
         if let Some(p) = w.panel_of {
-            hosts.entry(p.host).or_default().push((*id, w, p));
+            hosts.entry(p.host).or_default().0.push((*id, w, p));
         }
         if w.curtain.as_ref().is_some_and(|c| !c.walled.is_empty()) {
             holding.push(*id);
@@ -3070,16 +3137,37 @@ fn panel_plan(m: &Model) -> PanelPlan {
         return plan;
     }
     let held: BTreeSet<Guid> = if hosts.is_empty() { BTreeSet::new() } else { m.elements.values().flat_map(Element::refs).collect() };
-    for (guid, walls) in &hosts {
+    for (guid, (walls, doors)) in &hosts {
         let Some(host_id) = m.elements.id(*guid) else { continue };
-        // A curved or slanted host has no flat upright cell for a wall: `check` refuses one there.
+        // A curved or slanted host has no flat upright cell for a wall or a door: `check` refuses one there.
         let Some(host) = m.wall(host_id).filter(|h| pattern(m, h).is_some() && h.arc == 0.0 && h.slant == 0.0) else { continue };
-        let mut walled: Vec<(i64, i64)> = walls.iter().map(|(_, _, p)| (p.column, p.row)).collect();
-        walled.sort_unstable();
-        walled.dedup();
-        let laid = layout_with(m, host, &walled);
+        let sorted = |mut cells: Vec<(i64, i64)>| {
+            cells.sort_unstable();
+            cells.dedup();
+            cells
+        };
+        let doorways = sorted(doors.iter().map(|(_, _, c)| (c.column, c.row)).collect());
+        let walled = sorted(walls.iter().map(|(_, _, p)| (p.column, p.row)).chain(doorways.iter().copied()).collect());
+        let laid = layout_with(m, host, &walled, &doorways);
         let (axis, plane) = (Axis::of(host), grid_plane(m, host));
-        let mut kept = Vec::new();
+        let (mut kept, mut open) = (Vec::new(), Vec::new());
+        for (id, o, at) in doors {
+            match laid.walls.iter().find(|h| (h.column, h.row) == (at.column, at.row)) {
+                Some(h) => {
+                    let [u0, u1, v0, v1] = h.clear;
+                    let near = |x: f64, y: f64| (x - y).abs() < 1e-6;
+                    let (offset, width, height) = ((u0 + u1) / 2.0, u1 - u0, v1 - v0);
+                    if !(near(o.offset, offset) && near(o.sill, v0) && near(at.width, width) && near(at.height, height)) || o.slanted {
+                        let cell = Some(DoorCell { width, height, ..*at });
+                        plan.doors.push((*id, crate::model::Opening { offset, sill: v0, slanted: false, cell, ..(*o).clone() }));
+                    }
+                    open.push((at.column, at.row));
+                }
+                // With a tag on it, the door stays for `check` to refuse the command.
+                None if held.contains(&m.guid(*id)) => open.push((at.column, at.row)),
+                None => plan.gone.push(*id),
+            }
+        }
         for (id, w, p) in walls {
             match laid.walls.iter().find(|h| (h.column, h.row) == (p.column, p.row)) {
                 Some(h) => {
@@ -3113,16 +3201,17 @@ fn panel_plan(m: &Model) -> PanelPlan {
                 None => plan.gone.push(*id),
             }
         }
-        kept.sort_unstable();
-        kept.dedup();
-        if host.curtain.as_ref().map_or(&[][..], |e| &e.walled[..]) != kept {
-            plan.walled.push((host_id, kept));
+        let open = sorted(open);
+        let kept = sorted(kept.into_iter().chain(open.iter().copied()).collect());
+        let has = host.curtain.as_ref().map_or((&[][..], &[][..]), |e| (&e.walled[..], &e.doorways[..]));
+        if has != (&kept[..], &open[..]) {
+            plan.walled.push((host_id, kept, open));
         }
     }
-    // A curtain wall whose last wall went.
+    // A curtain wall whose last wall or door went.
     for id in holding {
         if !hosts.contains_key(&m.guid(id)) {
-            plan.walled.push((id, Vec::new()));
+            plan.walled.push((id, Vec::new(), Vec::new()));
         }
     }
     plan
@@ -3224,7 +3313,7 @@ fn check_panel_wall(m: &Model, id: u64, w: &Wall, taken: &mut BTreeSet<(Guid, i6
         return Err(format!("wall {id} stands in a panel's place, and {} isn't a curtain wall; delete the wall first", p.host));
     };
     if !taken.insert((p.host, p.column, p.row)) {
-        return Err(format!("wall {id}: column {}, row {} of its curtain wall already has a wall", p.column, p.row));
+        return Err(format!("wall {id}: column {}, row {} of its curtain wall already has a wall or a door", p.column, p.row));
     }
     if !layout(m, host).walls.iter().any(|h| (h.column, h.row) == (p.column, p.row)) {
         return Err(format!(
@@ -3233,6 +3322,40 @@ fn check_panel_wall(m: &Model, id: u64, w: &Wall, taken: &mut BTreeSet<(Guid, i6
             p.column,
             p.row,
             m.elements.id(p.host).unwrap_or_default()
+        ));
+    }
+    Ok(())
+}
+
+/// What's wrong with a door standing in a cell. `taken`: the cells seen so far.
+fn check_door(m: &Model, id: u64, o: &crate::model::Opening, taken: &mut BTreeSet<(Guid, i64, i64)>) -> Result<(), String> {
+    let Some(at) = o.cell else { return Ok(()) };
+    let Some(host) = m.wall(o.host).filter(|h| pattern(m, h).is_some()) else {
+        return Err(format!("door {id} stands in a curtain wall's panel, and its wall isn't a curtain wall; delete the door first"));
+    };
+    if o.family.is_some() {
+        return Err(format!(
+            "door {id} stands in a curtain wall's panel, whose size it takes: give it one of the project's door types, not a family's"
+        ));
+    }
+    if m.types.door.get(&o.type_name).and_then(|t| t.operation).is_some_and(crate::model::Operation::industrial) {
+        return Err(format!(
+            "door {id}: `{}` is a gate's type, whose tracks don't fit a curtain wall's panel; give it a door's",
+            o.type_name
+        ));
+    }
+    if !(at.width.is_finite() && at.height.is_finite() && at.width >= 0.0 && at.height >= 0.0) {
+        return Err(format!("door {id}: its panel's width and height are not usable lengths"));
+    }
+    if !taken.insert((o.host, at.column, at.row)) {
+        return Err(format!("door {id}: column {}, row {} of its curtain wall already has a wall or a door", at.column, at.row));
+    }
+    if !layout(m, host).walls.iter().any(|h| (h.column, h.row) == (at.column, at.row)) {
+        return Err(format!(
+            "this would lose column {}, row {} of curtain wall {}, and door {id} there has a tag or a dimension; delete what is on it first",
+            at.column,
+            at.row,
+            m.elements.id(o.host).unwrap_or_default()
         ));
     }
     Ok(())
@@ -3273,7 +3396,9 @@ fn check_wall(m: &Model, id: u64, w: &Wall, l: &CurtainLayout) -> Result<(), Str
         ));
     }
     if (w.arc != 0.0 || w.slant != 0.0) && w.curtain.as_ref().is_some_and(|e| !e.walled.is_empty()) {
-        return Err(format!("curtain wall {id}: a curved or slanted curtain wall can't have walls in its cells yet; delete them first"));
+        return Err(format!(
+            "curtain wall {id}: a curved or slanted curtain wall can't have walls or doors in its cells yet; delete them first"
+        ));
     }
     if (w.arc != 0.0 || w.slant != 0.0) && (w.attach_top.is_some() || w.attach_base.is_some()) {
         return Err(format!(
@@ -3292,7 +3417,7 @@ fn check_wall(m: &Model, id: u64, w: &Wall, l: &CurtainLayout) -> Result<(), Str
         } else if e.is_some_and(|e| !e.removed.is_empty()) {
             Some("merged panels")
         } else if e.is_some_and(|e| !e.walled.is_empty()) {
-            Some("walls in its cells")
+            Some("walls or doors in its cells")
         } else {
             None
         };

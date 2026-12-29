@@ -41,7 +41,7 @@ standards](../building-code-plan.md).
   on a file that isn't).
   - Each discipline has one `default` code: what a project that chose nothing is held to.
   - An older edition the library keeps for projects pinned to it is `<code>@<edition>.json`, with `superseded_by`.
-  - Region presets: `data/codes/presets.json`.
+  - Region presets: `data/codes/presets.json`. Reinforcement presets a standard's practice gives (IS 456 and IS 13920): `data/codes/reinforcement.json`.
 
 ## Layers
 

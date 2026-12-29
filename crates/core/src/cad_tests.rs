@@ -823,3 +823,40 @@ fn the_pieces_of_one_drawing_line_up_with_each_other() {
     assert!(r["notes"].is_null(), "{r}");
     fails(&mut s, "import_cad", json!({"cad": "far", "with": first}));
 }
+
+#[test]
+fn what_a_drawing_flattened_an_arc_or_a_circle_into_is_picked_as_one_and_tab_takes_a_line_with_what_goes_on_from_it() {
+    use crate::curves::Curve;
+    use crate::geom::P2;
+    // A circle of 24 chords, a hexagon, and three lines end to end.
+    let ring = |n: u32, x: f64| {
+        let at = |i: u32| (f64::from(i) * std::f64::consts::TAU / f64::from(n)).sin_cos();
+        let points: String = (0..n)
+            .map(|i| {
+                let (s, c) = at(i);
+                pairs(&[(10, &(x + 1000.0 * c).to_string()), (20, &(1000.0 * s).to_string())])
+            })
+            .collect();
+        pairs(&[(0, "LWPOLYLINE"), (8, "0"), (90, &n.to_string()), (70, "1")]) + &points
+    };
+    let run_on = line("0", (0.0, 5000.0), (3000.0, 5000.0))
+        + &line("0", (3000.0, 5000.0), (3000.0, 7000.0))
+        + &line("0", (3000.0, 7000.0), (6000.0, 7000.0));
+    let mut s = Session::new();
+    let path = file("chords", "chords.dxf", &dxf("4", &[("0", "7", false)], &(ring(24, 0.0) + &ring(6, 4000.0) + &run_on)));
+    run(&mut s, "import_cad", json!({"path": path, "layers": "all", "position": "origin"}));
+    let m = &s.model;
+    let ci = m.elements.values().find_map(|e| if let crate::model::Element::CadImport(ci) = e { Some(ci) } else { None }).unwrap();
+    let cad = &m.cads[&ci.cad];
+    let near = |x: f64, y: f64| crate::cad::nearest_line(cad, ci, P2(x, y), 50.0);
+    match near(-1000.0, 0.0) {
+        Some(Curve::Circle { centre, radius }) => {
+            assert!(centre.length() < 1.0 && (radius - 1000.0).abs() < 1.0, "{centre:?} {radius}")
+        }
+        other => panic!("a circle, not {other:?}"),
+    }
+    let side = near(4750.0, 433.0).expect("a hexagon's side");
+    assert!(matches!(&side, Curve::Poly { points, arcs, .. } if points.len() == 2 && arcs.is_empty()), "a corner is a corner: {side:?}");
+    assert_eq!(crate::cad::chain_at(cad, ci, P2(1500.0, 5000.0), 50.0).len(), 3, "the line and the two that go on from it");
+    assert!(near(10_000.0, 10_000.0).is_none());
+}

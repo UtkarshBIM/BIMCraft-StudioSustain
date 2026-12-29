@@ -834,6 +834,17 @@ pub static ALL: &[Command] = &[
         curtain_panel_wall,
     ),
     edit(
+        "curtain_door",
+        ui_msg!("Curtain Wall Door"),
+        &["CD"],
+        "{wall, column, row, kind?: single | double | sliding, type?, mark?, flip_facing?, flip_hand?} a glass door in place of a \
+         curtain wall's panel, `single` unless `kind` says or `type` names a door type. It fills what the mullions leave of its cell \
+         (a merged panel's whole), with none at the wall's foot under it, and stays fitted to it; it is a door as any other: marked, \
+         tagged, flipped and scheduled. Delete it to have the panel back. `door` with `at` on a curtain wall puts one in the panel at \
+         its foot there. Returns its `id`",
+        curtain_door,
+    ),
+    edit(
         "floor_by_face",
         ui_msg!("Floor by Face"),
         &["FB"],
@@ -2147,10 +2158,11 @@ pub static ALL: &[Command] = &[
         "visual_style",
         ui_msg!("Visual Style"),
         &[],
-        "{view?: \"{3D}\" | a 3D view's name or id, style?: shaded | hidden_line | wireframe} how a 3D view draws its surfaces: \
-         shaded (lit, in their materials' colours and textures, the default); hidden_line (paper-white with their edges, what \
-         a face hides staying hidden); wireframe (every edge, seen through the faces). Without `style` it only says what the \
-         view has; the default 3D view comes to be as it is first changed",
+        "{view?: \"{3D}\" | a 3D view's or a plan's name or id, style?: shaded | hidden_line | wireframe} how a 3D view or a plan \
+         (its ceiling plan with it) draws its surfaces: shaded (in their materials' colours; in 3D lit and textured, and the \
+         default there); hidden_line (paper-white with their edges, what a face hides staying hidden; a plan's default); \
+         wireframe (every edge, seen through the faces, nothing filled). Without `style` it only says what the view has; the \
+         default 3D view comes to be as it is first changed",
         visual_style,
     ),
     edit(
@@ -7710,79 +7722,7 @@ fn family_preview(s: &mut Session, p: &Value) -> R {
     if !(0.0..MAX_COORD).contains(&wall) {
         return Err(bad(c, format!("`wall_thickness` must be mm above zero and up to {MAX_COORD}, got {wall}")));
     }
-    // What its type comes to, so the host is sized to the opening it makes.
-    let values = family
-        .values_in(&ty, &BTreeMap::new(), crate::family::DEFAULT_WALL)
-        .map_err(|e| bad(c, format!("family `{name}` type `{ty}`: {e}")))?;
-    let number = |what: &str| match values.get(what) {
-        Some(crate::family::Val::Number(x)) => Some(*x),
-        _ => None,
-    };
-    // A model of its own, holding the project's materials so what's drawn looks as it would here.
-    let mut scratch = Session::new();
-    {
-        let m = scratch.model_mut();
-        m.preview_library(&s.model);
-        // The preview stands the family at its own size: an annotation's paper scaling is a view's, not a preview's.
-        let mut shown = family.clone();
-        if shown.is_annotation() {
-            shown.scale_with_view = false;
-        }
-        m.families.insert(name.clone(), shown);
-        m.adopt_materials();
-    }
-    let made = |r: R, what: &str| r.map_err(|e| bad(c, format!("{what}: {e}")));
-    if family.category.hosted() {
-        // A wall as thick as asked, long and tall enough for the opening to stand whole in it.
-        let width = number(crate::family::WIDTH).unwrap_or(1000.0);
-        let height = number(crate::family::HEIGHT).unwrap_or(2100.0);
-        let span = (width * 2.0 + 1000.0).max(4000.0);
-        let tall = (height + 900.0).max(3000.0);
-        made(
-            scratch.execute("type", &json!({"category": "wall", "name": "Family Preview Wall", "thickness": wall})),
-            "a wall of that thickness",
-        )?;
-        made(
-            scratch.execute(
-                "wall",
-                &json!({"points": [[-span / 2.0, 0.0], [span / 2.0, 0.0]], "type": "Family Preview Wall", "height": tall}),
-            ),
-            "a wall for it to stand in",
-        )?;
-        let kind = if family.category == crate::family::Category::Door { "door" } else { "window" };
-        made(scratch.execute(kind, &json!({"at": [0.0, 0.0], "family": name, "type": ty})), "the opening")?;
-    } else if family.is_annotation() {
-        // Its symbols on a sheet of paper, where a millimetre of the family is a millimetre of the sheet.
-        made(
-            scratch
-                .execute("sheet", &json!({"number": "PREVIEW", "name": "Annotation Preview", "size": "100 x 100", "title_block": "none"})),
-            "a sheet",
-        )?;
-        let [lo, _hi] = crate::family::annotation::bounds(&family, &values).ok().flatten().unwrap_or([P2(0.0, 0.0), P2(100.0, 50.0)]);
-        made(
-            scratch.execute("annotation", &json!({"family": name, "type": ty, "sheet": "PREVIEW", "at": [30.0 - lo.0, 40.0 - lo.1]})),
-            "the annotation",
-        )?;
-    } else {
-        // A floor over its own footprint, so it stands on something and the picture has a ground.
-        let mut box_ = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
-        for shape in family.shapes(&values) {
-            box_[0] = box_[0].min(shape.min[0]);
-            box_[1] = box_[1].min(shape.min[1]);
-            box_[2] = box_[2].max(shape.max[0]);
-            box_[3] = box_[3].max(shape.max[1]);
-        }
-        if !box_[0].is_finite() || box_[2] < box_[0] || box_[3] < box_[1] {
-            box_ = [-1000.0, -1000.0, 1000.0, 1000.0];
-        }
-        // The component stands by its insertion point, its family's origin, at the project's (O1).
-        let [ox, oy, _] = family.origin();
-        box_ = [box_[0] - ox, box_[1] - oy, box_[2] - ox, box_[3] - oy];
-        let pad = 500.0;
-        let (x0, y0, x1, y1) = (box_[0] - pad, box_[1] - pad, box_[2] + pad, box_[3] + pad);
-        made(scratch.execute("floor", &json!({"boundary": [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]})), "a floor under it")?;
-        made(scratch.execute("component", &json!({"family": name, "type": ty, "at": [0.0, 0.0]})), "the component")?;
-    }
+    let mut scratch = family_stage(&s.model, &name, &family, &ty, wall, true)?;
     // What the picture is of, without what the preview doesn't take: `render` draws this model,
     // from where the mode asks.
     let mut q = p.clone();
@@ -7817,6 +7757,95 @@ fn family_preview(s: &mut Session, p: &Value) -> R {
     reply["type"] = json!(ty);
     reply["mode"] = json!(mode);
     Ok(reply)
+}
+
+/// Type `ty` of `family`, named `name`, standing in a project of its own with `base`'s materials: a door or a window in a wall
+/// `wall` thick, an annotation on a sheet, anything else on a floor where `ground` says so.
+pub(crate) fn family_stage(
+    base: &Model,
+    name: &str,
+    family: &crate::family::Family,
+    ty: &str,
+    wall: f64,
+    ground: bool,
+) -> Result<Session, String> {
+    let c = "render";
+    // What its type comes to, so the host is sized to the opening it makes.
+    let values = family
+        .values_in(ty, &BTreeMap::new(), crate::family::DEFAULT_WALL)
+        .map_err(|e| bad(c, format!("family `{name}` type `{ty}`: {e}")))?;
+    let number = |what: &str| match values.get(what) {
+        Some(crate::family::Val::Number(x)) => Some(*x),
+        _ => None,
+    };
+    // A model of its own, holding the project's materials so what's drawn looks as it would here.
+    let mut scratch = Session::new();
+    {
+        let m = scratch.model_mut();
+        m.preview_library(base);
+        // The preview stands the family at its own size: an annotation's paper scaling is a view's, not a preview's.
+        let mut shown = family.clone();
+        if shown.is_annotation() {
+            shown.scale_with_view = false;
+        }
+        m.families.insert(name.to_string(), shown);
+        m.adopt_materials();
+    }
+    let made = |r: R, what: &str| r.map_err(|e| bad(c, format!("{what}: {e}")));
+    if family.category.hosted() {
+        // A wall as thick as asked, long and tall enough for the opening to stand whole in it.
+        let width = number(crate::family::WIDTH).unwrap_or(1000.0);
+        let height = number(crate::family::HEIGHT).unwrap_or(2100.0);
+        let span = (width * 2.0 + 1000.0).max(4000.0);
+        let tall = (height + 900.0).max(3000.0);
+        made(
+            scratch.execute("type", &json!({"category": "wall", "name": "Family Preview Wall", "thickness": wall})),
+            "a wall of that thickness",
+        )?;
+        made(
+            scratch.execute(
+                "wall",
+                &json!({"points": [[-span / 2.0, 0.0], [span / 2.0, 0.0]], "type": "Family Preview Wall", "height": tall}),
+            ),
+            "a wall for it to stand in",
+        )?;
+        let kind = if family.category == crate::family::Category::Door { "door" } else { "window" };
+        made(scratch.execute(kind, &json!({"at": [0.0, 0.0], "family": name, "type": ty})), "the opening")?;
+    } else if family.is_annotation() {
+        // Its symbols on a sheet of paper, where a millimetre of the family is a millimetre of the sheet.
+        made(
+            scratch
+                .execute("sheet", &json!({"number": "PREVIEW", "name": "Annotation Preview", "size": "100 x 100", "title_block": "none"})),
+            "a sheet",
+        )?;
+        let [lo, _hi] = crate::family::annotation::bounds(&family, &values).ok().flatten().unwrap_or([P2(0.0, 0.0), P2(100.0, 50.0)]);
+        made(
+            scratch.execute("annotation", &json!({"family": name, "type": ty, "sheet": "PREVIEW", "at": [30.0 - lo.0, 40.0 - lo.1]})),
+            "the annotation",
+        )?;
+    } else if !ground {
+        made(scratch.execute("component", &json!({"family": name, "type": ty, "at": [0.0, 0.0]})), "the component")?;
+    } else {
+        // A floor over its own footprint, so it stands on something and the picture has a ground.
+        let mut box_ = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+        for shape in family.shapes(&values) {
+            box_[0] = box_[0].min(shape.min[0]);
+            box_[1] = box_[1].min(shape.min[1]);
+            box_[2] = box_[2].max(shape.max[0]);
+            box_[3] = box_[3].max(shape.max[1]);
+        }
+        if !box_[0].is_finite() || box_[2] < box_[0] || box_[3] < box_[1] {
+            box_ = [-1000.0, -1000.0, 1000.0, 1000.0];
+        }
+        // The component stands by its insertion point, its family's origin, at the project's (O1).
+        let [ox, oy, _] = family.origin();
+        box_ = [box_[0] - ox, box_[1] - oy, box_[2] - ox, box_[3] - oy];
+        let pad = 500.0;
+        let (x0, y0, x1, y1) = (box_[0] - pad, box_[1] - pad, box_[2] + pad, box_[3] + pad);
+        made(scratch.execute("floor", &json!({"boundary": [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]})), "a floor under it")?;
+        made(scratch.execute("component", &json!({"family": name, "type": ty, "at": [0.0, 0.0]})), "the component")?;
+    }
+    Ok(scratch)
 }
 
 fn render_view(s: &mut Session, p: &Value) -> R {
@@ -9242,7 +9271,10 @@ fn view_template(s: &mut Session, p: &Value) -> R {
         t.graphics.scale = Some(scale);
     }
     t.graphics.detail = detail_param(c, p)?.unwrap_or(t.graphics.detail);
-    t.graphics.style = style_param(c, p, "visual_style")?.unwrap_or(t.graphics.style);
+    // One style for each kind of view that follows it: a 3D view's and a plan's.
+    if let Some(style) = style_param(c, p, "visual_style")? {
+        (t.graphics.style, t.graphics.plan_style) = (style, Some(style));
+    }
     if was.as_ref() != Some(&t) {
         s.model_mut().view_templates.insert(name.clone(), t.clone());
         t.check(&s.model).map_err(|e| bad(c, e))?;
@@ -15571,8 +15603,90 @@ fn window(s: &mut Session, p: &Value) -> R {
     opening(s, p, false)
 }
 
+/// Whether `name` is one of the door types a curtain wall's doors come in ([`crate::curtain::DOORS`]).
+fn curtain_door_named(m: &Model, name: &str) -> bool {
+    crate::curtain::DOORS.iter().any(|d| m.language.word(d.0) == name)
+}
+
+/// The door types a curtain wall's doors come in, those the project hasn't: put in its library as its first such door is made.
+fn curtain_door_types(s: &mut Session) {
+    let m = &s.model;
+    let missing: Vec<(String, OpeningType)> = crate::curtain::DOORS
+        .iter()
+        .map(|(name, operation, width)| {
+            let t = OpeningType { width: *width, height: 2100.0, sill: 0.0, operation: Some(*operation) };
+            (m.language.word(name).to_string(), t)
+        })
+        .filter(|(name, _)| !m.types.door.contains_key(name))
+        .collect();
+    if !missing.is_empty() {
+        s.model_mut().types.door.extend(missing);
+    }
+}
+
+fn curtain_door(s: &mut Session, p: &Value) -> R {
+    let c = "curtain_door";
+    only(c, p, &["wall", "column", "row", "kind", "type", "mark", "flip_facing", "flip_hand"])?;
+    let wall = curtain_host(c, &s.model, p)?;
+    let (column, row) = (whole(c, p, "column")?, whole(c, p, "row")?);
+    let kind = match string(c, p, "kind")?.as_deref() {
+        None => None,
+        Some("single") => Some(0),
+        Some("double") => Some(1),
+        Some("sliding") => Some(2),
+        Some(k) => return Err(bad(c, format!("`kind` is single, double or sliding, not `{k}`"))),
+    };
+    let named = string(c, p, "type")?;
+    if kind.is_some() && named.is_some() {
+        return Err(bad(c, "give `kind` or `type`, not both"));
+    }
+    curtain_door_types(s);
+    let of_kind = crate::curtain::DOORS.get(kind.unwrap_or(0)).map(|(n, ..)| s.model.language.word(n).to_string());
+    let mut q = passing(p, &["mark", "flip_facing", "flip_hand"], json!({"wall": wall, "column": column, "row": row}));
+    q["type"] = json!(named.or(of_kind));
+    opening(s, &q, true)
+}
+
+/// The cell of curtain wall `w` a door asked for by `p` stands in, `offset` along it: the one it names, or the one at the wall's
+/// foot there; with where its middle is along the wall and its foot up it.
+fn door_cell(c: &str, m: &Model, id: Id, w: &Wall, p: &Value, offset: f64) -> Result<(crate::curtain::DoorCell, f64, f64), String> {
+    use crate::curtain::{Address, DoorCell, MIN_DOOR};
+    if w.arc != 0.0 || w.slant != 0.0 {
+        return Err(bad(c, "a curved or slanted curtain wall can't have doors in its panels yet"));
+    }
+    let laid = crate::curtain::layout(m, w);
+    let given = |key: &str| if absent(p.get(key)) { Ok(None) } else { whole(c, p, key).map(Some) };
+    let column = match given("column")? {
+        Some(n) => Some(n),
+        None => laid.columns.iter().find(|x| x.from <= offset && offset <= x.to).map(|x| x.index),
+    };
+    let row = given("row")?.or(laid.rows.first().map(|x| x.index));
+    let (Some(column), Some(row)) = (column, row) else { return Err(bad(c, format!("curtain wall {id} has no panel there"))) };
+    // A merged panel goes by its first cell.
+    let (column, row) = laid.merged.get(&(column, row)).copied().unwrap_or((column, row));
+    let at = Address::Cell { column, row };
+    let Some([u0, u1, v0, v1]) = laid.extent(at).filter(|_| laid.has(at)) else {
+        return Err(bad(c, format!("curtain wall {id} has no panel at column {column}, row {row}; `curtain_parts` lists them")));
+    };
+    let (width, height) = (u1 - u0, v1 - v0);
+    if width < MIN_DOOR.0 || height < MIN_DOOR.1 {
+        return Err(bad(
+            c,
+            format!(
+                "the panel at column {column}, row {row} is {width:.0} x {height:.0} mm, too small for a door (at least {:.0} x {:.0}): take \
+                 off the grid line over it (`curtain_segment`) or move it (`curtain_grid`)",
+                MIN_DOOR.0, MIN_DOOR.1
+            ),
+        ));
+    }
+    Ok((DoorCell { column, row, width, height }, (u0 + u1) / 2.0, v0))
+}
+
 fn opening(s: &mut Session, p: &Value, is_door: bool) -> R {
     let o = build_opening(&s.model, p, is_door)?;
+    if o.cell.is_some() {
+        curtain_door_types(s);
+    }
     let (host, offset, mark) = (s.model.elements.id(o.host), o.offset, o.mark.clone());
     let id = s.model_mut().insert(if is_door { Element::Door(o) } else { Element::Window(o) });
     Ok(json!({"id": id, "host": host, "offset": offset, "mark": mark}))
@@ -15608,7 +15722,11 @@ fn build_opening(m: &Model, p: &Value, is_door: bool) -> Result<Opening, String>
             };
             (type_name, sill)
         }
-        None => (type_param(c, p, m, c)?, None),
+        // A curtain wall's door types are the project's from its first such door on.
+        None => match string(c, p, "type")?.filter(|t| is_door && curtain_door_named(m, t)) {
+            Some(name) => (name, None),
+            None => (type_param(c, p, m, c)?, None),
+        },
     };
     let at = point_opt(c, p, "at")?;
     let (host, along_at) = match id_opt(c, p, "wall")? {
@@ -15651,8 +15769,25 @@ fn build_opening(m: &Model, p: &Value, is_door: bool) -> Result<Opening, String>
             _ => None,
         })),
     };
+    let host_id = m.elements.id(host).unwrap_or_default();
+    let curtain = m.wall(host).filter(|w| is_door && crate::curtain::pattern(m, w).is_some());
+    let (cell, offset, sill, type_name) = match curtain {
+        Some(w) => {
+            // It takes its panel's size, which a family doesn't.
+            if let Some(f) = &family {
+                let how = "leave `family` out, or use `curtain_door`";
+                return Err(bad(c, format!("a door in a curtain wall's panel takes the panel's size, which family `{f}` doesn't: {how}")));
+            }
+            let (cell, middle, foot) = door_cell(c, m, host_id, w, p, offset)?;
+            let single = crate::curtain::DOORS.first().map(|d| m.language.word(d.0).to_string());
+            let type_name = single.filter(|_| absent(p.get("type"))).unwrap_or(type_name);
+            (Some(cell), middle, foot, type_name)
+        }
+        None => (None, offset, sill, type_name),
+    };
     let o = Opening {
         params: Default::default(),
+        cell,
         family,
         type_name,
         host,
@@ -16182,7 +16317,7 @@ fn back_line(moved: Option<i64>) -> Value {
     moved.map_or(Value::Null, |l| json!(l))
 }
 
-/// The walls standing in curtain wall `id`'s cells, those on column or row `from` of `way` now on `to`.
+/// The walls and the doors standing in curtain wall `id`'s cells, those on column or row `from` of `way` now on `to`.
 fn rename_panel_walls(m: &mut Model, id: Id, way: crate::curtain::GridWay, from: i64, to: i64) {
     let host = m.guid(id);
     let held: Vec<Id> = m
@@ -16190,17 +16325,19 @@ fn rename_panel_walls(m: &mut Model, id: Id, way: crate::curtain::GridWay, from:
         .iter()
         .filter_map(|(x, e)| match e {
             Element::Wall(o) if o.panel_of.is_some_and(|q| q.host == host) => Some(*x),
+            Element::Door(o) if o.cell.is_some() && o.host == host => Some(*x),
             _ => None,
         })
         .collect();
     for x in held {
-        if let Some(Element::Wall(o)) = m.elements.get_mut(x)
-            && let Some(q) = &mut o.panel_of
-        {
-            let index = if way == crate::curtain::GridWay::Vertical { &mut q.column } else { &mut q.row };
-            if *index == from {
-                *index = to;
-            }
+        let cell = match m.elements.get_mut(x) {
+            Some(Element::Wall(o)) => o.panel_of.as_mut().map(|q| (&mut q.column, &mut q.row)),
+            Some(Element::Door(o)) => o.cell.as_mut().map(|q| (&mut q.column, &mut q.row)),
+            _ => None,
+        };
+        let at = cell.map(|(column, row)| if way == crate::curtain::GridWay::Vertical { column } else { row });
+        if let Some(at) = at.filter(|at| **at == from) {
+            *at = to;
         }
     }
 }
@@ -16249,6 +16386,14 @@ fn curtain_parts(s: &mut Session, p: &Value) -> R {
             _ => None,
         })
         .collect();
+    let doors: Vec<Value> = m
+        .elements
+        .iter()
+        .filter_map(|(x, e)| match e {
+            Element::Door(o) if o.host == guid => o.cell.map(|q| json!({"id": x, "column": q.column, "row": q.row, "type": o.type_name})),
+            _ => None,
+        })
+        .collect();
     let grid = |way: &str, spans: &[crate::curtain::Span]| -> Vec<Value> {
         let kind = |x: &crate::curtain::Span| if x.manual { "manual" } else { "auto" };
         spans.iter().skip(1).map(|x| json!({"way": way, "line": x.index, "at": x.from, "kind": kind(x)})).collect()
@@ -16256,7 +16401,7 @@ fn curtain_parts(s: &mut Session, p: &Value) -> R {
     let mut grids = grid("vertical", &laid.columns);
     grids.extend(grid("horizontal", &laid.rows));
     let removed = w.curtain.as_ref().map_or(&[][..], |e| &e.removed[..]);
-    Ok(json!({"wall": id, "parts": parts, "grids": grids, "edits": edits, "walls": walls, "removed": removed}))
+    Ok(json!({"wall": id, "parts": parts, "grids": grids, "edits": edits, "walls": walls, "doors": doors, "removed": removed}))
 }
 
 fn curtain_panel_wall(s: &mut Session, p: &Value) -> R {
@@ -22474,12 +22619,20 @@ fn visual_style(s: &mut Session, p: &Value) -> R {
         Some(_) => Some(view_param(c, m, p, false)?),
         None => m.default_3d(),
     };
-    if let Some(v) = view.filter(|v| !matches!(m.elements.get(v), Some(Element::View3D(_)))) {
-        return Err(bad(c, format!("{} isn't a 3D view; only those have a visual style", view_title(m, v))));
+    let plan = view.filter(|v| matches!(m.elements.get(v), Some(Element::Level(_) | Element::PlanView(_))));
+    if let Some(v) = view.filter(|v| plan.is_none() && !matches!(m.elements.get(v), Some(Element::View3D(_)))) {
+        return Err(bad(c, format!("{} is neither a plan nor a 3D view; only those have a visual style", view_title(m, v))));
     }
     let style = style_param(c, p, "style")?;
     if let (Some(_), Some(v)) = (style, view) {
         own_to_set(c, m, v, Group::Style, "visual style")?;
+    }
+    if let Some(v) = plan {
+        let has = |m: &Model| graphics::graphics_of(m, v).map_or(graphics::VisualStyle::HiddenLine, |g| g.resolved(m).plan_style());
+        if let Some(style) = style.filter(|style| *style != has(m)) {
+            change_graphics(s, v, |g| g.plan_style = Some(style));
+        }
+        return Ok(json!({"view": v, "name": s.model.view_name(v), "style": has(&s.model)}));
     }
     let has =
         |view: Option<Id>, m: &Model| view.and_then(|v| graphics::graphics_of(m, v)).map_or_else(Default::default, |g| g.resolved(m).style);
@@ -26638,20 +26791,17 @@ fn matched_properties(m: &Model, source: &Element) -> (Map<String, Value>, Map<S
     // The family's instance parameters: the source's own values, and none where it leaves the type's.
     let instance = |family: Option<&String>, params: &BTreeMap<String, Value>| {
         let declared = family.and_then(|f| m.families.get(f)).into_iter().flat_map(|f| &f.parameters).filter(|p| p.instance);
-        let set: Map<String, Value> =
-            declared.map(|p| (p.name.clone(), params.get(&p.name).cloned().unwrap_or(Value::Null))).collect();
+        let set: Map<String, Value> = declared.map(|p| (p.name.clone(), params.get(&p.name).cloned().unwrap_or(Value::Null))).collect();
         if set.is_empty() { Map::new() } else { map(json!({"params": set})) }
     };
     let none = Map::new;
     match source {
-        Element::Wall(w) if w.panel_of.is_none() => (
-            none(),
-            map(json!({"base_offset": w.base_offset, "top_level": w.top_level, "height": w.height, "top_offset": w.top_offset})),
-        ),
-        Element::Column(k) | Element::StructuralColumn(k) => (
-            none(),
-            map(json!({"base_offset": k.base_offset, "top_level": k.top_level, "height": k.height, "top_offset": k.top_offset})),
-        ),
+        Element::Wall(w) if w.panel_of.is_none() => {
+            (none(), map(json!({"base_offset": w.base_offset, "top_level": w.top_level, "height": w.height, "top_offset": w.top_offset})))
+        }
+        Element::Column(k) | Element::StructuralColumn(k) => {
+            (none(), map(json!({"base_offset": k.base_offset, "top_level": k.top_level, "height": k.height, "top_offset": k.top_offset})))
+        }
         Element::Pipe(r) | Element::Duct(r) | Element::Conduit(r) | Element::CableTray(r) => {
             (map(json!({"system": r.system, "insulation": r.insulation})), none())
         }

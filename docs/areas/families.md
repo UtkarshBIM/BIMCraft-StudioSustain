@@ -1993,6 +1993,12 @@ In `crates/ui-egui`, the Family Editor:
 - `editor/measure.rs`: Measure and Create Similar.
 - `editor/clipboard.rs`: the family's Clipboard panel, Ctrl+C, Ctrl+X and Ctrl+V, Paste Aligned.
 
+## Pictures of types
+
+`preview.rs` draws a small picture of a type, a family's or a system one's, seen from its front corner on a clear ground: a door or a window stands in a stretch of wall
+(`commands::family_stage`, which `family_preview` shares), a beam, a pipe or a tray is a short length. `Library` holds what they are drawn of, apart from the project, so a front end draws them on
+a thread, and `Stamp` says when they are out of date. The desktop's Type Selector shows them ([desktop](desktop.md)).
+
 ## Pick New Host for an existing opening
 
 `pick_new_host {id, wall, offset}` changes an ordinary door or window's host and its insertion-point distance from the target

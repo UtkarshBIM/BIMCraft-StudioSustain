@@ -67,6 +67,9 @@ impl BimApp {
         let w = base.wall(host)?;
         let cat = if door { "door" } else { "window" };
         let mut params = self.typed(cat, json!({"wall": host, "at": [hit.at[0].round(), hit.at[1].round()]}));
+        if door {
+            crate::canvas::in_a_panel(base, &mut params);
+        }
         let Ok(Element::Door(o) | Element::Window(o)) = bimcraft_core::opening_of(base, &params, door) else {
             return Some(OpeningAim { params, ghost: None });
         };

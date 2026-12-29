@@ -40,6 +40,7 @@ mod again;
 mod crop;
 mod dimensions;
 mod pick;
+mod shade;
 use dimensions::dimension;
 mod regions;
 mod section_again;
@@ -83,6 +84,9 @@ pub enum Part {
     Pattern,
     /// Stroke-like pattern graphics: filled dots and font outlines take line colour overrides.
     LinePattern,
+    /// What a shaded plan fills a surface it sees with, its material's colour: a fill override recolours it, and nothing picks
+    /// or lights it, so a click in a room is on what stands there and not on the floor.
+    Shade,
     /// What a placed image or PDF draws: its fills by the non-zero rule (a letter's counters and a frame's opening stay open),
     /// and kept in their own colours when it is selected or hovered, which a front end shows over the whole of it.
     Picture,
@@ -455,6 +459,8 @@ pub struct Drawing {
     pub(crate) drawers: Vec<Option<Id>>,
     stage: u16,
     drawer: Option<Id>,
+    /// What clears a wall where an opening is: the paper, or in a shaded plan the floor under it.
+    gap: Rgb,
 }
 
 /// The elements of a ranked pick, in its order.
@@ -523,6 +529,7 @@ impl Drawing {
             drawers: Vec::new(),
             stage: 0,
             drawer: None,
+            gap: PAPER,
         }
     }
 
@@ -974,6 +981,9 @@ impl Drawing {
         let prims =
             among.into_iter().filter_map(|i| Some((i, self.prims.get(i)?))).flat_map(|(i, p)| p.paint().iter().map(move |p| (i, p)));
         for (order, prim) in prims {
+            if self.parts.get(order) == Some(&Part::Shade) {
+                continue;
+            }
             let owner = self.owners.get(order).copied().flatten();
             // What a link builds is drawn and snapped to, never picked, but by a dimension; the fills that union it are no
             // element's.
@@ -1025,7 +1035,7 @@ impl Drawing {
         // Each element: whether all of it is inside, and whether any of it is.
         let mut seen: std::collections::BTreeMap<Id, (bool, bool)> = std::collections::BTreeMap::new();
         for (i, prim) in self.paint_prims() {
-            let owner = self.owners.get(i).copied().flatten();
+            let owner = self.owners.get(i).copied().flatten().filter(|_| self.parts.get(i) != Some(&Part::Shade));
             let Some(id) = owner.and_then(key) else { continue };
             let corners;
             let (rings, closed): (Vec<&[(f32, f32)]>, bool) = match prim {
@@ -2160,7 +2170,7 @@ pub fn sketch(m: &Model, view: View, id: Id, e: &Element) -> Drawing {
             }
         }
         Element::Component(c) => {
-            component(&mut d, m, &m.component_pieces(c), false);
+            component(&mut d, m, &m.component_pieces(c), false, false);
             if d.detail != Detail::Coarse {
                 marks(&mut d, m, &m.component_marks(c));
             }
@@ -3320,6 +3330,7 @@ impl SectionOverlay {
             drawers: Vec::new(),
             stage: 0,
             drawer: None,
+            gap: PAPER,
         };
         if let Some(image) = picture {
             d.picture(m, self.id, image);
@@ -5078,7 +5089,7 @@ pub(crate) fn plan_raw(
     let index = index.as_ref();
     let mut d = Drawing::new(view);
     (d.k, d.paper, d.detail, d.weights) = (k, paper_of(n, view.scale), detail_of(m, key), m.line_weights().at(n));
-    let look = Look::of(m, key);
+    let (look, style) = Look::of(m, key).for_plan();
     let shown = |id: Id| look.shows(id);
     d.pattern_styles = look.pattern_styles();
     let range = plan_range_of(m, key, level, up);
@@ -5099,7 +5110,9 @@ pub(crate) fn plan_raw(
     let all = || mine.iter().map(|(id, e)| (id, *e));
     // What it sees between its bottom and its view depth: drawn as the rest is, then lightened (its underlay).
     let mut underlay: std::collections::BTreeSet<Id> = std::collections::BTreeSet::new();
-    let mut whole = false;
+    // Shaded, its surfaces are filled from the lowest up, whatever order they were made in: it is always drawn whole.
+    let shaded = style == crate::graphics::VisualStyle::Shaded;
+    let mut whole = shaded;
     // The scans it sees, under all the rest; then its CAD drawings.
     d.stage(stage::BEHIND);
     if !up && under_again {
@@ -5111,6 +5124,13 @@ pub(crate) fn plan_raw(
     let crop = Crop::of(m, key).filter(|_| !up);
     // Cropped, annotation shows whole while its anchor is inside the crop, and not at all outside it.
     let inside = |p: P2| crop.is_none_or(|c| c.inside(p));
+    let shades = if shaded {
+        shade::Shades::of(m, &elements, &range, up, level, &look, &mut components, index, d.detail)
+    } else {
+        Default::default()
+    };
+    d.stage(stage::FLOOR_SOLID);
+    shades.ground(&mut d);
     // Every room of the level is found among the same lines, which take each wall's joins and heights to find: once.
     let rooms = crate::rooms::Rooms::new(m);
     // Each room it shows: its region, or that it is redundant. Its colour is a fill of that region behind the model, as
@@ -5181,9 +5201,9 @@ pub(crate) fn plan_raw(
             }
         }
         for ring in std::iter::once(&f.boundary).chain(&f.openings).chain(&cut_by) {
-            d.line(ring, BY_CATEGORY, FAINT, true);
+            d.line(ring, BY_CATEGORY, INK, true);
         }
-        // A shaped one's creases: the edges of each of its planes, as thin as its outline.
+        // A shaped one's creases: the edges of each of its planes, lighter than its outline.
         if !f.shape.is_empty() {
             for (loops, _) in m.shape_planes(f).unwrap_or_default() {
                 for ring in &loops {
@@ -5213,6 +5233,7 @@ pub(crate) fn plan_raw(
     // the cut plane and over the view depth, or over the cut and under the top where a plan shows its category there
     // (casework, generic models); and the symbols of those on its level.
     d.stage(stage::COMPONENT);
+    shades.objects(&mut d);
     for (&id, e) in all().filter(|(id, _)| shown(**id)) {
         let Element::Component(c) = e else { continue };
         d.drawing(Some(id));
@@ -5227,7 +5248,7 @@ pub(crate) fn plan_raw(
                 // Its forms the plan's Visibility Settings leave out (F8) aren't drawn, nor hide what is under them.
                 pieces.retain(|p| plan_draws(p, d.detail, range.cut));
                 let from = d.prims.len();
-                component(&mut d, m, &pieces, look.no_fill(id, false));
+                component(&mut d, m, &pieces, look.no_fill(id, false), style == crate::graphics::VisualStyle::Wireframe);
                 // A run's fitting over the cut plane is overhead with its run: dashed, as the run is.
                 if bottom > range.cut && crate::view_range::of_runs(crate::graphics::category_of(m, e)) {
                     let dashes = d.dash(&DASHED);
@@ -5534,6 +5555,7 @@ pub(crate) fn plan_raw(
         {
             d.owner = Some(id);
             let paint_gap = m.elements.id(o.host).is_none_or(|id| !look.no_fill(id, true));
+            d.gap = shades.under(w.start + (w.end - w.start).unit() * o.offset);
             opening(&mut d, m, e, o, w, range.cut, shown(id), &|sub| graphics.hides(sub), paint_gap);
             if shown(id) && !up {
                 opening_over(&mut d, m, e, o, w, &range);
@@ -6142,8 +6164,8 @@ fn plan_draws(p: &crate::family::Piece, detail: Detail, cut: f64) -> bool {
 }
 
 /// A component seen from above: each of its forms' outlines, but where a higher form covers it (a
-/// table's top over its legs).
-fn component(d: &mut Drawing, m: &Model, pieces: &[crate::family::Piece], no_fill: bool) {
+/// table's top over its legs), unless it is seen `through`, as wireframe sees it.
+fn component(d: &mut Drawing, m: &Model, pieces: &[crate::family::Piece], no_fill: bool, through: bool) {
     if !no_fill && pattern_style(d, false).is_some() {
         for p in pieces {
             let own = p.holes.iter().fold(vec![p.outline.clone()], |rings, h| walls::minus(&rings, h));
@@ -6162,7 +6184,7 @@ fn component(d: &mut Drawing, m: &Model, pieces: &[crate::family::Piece], no_fil
             let mut hidden: Vec<(f64, f64)> = pieces
                 .iter()
                 .enumerate()
-                .filter(|(j, q)| *j != i && q.top > p.top + 1e-6)
+                .filter(|(j, q)| !through && *j != i && q.top > p.top + 1e-6)
                 .flat_map(|(_, q)| view3d::crossings(&q.outline, a, u))
                 .map(|(s0, s1)| (s0.max(0.0), s1.min(len)))
                 .filter(|(s0, s1)| s1 > s0)
@@ -6968,7 +6990,7 @@ fn wall_voids(d: &mut Drawing, axis: &Axis, (ext, int): (f64, f64), past: f64, v
         if paint_gap {
             let clear = void_gap(axis, (ext, int), past, &ring);
             if clear.len() >= 3 {
-                d.fill(&[clear], PAPER);
+                d.fill(&[clear], d.gap);
             }
         }
         let inside = void_gap(axis, (ext, int), 0.0, &ring);
@@ -7172,9 +7194,11 @@ fn opening(
     // Of a family whose voids cut the wall: where the cut plane passes through them, inside the wall's faces (a void deeper
     // than the wall clears no more than the wall), its edges across the wall the jambs.
     let voids = if o.family.is_some() { m.opening_voids(e) } else { Vec::new() };
-    if voids.is_empty() {
+    if o.cell.is_some() {
+        // In a curtain wall's panel: its mullions are its jambs, and nothing is there to clear.
+    } else if voids.is_empty() {
         if paint_gap {
-            d.fill(&[opening_gap(&axis, (s0, s1), (ext, int), past)], PAPER);
+            d.fill(&[opening_gap(&axis, (s0, s1), (ext, int), past)], d.gap);
         }
         for s in [s0, s1] {
             d.line(&[axis.at(s, int), axis.at(s, ext)], Pen::HEAVY, INK, false);
@@ -7188,7 +7212,7 @@ fn opening(
     }
     // Of a family: the forms the cut plane passes through, outlined, and the lines of its symbols (a door's swing). A form
     // with Visibility Settings is drawn where they say (F8); one without, as before, at Medium and Fine.
-    if o.family.is_some() {
+    if o.family.is_some() || o.cell.is_some() {
         let detail = d.detail;
         let drawn = |p: &crate::family::Piece| match p.vis {
             Some(v) => v.in_plan(detail, true),
@@ -9721,7 +9745,7 @@ pub(crate) fn family_plan(m: &Model, level: Id, view: View, seen: Option<(f64, f
         pieces.retain(|p| plan_draws(p, d.detail, cut) && seen.is_none_or(|(lo, hi)| p.top > lo && p.bottom < hi));
         extra.owner = Some(id);
         extra.part(Part::Projection);
-        component(&mut extra, m, &pieces, false);
+        component(&mut extra, m, &pieces, false, false);
         extra.part(Part::Cut);
         for p in pieces.iter().filter(|p| p.bottom < cut && p.top > cut) {
             for ring in crate::family::views::plan_cut(&p.tris, cut) {

@@ -1345,7 +1345,8 @@ const MAX_FIT: usize = 200;
 fn spline_curve(e: &Ent, shape: Option<&Shape>) -> Result<Option<Curve>, String> {
     let Some(Shape::Polyline { pts, closed }) = shape else { return Ok(None) };
     let (degree, knots, controls) = (e.int(71)?.unwrap_or(3), e.all(40)?, e.points(10, 41)?);
-    let plain = degree == 3 && controls.len() > 3 && knots.len() == controls.len() + 4 && controls.iter().all(|(_, w)| *w <= 0.0 || *w == 1.0);
+    let plain =
+        degree == 3 && controls.len() > 3 && knots.len() == controls.len() + 4 && controls.iter().all(|(_, w)| *w <= 0.0 || *w == 1.0);
     // Clamped to its ends, as ours are.
     let clamped = |k: &[f64]| k.windows(2).all(|w| w[0] == w[1]);
     if plain && clamped(&knots[..4]) && clamped(&knots[knots.len() - 4..]) {

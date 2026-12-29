@@ -113,6 +113,9 @@ wall drawn from corner to corner of a drawing lies on its lines; a layer hidden 
 Pick Lines takes an import's line under the cursor whole (`cad::nearest_line`, through `draw::element_curve_at`), as Revit's does:
 a line, an arc or a circle as itself, a polyline's or a hatch boundary's segment nearest the click. A detail line, a sketch's line
 or a wall (beside it by the Options Bar's Offset) is drawn along it; points and text have no line to pick.
+Curves are read as curves (`dxf::Shape`'s `curves`): an ellipse and a spline come as themselves, a circle stretched by its block as an ellipse, a polyline's bulge
+as an arc, and four or more equal chords turning by one angle as the arc or the circle they were flattened from (`cad::arc_of`; an octagon's sides stay sides).
+Tab takes the line with all that goes on from it, end to end (`cad::chain_at`). Mirror - Pick Axis takes a drawing's straight line.
 
 ## The desktop
 

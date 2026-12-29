@@ -2034,13 +2034,42 @@ fn the_view_control_bar_sets_the_3d_views_visual_style_and_wf_hl_and_sd_do_too()
         shortcut(&mut h, letters);
         assert_eq!(style(&h), want, "{letters}");
     }
-    // A plan has no visual style: the letters say so, and the 3D view keeps its own.
+    // A plan has one of its own, hidden line until set, from its bar and by the same letters; the 3D view keeps its.
     h.state_mut().open_sheet(Sheet::Plan(100000));
     h.run();
-    h.state_mut().status = crate::Status { text: String::new(), error: false };
-    shortcut(&mut h, "HL");
-    assert!(h.state().status.error);
+    let plan = |h: &Harness<BimApp>| plan_graphics(h, 100000).plan_style();
+    assert_eq!(plan(&h), VisualStyle::HiddenLine);
+    pick(&mut h, Role::Button, "Visual Style");
+    assert!(h.query_by_label("Graphic Display Options...").is_none(), "they are a 3D view's");
+    press(&mut h, "Shaded");
+    assert_eq!(plan(&h), VisualStyle::Shaded);
+    for (letters, want) in [("WF", VisualStyle::Wireframe), ("SD", VisualStyle::Shaded), ("HL", VisualStyle::HiddenLine)] {
+        shortcut(&mut h, letters);
+        assert_eq!(plan(&h), want, "{letters}");
+        assert!(!h.state().status.error);
+    }
     assert_eq!(style(&h), VisualStyle::Wireframe);
+}
+
+#[test]
+fn the_type_selector_shows_a_picture_of_the_type_before_and_after_it_is_placed() {
+    let mut h = app(BOX);
+    let drawn = |h: &mut Harness<BimApp>| {
+        for _ in 0..200 {
+            h.run();
+            if h.state().previews.shown() > 0 {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        false
+    };
+    tool(&mut h, "Door");
+    assert!(drawn(&mut h), "while placing");
+    let mut h = app(&format!("{BOX}\ndoor {{\"at\": [2000, 0]}}"));
+    let door = ids(&h, "door")[0];
+    h.state_mut().selection = vec![door];
+    assert!(drawn(&mut h), "after placing");
 }
 
 /// What the drop-down named `label` shows, as a screen reader reads it.
@@ -2073,10 +2102,12 @@ fn properties_of_a_view_show_and_set_its_scale_detail_level_and_visual_style() {
     let mut h = app(&format!("{BOX}\nsection {{\"start\": [-1000, 3000], \"end\": [9000, 3000]}}"));
     let section = ids(&h, "section")[0];
     let steps = |h: &Harness<BimApp>| h.state().session.history().len();
-    // A plan: 1 : 100 and fine detail, until set; a plan has no visual style.
+    // A plan: 1 : 100, fine detail and hidden line, until set.
     assert_eq!((combo_value(&h, "View Scale"), combo_value(&h, "Detail Level")), ("1 : 100".into(), "Fine".into()));
     assert_eq!(field_text(&h, "Scale Value 1:"), "100");
-    assert!(h.query_by_role_and_label(Role::ComboBox, "Visual Style").is_none());
+    assert_eq!(combo_value(&h, "Visual Style"), "Hidden Line");
+    choose(&mut h, "Visual Style", "Shaded");
+    assert_eq!(plan_graphics(&h, 100000).plan_style(), VisualStyle::Shaded);
     let before = steps(&h);
     choose(&mut h, "View Scale", "1 : 50");
     assert_eq!((plan_graphics(&h, 100000).scale, steps(&h)), (Some(50.0), before + 1), "one undo step");
@@ -8765,9 +8796,9 @@ mod industrial_doors;
 mod modelling;
 mod nested_families;
 mod preview_visibility;
-mod steady;
 mod select_instances;
 mod sheet_fit;
+mod steady;
 
 mod view3d_tools;
 mod window_drag;

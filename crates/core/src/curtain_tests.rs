@@ -347,7 +347,7 @@ fn what_a_curtain_wall_cant_be_yet_is_refused() {
     assert!(e.contains("chord"), "{e}");
     s.execute("modify", &json!({"id": id, "arc": 0})).unwrap_or_else(|e| panic!("{e}"));
     assert!(fails(&mut s, "modify", json!({"id": id, "location": "centre"})).contains("exterior"));
-    let e = fails(&mut s, "door", json!({"wall": id, "offset": 1000}));
+    let e = fails(&mut s, "window", json!({"wall": id, "offset": 1000}));
     assert!(e.contains("panel"), "{e}");
 }
 
@@ -1129,10 +1129,10 @@ fn a_panel_wall_takes_a_type_and_stays_out_of_every_join() {
 }
 
 #[test]
-fn a_door_goes_in_a_panel_wall_but_not_in_the_curtain_wall() {
+fn a_window_goes_in_a_panel_wall_but_not_in_the_curtain_wall() {
     let mut s = session();
     let id = tall(&mut s);
-    assert!(fails(&mut s, "door", json!({"wall": id, "offset": 1000})).contains("panel"));
+    assert!(fails(&mut s, "window", json!({"wall": id, "offset": 1000})).contains("panel"));
     let in_place = replaced(&mut s, id, 0, 0);
     run(&mut s, "door", json!({"wall": in_place, "offset": 900}));
     assert_eq!(s.model.elements.values().filter(|e| matches!(e, Element::Door(_))).count(), 1);
@@ -1764,4 +1764,109 @@ fn the_malformed_walls_follow_an_edit_by_what_it_touched() {
         seen = std::sync::Arc::clone(&s.model);
     }
     assert_eq!(known.into_iter().collect::<Vec<_>>(), curtain::malformed_walls(&s.model));
+}
+
+/// A curtain wall 6 m long of 2 m columns and rows of 2.4 m and 0.6 m, with a door of `kind` in the panel at `column` on its foot.
+fn with_door(kind: &str, column: i64) -> (Session, u64, u64) {
+    let mut s = session();
+    grid(&mut s, "Shopfront", &[2000.0], &[2400.0, 600.0], json!({}));
+    let id = wall(&mut s, "Shopfront", 6000.0, 3000.0);
+    let door = run(&mut s, "curtain_door", json!({"wall": id, "column": column, "row": 0, "kind": kind}))["id"].as_u64().unwrap();
+    (s, id, door)
+}
+
+fn door_of(s: &Session, id: u64) -> &crate::model::Opening {
+    let Some(Element::Door(o)) = s.model.elements.get(id) else { panic!("no door {id}") };
+    o
+}
+
+#[test]
+fn a_curtain_wall_door_stands_in_place_of_a_panel_and_fills_its_cell() {
+    for (kind, operation) in [("single", "swing"), ("double", "double-swing"), ("sliding", "sliding")] {
+        let (s, id, door) = with_door(kind, 1);
+        let o = door_of(&s, door);
+        assert_eq!(s.model.types.door[&o.type_name].operation.unwrap().name(), operation);
+        assert_eq!((o.offset, o.sill), (3000.0, 0.0), "in the middle of its cell, on the wall's foot");
+        let t = s.model.opening_type(s.model.elements.get(door).unwrap()).unwrap();
+        assert!(t.width > 1800.0 && t.width <= 2000.0 && t.height > 2200.0 && t.height <= 2400.0, "{t:?}");
+        let l = layout_of(&s, id);
+        assert_eq!(count(&l, PartKind::Panel), 5, "every panel but the door's");
+        let foot = |c| l.parts.iter().any(|p| p.address == curtain::Address::Horizontal { column: c, row: 0 });
+        assert!(foot(0) && !foot(1) && foot(2), "no mullion across the doorway");
+        // Its leaves are drawn, within the cell.
+        let pieces = s.model.opening_local(s.model.elements.get(door).unwrap()).unwrap().0;
+        assert!(pieces.len() >= 5);
+        let half = t.width / 2.0;
+        for p in &pieces {
+            assert!(p.outline.iter().all(|q| q.0.abs() <= half) && p.bottom >= 0.0 && p.top <= t.height, "{kind}");
+        }
+        assert_eq!(Model::read(&serde_json::to_string(&*s.model).unwrap()).unwrap().0, *s.model, "through a file");
+    }
+}
+
+#[test]
+fn a_curtain_wall_door_follows_its_cell_and_goes_with_it() {
+    let (mut s, id, door) = with_door("single", 1);
+    let before = s.model.opening_type(s.model.elements.get(door).unwrap()).unwrap().width;
+    run(
+        &mut s,
+        "type",
+        json!({"category": "wall", "name": "Shopfront", "curtain": {"columns": {"segments": [1500]}, "rows": {"segments": [2400, 600]}}}),
+    );
+    let after = s.model.opening_type(s.model.elements.get(door).unwrap()).unwrap().width;
+    assert!(after < before - 400.0, "{before} to {after}");
+    assert_eq!(door_of(&s, door).offset, 2250.0);
+    // Its wall cut short, its cell and it go, and the reply says so.
+    let v = run(&mut s, "modify", json!({"id": id, "end": [1500, 0]}));
+    assert!(v["warning"].as_str().is_some_and(|w| w.contains(&door.to_string())), "{v}");
+    assert!(s.model.elements.get(door).is_none());
+    run(&mut s, "undo", json!({}));
+    assert!(s.model.elements.get(door).is_some());
+    run(&mut s, "delete", json!({"ids": [door]}));
+    assert!(layout_of(&s, id).has(curtain::Address::Cell { column: 1, row: 0 }), "the panel is back");
+    assert!(wall_of(&s, id).curtain.is_none());
+}
+
+#[test]
+fn a_door_placed_on_a_curtain_wall_stands_in_the_panel_there() {
+    let (mut s, id, _) = with_door("single", 0);
+    let other = run(&mut s, "wall", json!({"points": [[0, 5000], [4000, 5000]], "type": "Shopfront", "height": 3000}))["ids"][0].clone();
+    let plain = run(&mut s, "door", json!({"wall": other, "column": 1}))["id"].as_u64().unwrap();
+    assert_eq!(door_of(&s, plain).type_name, "Curtain Wall Single Glass", "a glass door unless a type is named");
+    let made = run(&mut s, "door", json!({"at": [5100, 0], "type": "Curtain Wall Double Glass"}))["id"].as_u64().unwrap();
+    let cell = door_of(&s, made).cell.unwrap();
+    assert_eq!((cell.column, cell.row, door_of(&s, made).offset), (2, 0, 4987.5));
+    assert!(fails(&mut s, "door", json!({"at": [5100, 0]})).contains("already has"));
+    assert!(fails(&mut s, "curtain_door", json!({"wall": id, "column": 1, "row": 1})).contains("too small"));
+    assert!(fails(&mut s, "curtain_door", json!({"wall": id, "column": 9, "row": 0})).contains("no panel"));
+    assert!(fails(&mut s, "curtain_door", json!({"wall": id, "column": 1, "row": 0, "kind": "revolving"})).contains("kind"));
+    assert!(fails(&mut s, "window", json!({"at": [3000, 0]})).contains("curtain wall"));
+}
+
+#[test]
+fn a_curtain_wall_door_is_drawn_in_plan_in_3d_and_in_ifc() {
+    let mut had = Vec::new();
+    for kind in ["single", "double", "sliding"] {
+        let (s, id, door) = with_door(kind, 1);
+        let level = s.model.levels()[0].0;
+        let d = crate::render::plan(&s.model, level, 1600, 800);
+        let plane = curtain::grid_plane(&s.model, wall_of(&s, id));
+        assert_eq!(d.pick(d.view.px(crate::geom::P2(2100.0, plane)), 4.0), Some(door), "{kind}: picked in plan");
+        had.push(crate::render::svg(&d));
+        let solids = crate::view3d::solids(&s.model);
+        assert!(solids.iter().any(|x| x.owner() == door), "{kind}: in 3D");
+        let ifc = crate::ifc::export(&s.model);
+        assert_eq!(ifc.matches("=IFCDOOR(").count(), 1, "{kind}");
+        assert_eq!(ifc.matches("IFCOPENINGELEMENT(").count(), 0, "it cuts nothing");
+        assert_eq!(ifc.matches("IFCRELFILLSELEMENT(").count(), 0);
+        for l in ifc.lines().filter(|l| l.contains("=IFCPRODUCTDEFINITIONSHAPE(")) {
+            let shape = format!("{},", l.split('=').next().unwrap());
+            assert!(ifc.lines().any(|x| x != l && x.contains(&shape)), "a shape no product has: {l}");
+        }
+        let line = ifc.lines().find(|l| l.contains("=IFCDOOR(")).unwrap();
+        let ent = line.split('=').next().unwrap();
+        assert!(ifc.lines().any(|l| l.contains("IFCRELAGGREGATES(") && l.contains(&format!("({ent})"))), "a part of its wall");
+        assert!(s.model.wall(id).is_some());
+    }
+    assert!(had[0] != had[1] && had[1] != had[2] && had[0] != had[2], "each kind has a symbol of its own");
 }

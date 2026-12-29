@@ -1066,7 +1066,7 @@ pub(crate) fn paint_prim(
     }
     let accent = match owner {
         // A picture keeps its colours, a tint over it lighting it (`image_frames`): lit line by line, a page would read as ink.
-        _ if part == render::Part::Picture => None,
+        _ if matches!(part, render::Part::Picture | render::Part::Shade) => None,
         Some(id) if selected.contains(&id) => Some((lit_pal(at.paper).accent, lit_pal(at.paper).select_fill)),
         Some(id) if Some(id) == hovered => Some((lit_pal(at.paper).hover, lit_pal(at.paper).hover_fill)),
         _ => None,
@@ -1477,7 +1477,12 @@ struct GuideAt {
 
 /// How strongly what the cursor is on is drawn, 0 to 1: not at all until it has been on the same thing (`same`) for a moment,
 /// then fading in. `since` keeps what it is on and since when.
-pub(crate) fn shown_after_rest<T: Copy>(ctx: &egui::Context, since: &Cell<Option<(T, f64)>>, on: Option<T>, same: impl Fn(&T) -> bool) -> f32 {
+pub(crate) fn shown_after_rest<T: Copy>(
+    ctx: &egui::Context,
+    since: &Cell<Option<(T, f64)>>,
+    on: Option<T>,
+    same: impl Fn(&T) -> bool,
+) -> f32 {
     const REST: f64 = 0.09;
     const FADE: f64 = 0.09;
     let now = ctx.input(|i| i.time);
@@ -1603,6 +1608,22 @@ pub(crate) fn alignment_shapes(
 /// Revit's magenta for an alignment guide, and the blue of the square that marks its source: the classic look.
 pub(crate) const CLASSIC_GUIDE: Color32 = Color32::from_rgb(255, 0, 255);
 pub(crate) const CLASSIC_ANCHOR: Color32 = Color32::from_rgb(0, 160, 255);
+
+/// A door's parameters on a curtain wall without the family picked: it takes its panel's size, so it is a glass door of the
+/// curtain wall's own, or of the project type picked.
+pub(crate) fn in_a_panel(m: &Model, params: &mut Value) {
+    if params.get("family").is_none_or(Value::is_null) {
+        return;
+    }
+    let mut own = params.clone();
+    if let Some(p) = own.as_object_mut() {
+        p.remove("family");
+        p.remove("type");
+    }
+    if matches!(opening_of(m, &own, true), Ok(Element::Door(o)) if o.cell.is_some()) {
+        *params = own;
+    }
+}
 
 impl BimApp {
     /// The view's name in the bottom left corner of the canvas `rect`, over the view control bar where that floats over the corner.
@@ -1808,7 +1829,8 @@ pub(crate) fn nearest_line(m: &Model, id: Id, p: P2) -> Option<(P2, P2)> {
 pub(crate) fn mirror_axis(m: &Model, id: Id, p: P2, reach: f64) -> Option<(P2, P2)> {
     if matches!(m.elements.get(id), Some(Element::CadImport(_))) {
         return match bimcraft_core::draw::element_curve_at(m, id, p, reach)? {
-            bimcraft_core::curves::Curve::Poly { points, arcs, closed: false } if arcs.iter().all(|a| *a == 0.0) => match points.as_slice() {
+            bimcraft_core::curves::Curve::Poly { points, arcs, closed: false } if arcs.iter().all(|a| *a == 0.0) => match points.as_slice()
+            {
                 [a, b] => Some((*a, *b)),
                 _ => None,
             },
@@ -4076,6 +4098,9 @@ impl BimApp {
     fn opening_params(&self, m: &Model, v: &View, level: Id, at: (f32, f32), door: bool) -> Value {
         let cursor = v.mm(at);
         let mut params = self.typed(if door { "door" } else { "window" }, json!({"at": point(round(cursor)), "level": level}));
+        if door {
+            in_a_panel(m, &mut params);
+        }
         if let Ok(Element::Door(o) | Element::Window(o)) = opening_of(m, &params, door) {
             if let Some(middle) = m.centred(&o, SNAP / v.scale) {
                 params["offset"] = json!(middle);

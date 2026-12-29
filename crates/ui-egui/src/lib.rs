@@ -54,6 +54,7 @@ mod gpu;
 mod halftone;
 mod plugin_form;
 mod plugin_panels;
+mod previews;
 mod printsets;
 mod profile;
 mod publisher;
@@ -74,11 +75,11 @@ mod headingui;
 pub mod icons;
 mod image_grips;
 mod inquiry;
-pub mod linked;
 mod lang;
 mod leveltypes;
 mod linestyles;
 mod lineweights;
+pub mod linked;
 mod links;
 mod manage_links;
 mod markdown;
@@ -931,6 +932,8 @@ pub struct BimApp {
     types: BTreeMap<&'static str, String>,
     /// The family a door or window type picked belongs to (none: one of the project's own); by category.
     opening_families: BTreeMap<&'static str, String>,
+    /// The pictures of families and sections the Type Selector shows.
+    previews: previews::Previews,
     /// The Wall tool's top: `None` as the core does it (up to the next level up), `Some(None)`
     /// unconnected at `wall_height`, `Some(Some(level))` up to that level.
     wall_top: Option<Option<Id>>,
@@ -2203,6 +2206,7 @@ impl BimApp {
             back: Tab::Architecture,
             types: BTreeMap::new(),
             opening_families: BTreeMap::new(),
+            previews: Default::default(),
             wall_top: None,
             wall_height: units.length(3000.0),
             column_top: None,

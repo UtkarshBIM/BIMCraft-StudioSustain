@@ -684,6 +684,17 @@ impl BimApp {
                     }
                 });
                 ui.end_row();
+                if let Some(now) = self.visual_style_shown() {
+                    let note = controlled(Group::Style);
+                    let label = ui.label(t("Visual Style"));
+                    let label = if let Some(n) = &note { label.on_hover_text(n) } else { label };
+                    ui.add_enabled_ui(note.is_none(), |ui| {
+                        if let Some(v) = style_combo(ui, "visual-style", label.id, now) {
+                            set = Some(("visual_style", json!({"view": view, "style": v.name()})));
+                        }
+                    });
+                    ui.end_row();
+                }
                 // A plan's north: project north up, or true north, the plan turned on screen by the angle to it.
                 if matches!(self.sheet, Sheet::Plan(_) | Sheet::Ceiling(_)) {
                     use bimcraft_core::graphics::Orientation;

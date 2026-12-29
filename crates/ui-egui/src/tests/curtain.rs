@@ -290,6 +290,45 @@ fn cg_as_and_pw_are_curtain_grid_add_remove_segments_and_replace_panel_with_wall
 }
 
 #[test]
+fn properties_and_cd_put_a_door_in_place_of_the_picked_panel() {
+    for (button, operation) in [(None, "swing"), (Some("Double"), "double-swing"), (Some("Sliding"), "sliding")] {
+        let mut h = app(TALL);
+        let id = select_tall(&mut h);
+        tab_to(&mut h, 1000.0, 1);
+        match button {
+            Some(label) => press(&mut h, label),
+            None => shortcut(&mut h, "CD"),
+        }
+        let m = &h.state().session.model;
+        let (door, o) = m
+            .elements
+            .iter()
+            .find_map(|(x, e)| match e {
+                Element::Door(o) if o.cell.is_some() => Some((*x, o.clone())),
+                _ => None,
+            })
+            .expect("a door in the cell");
+        assert_eq!(o.host, m.guid(id));
+        assert_eq!(m.types.door[&o.type_name].operation.map(|x| x.name()), Some(operation));
+        assert_eq!(h.state().selection, [door]);
+    }
+}
+
+#[test]
+fn the_door_tool_puts_a_glass_door_in_the_panel_clicked() {
+    let mut h = app(TALL);
+    let id = tall_wall(&h);
+    tool(&mut h, "Door");
+    click(&mut h, P2(1000.0, 0.0));
+    let m = &h.state().session.model;
+    let door = m.elements.values().find_map(|e| if let Element::Door(o) = e { Some(o.clone()) } else { None });
+    let door = door.unwrap_or_else(|| panic!("{}", h.state().status.text));
+    assert_eq!(door.host, m.guid(id));
+    assert_eq!(door.cell.map(|c| (c.column, c.row)), Some((0, 0)));
+    assert!(door.family.is_none());
+}
+
+#[test]
 fn properties_replaces_the_picked_panel_with_a_wall_that_takes_a_door() {
     let mut h = app(TALL);
     let id = tall_wall(&h);

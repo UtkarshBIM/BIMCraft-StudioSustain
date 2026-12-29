@@ -836,7 +836,11 @@ mod tests {
                 (P2(-3000.0, 0.0), P2(-100.0, 0.0), 0.0)
             ]
         );
-        assert!(wall_segments(&[Curve::Spline { control: vec![P2(0.0, 0.0), P2(1.0e3, 0.0)], knots: None }]).is_empty());
+        // A spline as arcs that keep to it, end to end.
+        let bent = Curve::Fit { points: vec![P2(0.0, 0.0), P2(1000.0, 800.0), P2(2000.0, 0.0)], tangents: [None, None] };
+        let arcs = wall_segments(&[bent]);
+        assert!(arcs.len() > 1 && arcs.windows(2).all(|w| w[0].1 == w[1].0), "{arcs:?}");
+        assert!(arcs[0].0.length() < 1e-6 && arcs[arcs.len() - 1].1.dist(P2(2000.0, 0.0)) < 1e-6);
     }
 
     #[test]

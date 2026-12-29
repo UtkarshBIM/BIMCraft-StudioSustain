@@ -303,8 +303,17 @@ fn curves(test: &str) -> PathBuf {
     let e = pairs(&[(0, "CIRCLE"), (8, "0"), (10, "2000"), (20, "2000"), (40, "1000")])
         + &pairs(&[(0, "ELLIPSE"), (8, "0"), (10, "7000"), (20, "2000"), (11, "2000"), (21, "0"), (40, "0.5")])
         + &pairs(&[
-            (0, "LWPOLYLINE"), (8, "0"), (90, "3"), (70, "0"),
-            (10, "0"), (20, "5000"), (10, "4000"), (20, "5000"), (42, "1"), (10, "4000"), (20, "7000"),
+            (0, "LWPOLYLINE"),
+            (8, "0"),
+            (90, "3"),
+            (70, "0"),
+            (10, "0"),
+            (20, "5000"),
+            (10, "4000"),
+            (20, "5000"),
+            (42, "1"),
+            (10, "4000"),
+            (20, "7000"),
         ]);
     let dir = std::env::temp_dir().join(format!("bimcraft-ui-cad-{}-{test}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -344,7 +353,10 @@ fn walls_and_lines_are_picked_from_a_drawings_curves_and_tab_takes_all_a_line_go
 
 #[test]
 fn mirror_picks_a_line_of_a_drawing_for_its_axis() {
-    let script = format!("import_cad {}\nwall {{\"points\": [[1000, 7000], [3000, 7000]]}}", json!({"path": curves("mirror"), "layers": "all", "position": "origin"}));
+    let script = format!(
+        "import_cad {}\nwall {{\"points\": [[1000, 7000], [3000, 7000]]}}",
+        json!({"path": curves("mirror"), "layers": "all", "position": "origin"})
+    );
     let mut h = wide(&script);
     click(&mut h, P2(2000.0, 7000.0));
     assert_eq!(h.state().selection, ids(&h, "wall"));
