@@ -23,6 +23,7 @@ files! {
     "structural/generic.json",
     "structural/nbr-6118.json",
     "structural/eurocode.json",
+    "structural/is-456.json",
     "electrical/generic.json",
     "electrical/nbr-5410.json",
     "electrical/celesc.json",
@@ -58,4 +59,14 @@ pub(crate) fn presets() -> Vec<Preset> {
         presets: Vec<Preset>,
     }
     serde_json::from_str::<File>(include_str!("../../data/codes/presets.json")).map(|f| f.presets).unwrap_or_default()
+}
+
+/// The reinforcement presets that come with BIMCraft, by the standards they follow.
+pub(crate) fn reinforcement() -> Vec<crate::reinforce::PresetSet> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct File {
+        sets: Vec<crate::reinforce::PresetSet>,
+    }
+    serde_json::from_str::<File>(include_str!("../../data/codes/reinforcement.json")).map(|f| f.sets).unwrap_or_default()
 }

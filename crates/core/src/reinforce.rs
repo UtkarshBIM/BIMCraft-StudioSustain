@@ -546,12 +546,22 @@ fn norm(a: &mut Args, m: &Model) -> Result<Option<Check>, String> {
             ))
         };
     };
-    let key: String = name.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
-    let standard: String = rules.standard.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
+    let plain = |s: &str| s.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
+    let key = plain(&name);
+    let names = |r: &norm::ConcreteRules| Some(plain(&r.standard)).is_some_and(|s| !s.is_empty() && key.starts_with(&s));
+    // The project's own code first, then any of the library's that has the name.
+    let rules = if names(&rules) {
+        rules
+    } else {
+        crate::codes::library_sections::<norm::ConcreteRules>(crate::codes::Discipline::Structural, "concrete")
+            .into_iter()
+            .find(|r| names(r))
+            .map_or(rules, std::sync::Arc::new)
+    };
     if fck.is_some_and(|c| !(10.0..=100.0).contains(&c)) {
         return Err("reinforce: `fck` is the concrete's strength in MPa, 10 to 100".into());
     }
-    if !standard.is_empty() && key.starts_with(&standard) {
+    if names(&rules) {
         if exposure.is_some() || fyk.is_some() {
             return Err(format!(
                 "reinforce: `exposure` and `fyk` go with `check` \"EN 1992-1-1\"; {} takes `aggressiveness` and `fck`",
@@ -1243,6 +1253,45 @@ const MAX_PRESET_BYTES: usize = 16 * 1024;
 pub struct Preset {
     pub kind: String,
     pub params: Map<String, Value>,
+}
+
+/// Presets that come with BIMCraft and follow a country's standards (`data/codes/reinforcement.json`): starting points for a
+/// member of the size each name says, never a design. They aren't in the project; `reinforce` takes one by its name, which a
+/// preset of the project's by the same name stands before.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PresetSet {
+    pub name: String,
+    pub region: String,
+    /// The standard `check` names for the bars these make.
+    pub check: String,
+    pub references: Vec<String>,
+    pub note: String,
+    pub presets: Vec<StandardPreset>,
+}
+
+/// One of a [`PresetSet`]'s presets, with what it makes and the clauses its spacings keep to.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StandardPreset {
+    pub name: String,
+    pub kind: String,
+    pub about: String,
+    pub params: Map<String, Value>,
+}
+
+/// The sets of presets that come with BIMCraft.
+pub fn preset_sets() -> &'static [PresetSet] {
+    static SETS: std::sync::OnceLock<Vec<PresetSet>> = std::sync::OnceLock::new();
+    SETS.get_or_init(crate::codes::data::reinforcement)
+}
+
+/// The preset called `name` that `m` can arm with: the project's own, else one that comes with BIMCraft.
+pub fn preset(m: &Model, name: &str) -> Option<Preset> {
+    m.reinforcement.get(name).cloned().or_else(|| {
+        let p = preset_sets().iter().flat_map(|s| &s.presets).find(|p| p.name == name)?;
+        Some(Preset { kind: p.kind.clone(), params: p.params.clone() })
+    })
 }
 
 /// The kind of host `e` is, if it is one `reinforce` arms.

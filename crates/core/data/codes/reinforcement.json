@@ -1,0 +1,352 @@
+{
+  "sets": [
+    {
+      "name": "Indian Standards",
+      "region": "India",
+      "check": "IS 456",
+      "references": [
+        "IS 456:2000, clauses 26.3 to 26.5 (cover, spacing, least and most steel)",
+        "IS 13920:2016, clauses 6 and 7 (ductile detailing of beams and columns)",
+        "IS 1786:2008 (bar sizes and grades)"
+      ],
+      "note": "Starting points for the size each name says, not a design: the bars a member needs are the engineer's. The limits are typed from handbooks and not read from the standards' own text; check one against your copy before relying on it. Covers are for mild exposure.",
+      "presets": [
+        {
+          "name": "IS 456 beam 230 x 450",
+          "kind": "beam",
+          "about": "3-16 bottom, 2-12 top, 8 mm stirrups at 150 mm. Stirrups no further apart than 0.75 d or 300 mm (IS 456, 26.5.1.5).",
+          "params": {
+            "cover": 25,
+            "bottom": {
+              "count": 3,
+              "diameter": 16
+            },
+            "top": {
+              "count": 2,
+              "diameter": 12
+            },
+            "stirrup": {
+              "diameter": 8,
+              "spacing": 150,
+              "hook": 65
+            },
+            "grade": "Fe 500D",
+            "grade_stirrup": "Fe 500D"
+          }
+        },
+        {
+          "name": "IS 456 beam 300 x 600",
+          "kind": "beam",
+          "about": "4-20 bottom, 2-16 top, 8 mm stirrups at 200 mm. Stirrups no further apart than 0.75 d or 300 mm (IS 456, 26.5.1.5).",
+          "params": {
+            "cover": 25,
+            "bottom": {
+              "count": 4,
+              "diameter": 20
+            },
+            "top": {
+              "count": 2,
+              "diameter": 16
+            },
+            "stirrup": {
+              "diameter": 8,
+              "spacing": 200,
+              "hook": 65
+            },
+            "grade": "Fe 500D",
+            "grade_stirrup": "Fe 500D"
+          }
+        },
+        {
+          "name": "IS 456 beam 300 x 900, side face bars",
+          "kind": "beam",
+          "about": "4-25 bottom, 2-16 top, 10 mm side face bars, 8 mm stirrups at 200 mm. A web over 750 mm deep takes 0.1 % side face bars (IS 456, 26.5.1.3).",
+          "params": {
+            "cover": 25,
+            "bottom": {
+              "count": 4,
+              "diameter": 25
+            },
+            "top": {
+              "count": 2,
+              "diameter": 16
+            },
+            "skin": {
+              "diameter": 10,
+              "spacing": 250
+            },
+            "stirrup": {
+              "diameter": 8,
+              "spacing": 200,
+              "hook": 65
+            },
+            "grade": "Fe 500D",
+            "grade_stirrup": "Fe 500D"
+          }
+        },
+        {
+          "name": "IS 13920 beam 230 x 450, ductile",
+          "kind": "beam",
+          "about": "3-16 top and bottom, 8 mm hoops at 90 mm for 2 d at each end and 150 mm between. Hoops at the ends no further apart than d/4, 6 bar diameters or 100 mm, then d/2 (IS 13920, 6.3.5).",
+          "params": {
+            "cover": 25,
+            "bottom": {
+              "count": 3,
+              "diameter": 16
+            },
+            "top": {
+              "count": 3,
+              "diameter": 16
+            },
+            "stirrup": {
+              "diameter": 8,
+              "spacing": 150,
+              "ends": {
+                "length": 850,
+                "spacing": 90
+              },
+              "hook": 65
+            },
+            "grade": "Fe 500D",
+            "grade_stirrup": "Fe 500D"
+          }
+        },
+        {
+          "name": "IS 13920 beam 300 x 600, ductile",
+          "kind": "beam",
+          "about": "3-20 top and bottom, 8 mm hoops at 100 mm for 2 d at each end and 200 mm between. Hoops at the ends no further apart than d/4, 6 bar diameters or 100 mm, then d/2 (IS 13920, 6.3.5).",
+          "params": {
+            "cover": 25,
+            "bottom": {
+              "count": 3,
+              "diameter": 20
+            },
+            "top": {
+              "count": 3,
+              "diameter": 20
+            },
+            "stirrup": {
+              "diameter": 8,
+              "spacing": 200,
+              "ends": {
+                "length": 1150,
+                "spacing": 100
+              },
+              "hook": 65
+            },
+            "grade": "Fe 500D",
+            "grade_stirrup": "Fe 500D"
+          }
+        },
+        {
+          "name": "IS 456 column 230 x 450",
+          "kind": "column",
+          "about": "6-16 with 8 mm ties at 200 mm. At least 0.8 % steel; ties no further apart than the smaller side, 16 bar diameters or 300 mm (IS 456, 26.5.3).",
+          "params": {
+            "cover": 40,
+            "bars": {
+              "diameter": 16,
+              "x": 2,
+              "y": 3
+            },
+            "stirrup": {
+              "diameter": 8,
+              "spacing": 200,
+              "hook": 65
+            },
+            "grade": "Fe 500D",
+            "grade_stirrup": "Fe 500D"
+          }
+        },
+        {
+          "name": "IS 456 column 300 x 600",
+          "kind": "column",
+          "about": "8-16 with 8 mm ties at 200 mm. At least 0.8 % steel; ties no further apart than the smaller side, 16 bar diameters or 300 mm (IS 456, 26.5.3).",
+          "params": {
+            "cover": 40,
+            "bars": {
+              "diameter": 16,
+              "x": 2,
+              "y": 4
+            },
+            "stirrup": {
+              "diameter": 8,
+              "spacing": 200,
+              "hook": 65
+            },
+            "ties": {
+              "diameter": 8,
+              "hook": 65
+            },
+            "grade": "Fe 500D",
+            "grade_stirrup": "Fe 500D"
+          }
+        },
+        {
+          "name": "IS 456 round column 450",
+          "kind": "column",
+          "about": "6-20 with 8 mm hoops at 200 mm. A round column has at least 6 bars (IS 456, 26.5.3.1).",
+          "params": {
+            "cover": 40,
+            "bars": {
+              "diameter": 20,
+              "count": 6
+            },
+            "stirrup": {
+              "diameter": 8,
+              "spacing": 200
+            },
+            "grade": "Fe 500D",
+            "grade_stirrup": "Fe 500D"
+          }
+        },
+        {
+          "name": "IS 13920 column 300 x 600, ductile",
+          "kind": "column",
+          "about": "10-16, 8 mm hoops and crossties at 75 mm for 600 mm at each end and 150 mm between. Confining hoops no further apart than a quarter of the smaller side, 6 bar diameters or 100 mm; check their area (IS 13920, 7.4 to 7.6).",
+          "params": {
+            "cover": 40,
+            "bars": {
+              "diameter": 16,
+              "x": 3,
+              "y": 4
+            },
+            "stirrup": {
+              "diameter": 8,
+              "spacing": 150,
+              "ends": {
+                "length": 600,
+                "spacing": 75
+              },
+              "hook": 65
+            },
+            "ties": {
+              "diameter": 8,
+              "hook": 65
+            },
+            "grade": "Fe 500D",
+            "grade_stirrup": "Fe 500D"
+          }
+        },
+        {
+          "name": "IS 13920 column 450 x 450, ductile",
+          "kind": "column",
+          "about": "12-20, 8 mm hoops and crossties at 100 mm for 600 mm at each end and 200 mm between. Confining hoops no further apart than a quarter of the smaller side, 6 bar diameters or 100 mm; check their area (IS 13920, 7.4 to 7.6).",
+          "params": {
+            "cover": 40,
+            "bars": {
+              "diameter": 20,
+              "x": 4,
+              "y": 4
+            },
+            "stirrup": {
+              "diameter": 8,
+              "spacing": 200,
+              "ends": {
+                "length": 600,
+                "spacing": 100
+              },
+              "hook": 65
+            },
+            "ties": {
+              "diameter": 8,
+              "hook": 65
+            },
+            "grade": "Fe 500D",
+            "grade_stirrup": "Fe 500D"
+          }
+        },
+        {
+          "name": "IS 456 footing, 12 at 150",
+          "kind": "footing",
+          "about": "12 mm at 150 mm both ways, 50 mm cover (IS 456, 26.4.2.2). Over 0.12 % up to 600 mm thick (26.5.2.1).",
+          "params": {
+            "cover": 50,
+            "mesh": {
+              "x": {
+                "diameter": 12,
+                "spacing": 150
+              },
+              "y": {
+                "diameter": 12,
+                "spacing": 150
+              }
+            },
+            "grade": "Fe 500D",
+            "grade_stirrup": "Fe 500D"
+          }
+        },
+        {
+          "name": "IS 456 footing, 16 at 150",
+          "kind": "footing",
+          "about": "16 mm at 150 mm both ways, 50 mm cover (IS 456, 26.4.2.2). Over 0.12 % up to 1100 mm thick (26.5.2.1).",
+          "params": {
+            "cover": 50,
+            "mesh": {
+              "x": {
+                "diameter": 16,
+                "spacing": 150
+              },
+              "y": {
+                "diameter": 16,
+                "spacing": 150
+              }
+            },
+            "grade": "Fe 500D",
+            "grade_stirrup": "Fe 500D"
+          }
+        },
+        {
+          "name": "IS 456 slab 125, one way",
+          "kind": "floor",
+          "about": "10 mm at 150 mm along x, 8 mm at 200 mm along y as distribution steel. Main bars no further apart than 3 d or 300 mm, at least 0.12 % (IS 456, 26.3.3 and 26.5.2.1).",
+          "params": {
+            "cover": 20,
+            "bottom": {
+              "x": {
+                "diameter": 10,
+                "spacing": 150
+              },
+              "y": {
+                "diameter": 8,
+                "spacing": 200
+              }
+            },
+            "grade": "Fe 500D",
+            "grade_stirrup": "Fe 500D"
+          }
+        },
+        {
+          "name": "IS 456 slab 150, two way",
+          "kind": "floor",
+          "about": "10 mm at 150 mm both ways at the bottom, 8 mm at 200 mm both ways at the top. Main bars no further apart than 3 d or 300 mm, at least 0.12 % (IS 456, 26.3.3 and 26.5.2.1).",
+          "params": {
+            "cover": 20,
+            "bottom": {
+              "x": {
+                "diameter": 10,
+                "spacing": 150
+              },
+              "y": {
+                "diameter": 10,
+                "spacing": 150
+              }
+            },
+            "top": {
+              "x": {
+                "diameter": 8,
+                "spacing": 200
+              },
+              "y": {
+                "diameter": 8,
+                "spacing": 200
+              }
+            },
+            "grade": "Fe 500D",
+            "grade_stirrup": "Fe 500D"
+          }
+        }
+      ]
+    }
+  ]
+}

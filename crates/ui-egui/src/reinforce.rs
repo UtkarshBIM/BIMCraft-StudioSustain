@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use bimcraft_i18n::msg;
 
 use bimcraft_core::model::{Element, Id, Model};
+use bimcraft_core::reinforce;
 use bimcraft_core::units::Units;
 use egui::{Align, ComboBox, Context, Id as UiId, Layout, RichText, TextEdit, Ui, WidgetInfo, WidgetType};
 use serde_json::{Value, json};
@@ -181,6 +182,7 @@ const FLOOR: &[Group] = &[
 /// The standards the Check row offers: what `check` takes.
 const NBR6118: &str = "NBR 6118";
 const EN1992: &str = "EN 1992-1-1";
+const IS456: &str = "IS 456";
 
 const COVER: [(&str, &str); 4] =
     [("cover", msg!("Cover")), ("cover_top", msg!("Top")), ("cover_bottom", msg!("Bottom")), ("cover_sides", msg!("Sides"))];
@@ -467,10 +469,23 @@ impl BimApp {
             ui.separator();
             ui.horizontal_wrapped(|ui| {
                 let l = ui.label(t("Preset:"));
-                let c = ComboBox::from_id_salt("reinforce-preset").selected_text(d.preset.as_str()).width(180.0).show_ui(ui, |ui| {
+                let c = ComboBox::from_id_salt("reinforce-preset").selected_text(d.preset.as_str()).width(240.0).height(360.0).show_ui(ui, |ui| {
                     for n in &names {
                         if ui.selectable_label(*n == d.preset, n).clicked() {
                             chosen = Some(n.clone());
+                        }
+                    }
+                    // The ones that come with BIMCraft, under the standards they follow.
+                    for set in reinforce::preset_sets() {
+                        let mut of = set.presets.iter().filter(|p| p.kind == kind && !names.contains(&p.name)).peekable();
+                        if of.peek().is_none() {
+                            continue;
+                        }
+                        ui.label(RichText::new(t(&set.name)).strong()).on_hover_text(&set.note);
+                        for p in of {
+                            if ui.selectable_label(p.name == d.preset, &p.name).on_hover_text(&p.about).clicked() {
+                                chosen = Some(p.name.clone());
+                            }
                         }
                     }
                 });
@@ -478,7 +493,7 @@ impl BimApp {
                 ui.label(t("Save as:"));
                 edit(ui, &mut d.save_as, t("Preset: Name").to_string(), 120.0, "");
                 save = ui.button(t("Save Preset")).clicked();
-                if !d.preset.is_empty() {
+                if names.contains(&d.preset) {
                     forget = ui.button(t("Delete Preset")).clicked();
                 }
             });
@@ -519,7 +534,7 @@ impl BimApp {
                         if ui.selectable_label(now.is_empty(), t("None")).clicked() {
                             d.values.insert("check", String::new());
                         }
-                        for name in [NBR6118, EN1992] {
+                        for name in [NBR6118, EN1992, IS456] {
                             if ui.selectable_label(now == name, name).clicked() {
                                 d.values.insert("check", name.into());
                             }
@@ -529,7 +544,8 @@ impl BimApp {
                     if now == EN1992 {
                         labelled(ui, t("Exposure class"), d.values.entry("exposure").or_default(), t("Check: Exposure class").to_string(), 48.0, "XC1");
                     } else {
-                        labelled(ui, t("Aggressiveness class"), d.values.entry("aggressiveness").or_default(), t("Check: Aggressiveness class").to_string(), 40.0, "1 - 4");
+                        let classes = if now == IS456 { "1 - 5" } else { "1 - 4" };
+                        labelled(ui, t("Aggressiveness class"), d.values.entry("aggressiveness").or_default(), t("Check: Aggressiveness class").to_string(), 40.0, classes);
                     }
                     labelled(ui, t("fck (MPa)"), d.values.entry("fck").or_default(), t("Check: fck").to_string(), 48.0, "");
                     if now == EN1992 {
@@ -564,9 +580,15 @@ impl BimApp {
         let mut keep = !(ok || cancel || remove || r.should_close());
         // A preset chosen fills the fields; saved, it is the fields as they are; deleted, it is gone. Each keeps the dialog open.
         if let Some(n) = chosen
-            && let Some(p) = self.session.model.reinforcement.get(&n).map(|p| p.params.clone())
+            && let Some(p) = reinforce::preset(&self.session.model, &n).map(|p| p.params)
         {
             d.load(&self.session.model, &p);
+            // One that comes with BIMCraft is checked by the standard it follows.
+            if !names.contains(&n)
+                && let Some(set) = reinforce::preset_sets().iter().find(|s| s.presets.iter().any(|p| p.name == n))
+            {
+                d.values.insert("check", set.check.clone());
+            }
             (d.preset, d.error) = (n, String::new());
         }
         if save {
@@ -579,7 +601,10 @@ impl BimApp {
                     Err(e) => d.error = e,
                     Ok(mut p) => {
                         if let Some(o) = p.as_object_mut() {
-                            o.remove("hosts");
+                            // A preset is the bars; what they are checked against is asked each time.
+                            for k in ["hosts", "check", "exposure", "aggressiveness", "fck", "fyk"] {
+                                o.remove(k);
+                            }
                         }
                         if self.run("reinforcement_preset", json!({"name": name, "kind": kind, "params": p})).is_some() {
                             (d.preset, d.save_as) = (name, String::new());

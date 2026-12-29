@@ -110,6 +110,15 @@
      "code": "jis"
     }
    }
+  },
+  {
+   "name": "India (IS)",
+   "note": "IS 456 for concrete. The other tabs stay as they are.",
+   "choices": {
+    "structural": {
+     "code": "is-456"
+    }
+   }
   }
  ]
 }

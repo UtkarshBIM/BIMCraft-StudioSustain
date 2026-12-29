@@ -7201,7 +7201,7 @@ fn a_levels_name_in_3d_faces_the_eye_from_every_side_and_from_above() {
     let mut s = Session::default();
     house(&mut s);
     run(&mut s, "level", json!({"elevation": 9000, "name": "Top"}));
-    let scene = Scene::new(&s.model);
+    let scene = crate::view3d::Scene::new(&s.model);
     // The ViewCube's sides, a hair off them either way, and its top and bottom.
     for (az, el) in (0..8).map(|k| (f64::from(k) * 45.0, 0.0)).chain([(-0.001, 0.0), (0.001, 0.0), (179.999, 0.0), (-90.0, 90.0), (-90.0, -90.0), (0.0, 90.0)]) {
         let cam = scene.fit(az, el, 1600, 1000);

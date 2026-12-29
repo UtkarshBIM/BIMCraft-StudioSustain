@@ -1854,6 +1854,19 @@ macro_rules! curve_struct {
 mod tests {
     use super::*;
 
+    #[test]
+    fn arcs_along_a_curve_follow_it_and_meet_end_to_end() {
+        let ellipse = Curve::Ellipse { centre: P2(0.0, 0.0), radii: [4000.0, 2000.0], angle: 0.0, span: None };
+        let arcs = arcs_along(&ellipse);
+        assert!((4..=64).contains(&arcs.len()), "{} arcs", arcs.len());
+        for (k, (a, b, sweep)) in arcs.iter().enumerate() {
+            assert!(close(*b, arcs[(k + 1) % arcs.len()].0, 0.01), "each starts where the last ends");
+            let mid = Curve::arc(*a, *b, *sweep).middle();
+            assert!(ellipse.dist(mid) < 5.0, "{} mm off", ellipse.dist(mid));
+        }
+        assert_eq!(arcs_along(&Curve::line(P2(0.0, 0.0), P2(1000.0, 0.0))).len(), 1);
+    }
+
     fn close(a: P2, b: P2, tol: f64) -> bool {
         a.dist(b) <= tol
     }

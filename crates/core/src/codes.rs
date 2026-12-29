@@ -32,7 +32,7 @@ use crate::model::Model;
 
 pub mod checks;
 pub(crate) mod command;
-mod data;
+pub(crate) mod data;
 pub mod stairs;
 mod xml;
 

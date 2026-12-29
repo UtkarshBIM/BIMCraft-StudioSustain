@@ -786,6 +786,75 @@ fn a_preset_keeps_a_kind_of_hosts_parameters_and_arms_by_its_name() {
 }
 
 #[test]
+fn the_indian_standard_presets_arm_a_member_of_their_size_within_is_456() {
+    let sets = crate::reinforce::preset_sets();
+    let is = sets.iter().find(|s| s.name == "Indian Standards").expect("the Indian Standards");
+    for kind in crate::reinforce::KINDS {
+        assert!(is.presets.iter().any(|p| p.kind == kind), "one for a {kind}");
+    }
+    for p in &is.presets {
+        crate::reinforce::Preset { kind: p.kind.clone(), params: p.params.clone() }.check(&p.name).unwrap();
+        let mut s = Session::new();
+        // The size its name says, `230 x 450`, or a slab's thickness.
+        let n: Vec<f64> = p.name.split([' ', ',']).skip(2).filter_map(|w| w.parse().ok()).collect();
+        let made = |r: Value| r["id"].as_u64().unwrap_or_else(|| ids(&r)[0]);
+        let host = match p.kind.as_str() {
+            "beam" => {
+                run(&mut s, "type", json!({"category": "beam", "name": "B", "width": n[0], "depth": n[1]}));
+                made(run(&mut s, "beam", json!({"points": [[0, 0], [5000, 0]], "type": "B"})))
+            }
+            "column" if n.len() == 1 => {
+                run(&mut s, "type", json!({"category": "column", "name": "C", "width": n[0], "round": true}));
+                made(run(&mut s, "column", json!({"at": [0, 0], "type": "C"})))
+            }
+            "column" => {
+                run(&mut s, "type", json!({"category": "column", "name": "C", "width": n[0], "depth": n[1]}));
+                made(run(&mut s, "column", json!({"at": [0, 0], "type": "C"})))
+            }
+            "footing" => footing(&mut s),
+            _ => {
+                let layers = json!([{"function": "structure", "material": "Concrete", "thickness": n[0]}]);
+                run(&mut s, "type", json!({"category": "floor", "name": "S", "layers": layers}));
+                let around = json!([[0, 0], [4000, 0], [4000, 4000], [0, 4000]]);
+                made(run(&mut s, "floor", json!({"boundary": around, "type": "S"})))
+            }
+        };
+        let r = run(&mut s, "reinforce", json!({"host": host, "preset": p.name, "check": "IS 456", "aggressiveness": 1}));
+        assert_eq!(r["notes"], json!([]), "{}", p.name);
+        assert!(!ids(&r).is_empty(), "{}", p.name);
+        assert!(s.model.reinforcement.is_empty(), "the project holds none of them");
+    }
+    // Listed with the project's, and one of the project's by the same name stands before it.
+    let mut s = Session::new();
+    assert_eq!(run(&mut s, "reinforcement_preset", json!({}))["standard"][0]["name"], json!("Indian Standards"));
+    let name = &is.presets.iter().find(|p| p.kind == "beam").unwrap().name;
+    run(
+        &mut s,
+        "reinforcement_preset",
+        json!({"name": name, "kind": "beam", "params": {"cover": 25, "bottom": {"count": 2, "diameter": 10}}}),
+    );
+    let host = beam(&mut s);
+    assert_eq!(ids(&run(&mut s, "reinforce", json!({"host": host, "preset": name}))).len(), 2);
+}
+
+#[test]
+fn is_456_says_what_falls_short_whatever_the_projects_code() {
+    let mut s = Session::new();
+    let host = beam(&mut s);
+    let r = run(
+        &mut s,
+        "reinforce",
+        json!({"host": host, "cover": 20, "bottom": {"count": 2, "diameter": 8}, "stirrup": {"diameter": 8, "spacing": 400}, "check": "IS 456", "aggressiveness": 3}),
+    );
+    let notes = r["notes"].to_string();
+    for says in ["IS 456 26.4.2", "class Severe", "IS 456 26.5.1.1", "IS 456 26.5.1.5"] {
+        assert!(notes.contains(says), "{says} in {notes}");
+    }
+    let e = fails(&mut s, "reinforce", json!({"host": host, "cover": 20, "check": "IS 456", "aggressiveness": 6}));
+    assert!(e.contains("1 to 5"), "{e}");
+}
+
+#[test]
 fn a_preset_that_is_not_one_of_a_kind_of_host_is_refused() {
     let mut s = Session::new();
     let ok = json!({"cover": 25, "bottom": {"count": 3, "diameter": 16}});

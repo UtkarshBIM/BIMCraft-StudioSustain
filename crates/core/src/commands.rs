@@ -1050,7 +1050,7 @@ pub static ALL: &[Command] = &[
          `top` {x?, y?: {diameter, spacing}, hook?} (bars along east and north; `hook`, a leg turned up from a bottom mesh and down from a top one), \
          stopping a cover short of its outline and its openings; a sloped floor's bars follow its top, the cover square to it. \
          The bars are `rebar` elements of the host, each on a `layer`; reinforcing again replaces the ones it made and leaves \
-         any drawn by hand. `check` \"NBR 6118\" (with `aggressiveness` 1 to 4 for the cover, and `fck` in MPa) or \"EN 1992-1-1\" (with `exposure`, one of X0, XC1 to XC4, XD1 to XD3, XS1 to XS3, for the cover; `fck` and `fyk` in MPa, which its least steel and stirrup ratio need) adds `notes` to the reply where the bars made fall short of that standard's usual limits (cover, bar sizes and spacings, stirrups, least and most steel, and NBR 6118's skin bars): each note starts with the standard and a clause, they are notes, never a refusal, the numbers typed from handbooks and not the standard's text (EN 1992-1-1's are the recommended values, which a National Annex may change), so check one against a copy before relying on it; each standard refuses the other's parameter. `preset` names a `reinforcement_preset` of the host's kind, whose parameters stand for the ones not given here. `hosts` arms each of a list alike (up to 1000, and 20000 bars in all); if one refuses, none is armed, \
+         any drawn by hand. `check` \"NBR 6118\" (with `aggressiveness` 1 to 4 for the cover, and `fck` in MPa) or \"EN 1992-1-1\" (with `exposure`, one of X0, XC1 to XC4, XD1 to XD3, XS1 to XS3, for the cover; `fck` and `fyk` in MPa, which its least steel and stirrup ratio need) adds `notes` to the reply where the bars made fall short of that standard's usual limits (cover, bar sizes and spacings, stirrups, least and most steel, and NBR 6118's skin bars): each note starts with the standard and a clause, they are notes, never a refusal, the numbers typed from handbooks and not the standard's text (EN 1992-1-1's are the recommended values, which a National Annex may change), so check one against a copy before relying on it; each standard refuses the other's parameter. `check` \"IS 456\" is India's, with `aggressiveness` 1 to 5 (mild to extreme) for the cover. `preset` names a `reinforcement_preset` of the host's kind (the project's, or one that comes with BIMCraft: Indian Standards' for beams, columns, footings and slabs), whose parameters stand for the ones not given here. `hosts` arms each of a list alike (up to 1000, and 20000 bars in all); if one refuses, none is armed, \
          and the refusal names it. Returns ids, count, hosts, removed, weight_kg and notes",
         reinforce_host,
     ),
@@ -1148,8 +1148,8 @@ pub static ALL: &[Command] = &[
         &[],
         "{name?, kind?: beam|column|footing|floor, params?, rename?, delete?: true} a named set of the parameters `reinforce` takes for \
          one kind of host (`params`: its `cover`, `grade`, `grade_stirrup`, `clearance` and what its kind takes, and not `host`), kept in \
-         the project; `reinforce` with `preset` takes it and lets what is given with it replace its own. Without `name`, lists them. \
-         It is not checked against any host until it arms one",
+         the project; `reinforce` with `preset` takes it and lets what is given with it replace its own. Without `name`, lists them, and in `standard` the ones that come with BIMCraft by the standards they \
+         follow (Indian Standards: IS 456 and IS 13920), which `reinforce` takes by name too. It is not checked against any host until it arms one",
         reinforcement_preset,
     ),
     edit(
@@ -13722,11 +13722,11 @@ fn reinforce_host(s: &mut Session, p: &Value) -> R {
     let (p, kind) = match &preset {
         None => (p, None),
         Some(name) => {
-            let pre = m.reinforcement.get(name).ok_or_else(|| bad(c, format!("there's no reinforcement preset `{name}`")))?;
+            let pre = crate::reinforce::preset(m, name).ok_or_else(|| bad(c, format!("there's no reinforcement preset `{name}`")))?;
             let mut all = pre.params.clone();
             all.extend(p.as_object().into_iter().flatten().filter(|(k, _)| k.as_str() != "preset").map(|(k, v)| (k.clone(), v.clone())));
             merged = Value::Object(all);
-            (&merged, Some((name, pre.kind.as_str())))
+            (&merged, Some((name, pre.kind)))
         }
     };
     // One `host`, or a list of `hosts`, each armed alike; each once.
@@ -13751,7 +13751,7 @@ fn reinforce_host(s: &mut Session, p: &Value) -> R {
     for id in &hosts {
         let element = m.elements.get(*id).ok_or_else(|| bad(c, format!("no element {id}")))?;
         let level = m.level_of(element).ok_or_else(|| bad(c, "that element has no level"))?;
-        if let Some((name, kind)) = kind.filter(|(_, k)| crate::reinforce::kind_of(element) != Some(*k)) {
+        if let Some((name, kind)) = kind.as_ref().filter(|(_, k)| crate::reinforce::kind_of(element) != Some(k.as_str())) {
             return Err(bad(c, format!("preset `{name}` is for a {kind}, and {id} is a {}", element.category())));
         }
         let crate::reinforce::Made { bars, notes: its } = crate::reinforce::bars(m, element, p)
@@ -13808,7 +13808,7 @@ fn reinforcement_preset(s: &mut Session, p: &Value) -> R {
     let c = "reinforcement_preset";
     only(c, p, &["name", "kind", "params", "rename", "delete"])?;
     let Some(name) = name_param(c, p, "name")? else {
-        return Ok(json!({"presets": s.model.reinforcement}));
+        return Ok(json!({"presets": s.model.reinforcement, "standard": crate::reinforce::preset_sets()}));
     };
     let m = s.model_mut();
     if flag(c, p, "delete")? {

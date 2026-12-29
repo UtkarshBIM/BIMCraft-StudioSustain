@@ -252,6 +252,25 @@ fn a_preset_is_saved_from_the_fields_chosen_for_another_beam_and_deleted() {
 }
 
 #[test]
+fn the_indian_standard_presets_are_listed_for_their_kind_of_member_and_checked_by_is_456() {
+    let mut h = app(&format!("{BOX}\n{BEAM}"));
+    let beam = ids(&h, "beam")[0];
+    select(&mut h, beam);
+    shortcut(&mut h, "RF");
+    choose(&mut h, "Preset:", "IS 13920 beam 230 x 450, ductile");
+    assert_eq!(field_text(&h, "Bottom bars: Count"), "3");
+    assert_eq!(field_text(&h, "Steel: Grade"), "Fe 500D");
+    assert!(h.query_by_label("Delete Preset").is_none(), "it isn't the project's to delete");
+    let d = h.state().reinforce_dialog.as_ref().unwrap();
+    assert!(d.error.is_empty(), "{}", d.error);
+    // Saved under a name of the project's, it is the project's.
+    fill(&mut h, &[("Preset: Name", "Our beam")]);
+    press(&mut h, "Save Preset");
+    assert_eq!(h.state().session.model.reinforcement["Our beam"].params["grade"], json!("Fe 500D"));
+    assert!(h.query_by_label("Delete Preset").is_some());
+}
+
+#[test]
 fn a_round_column_a_floors_hooks_and_a_ties_tails_have_their_fields() {
     let mut h = app(&format!(
         "{BOX}\nstructural_column {{\"at\": [2000, 2000], \"type\": \"Concrete Round 400\", \"height\": 3000}}\nstructural_column {{\"at\": [6000, 2000], \"height\": 3000}}\nfloor {{\"boundary\": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]]}}"
