@@ -275,7 +275,10 @@ pub const MAX_SLOPE: f64 = 75.0;
 /// leave its cell out as a field it doesn't know, and refuse the file for a door in a curtain wall with no word of a newer
 /// version. And a plan may have a visual style (`plan_style`), and a
 /// family be of the categories `planting`, `siteitem` and `shading`. A file of 21 needs no step: it holds none of them.
-pub const FORMAT: u32 = 22;
+/// 23: a component may be made of a form drawn in the project, a wall embedded in another, a curtain system, a region of a face, a
+/// column's capital or a beam's plates (`Made`); a build that reads up to 22 would leave it out as a field it doesn't know, and with
+/// it what follows its host and what a void cuts. A file of 22 needs no step: it holds none of them.
+pub const FORMAT: u32 = 23;
 /// How far past the model a level reaches without an extent of its own, mm.
 pub const LEVEL_PAST: f64 = 1000.0;
 
@@ -3438,7 +3441,11 @@ macro_rules! visit_refs {
                 }
                 if let Some(made) = & $($m)? c.made {
                     match & $($m)? **made {
-                        crate::made::Made::Sweep { hosts, .. } | crate::made::Made::Mullions { hosts, .. } => for g in hosts { f(g) },
+                        crate::made::Made::Sweep { hosts, .. } | crate::made::Made::Mullions { hosts, .. }
+                        | crate::made::Made::Form { hosts, .. } | crate::made::Made::Skin { hosts, .. } => for g in hosts { f(g) },
+                        crate::made::Made::Embed { host, wall } => { f(host); f(wall) }
+                        crate::made::Made::Patch { host: g, .. } | crate::made::Made::Capital { column: g, .. }
+                        | crate::made::Made::Plates { beam: g, .. } => f(g),
                         crate::made::Made::Hanger { run, .. } | crate::made::Made::Cap { run, .. } => f(run),
                         crate::made::Made::Flex { ends, .. } => for j in ends {
                             if let Some(j) = j { f(& $($m)? j.element) }
@@ -5943,6 +5950,9 @@ pub struct Model {
     /// The arrays made with `array`, for `edit_array` to change; one whose elements are gone is dropped by the next.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub arrays: Vec<crate::made::Array>,
+    /// Selections saved by name (`selection_set`), by GUID: one whose element is gone passes over it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub selection_sets: BTreeMap<String, Vec<Guid>>,
     /// The openings and shafts `run_openings` made, by GUID: run again, it deletes those no run goes through any more.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub run_openings: BTreeSet<Guid>,
@@ -6554,6 +6564,7 @@ impl Model {
             pinned: BTreeSet::new(),
             cuts: BTreeSet::new(),
             arrays: Vec::new(),
+            selection_sets: BTreeMap::new(),
             run_openings: BTreeSet::new(),
             reinforcement: BTreeMap::new(),
             print_sets: BTreeMap::new(),
@@ -14782,6 +14793,7 @@ impl Model {
             pinned,
             cuts,
             arrays,
+            selection_sets,
             run_openings,
             demand_factors,
             coordinates,
@@ -14852,6 +14864,7 @@ impl Model {
             && *pinned == o.pinned
             && *cuts == o.cuts
             && *arrays == o.arrays
+            && *selection_sets == o.selection_sets
             && *run_openings == o.run_openings
             && *demand_factors == o.demand_factors
             && *coordinates == o.coordinates

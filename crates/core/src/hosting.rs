@@ -571,7 +571,7 @@ impl Model {
     /// component on a level or a plane, of a family with none, or one that doesn't build. Whether each reaches its host is
     /// for the host's solids to find: one that doesn't cuts nothing.
     pub fn face_voids(&self, c: &Component) -> Vec<Vec<P3Tri>> {
-        let reveal = matches!(c.made.as_deref(), Some(crate::made::Made::Sweep { cut: true, .. }));
+        let reveal = c.made.as_deref().is_some_and(crate::made::Made::void);
         if !reveal && !matches!(c.host, Some(Hosted { host: HostRef::Face { .. }, .. })) || self.placed_by_points(c) {
             return Vec::new();
         }
@@ -597,7 +597,10 @@ impl Model {
     /// ([`Model::face_voids`]); none for another kind of element, or one nothing with voids is placed on.
     pub fn hosted_voids(&self, host: Id) -> Vec<(Id, Vec<Vec<P3Tri>>)> {
         let (Some(e), Some(g)) = (self.elements.get(host), self.elements.guid(host)) else { return Vec::new() };
-        if !matches!(e.category(), "wall" | "floor" | "ceiling" | "roof") {
+        // A run, a column, the ground: cut by voids drawn in the project, not by a face's.
+        if !matches!(e.category(), "wall" | "floor" | "ceiling" | "roof" | "toposolid" | "column" | "structuralcolumn" | "footing")
+            && e.run().is_none()
+        {
             return Vec::new();
         }
         let lookup = self.lookup();

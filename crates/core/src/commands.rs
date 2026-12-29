@@ -46,8 +46,10 @@ mod bars;
 mod carrier;
 mod catalogue;
 mod coordination;
+mod editing;
 mod modelling;
 mod outdoor;
+mod shaping;
 mod quantities;
 mod rebar_detail;
 mod work_plane;
@@ -2173,7 +2175,7 @@ pub static ALL: &[Command] = &[
          cabletray|wire|downconductor|groundconductor|cable|curtainpanel|mullion|cornermullion, name, thickness? | width?, height?, sill?, operation? | width?, depth?, round?, \
          material?, profile?, shape?, web?, flange?, radius?, clear_section?, tray? | height?, spacing?, rails?, posts?, panel?, transition?, extra?, extension?, plan?, line_visible?, line_hidden? | floor?, floor_offset?, ceiling?, ceiling_offset?, colour?\
          | spacing?, layout?, thickness?, depth?, material?, bottom_plates?, top_plates?, kings?, jacks?, window_rough?, door_rough?, headers?, \
-         sill_plates?, corner?, tee?, blocking?, stock?, rim?, lap?, bridging?, trimmers?, under_partitions?, ridge?} creates the type, or \
+         sill_plates?, corner?, tee?, blocking?, stock?, rim?, lap?, bridging?, trimmers?, under_partitions?, ridge?} a mullion's or corner mullion's `profile` is rectangle|round|bullnose|tee|i|trapezoid, or points [along, out], stretched to its `width` and `depth`; creates the type, or \
          changes it everywhere it's used. \
          A wall type's `framing` (a framing type's name, null for none) frames every wall of it: one of its structure layers \
          must be marked `framed` (its layers' `framed: true`, one at most), and that layer is kept as thick as the framing \
@@ -4154,6 +4156,226 @@ pub static ALL: &[Command] = &[
         modelling::wall_reveal,
     )
     .menu("Architecture > Wall Reveal"),
+    edit(
+        "model_in_place",
+        ui_msg!("Model In-Place"),
+        &[],
+        "{shape?: extrusion|blend|revolve|sweep, void?, ids?, name?, class?, material?, level?, offset?, …} a solid drawn in the project itself, as Revit's Model In-Place, or with `void` one that cuts the elements `ids` (walls, floors, ceilings, roofs, columns, footings, the ground, beams and other runs). `extrusion`: `boundary` [[x,y],…] less `holes`, `height` mm up (3000). `blend`: `boundary`, `height`, its top `scale` times as big (1; 0, a point), turned `twist` degrees and moved by `lean` [x,y]. `revolve`: about an upright axis `at` [x,y], `angle` degrees (360): `profile` cylinder|cone|dome|sphere|ring|bowl `width` mm across and `height` high (`depth`, a ring's or a bowl's thickness), or points [out, up]. `sweep`: `profile` round|rectangle|half_round|triangle `width` by `depth`, or points [right, up], along `points` [[x,y] or [x,y,z],…], z over the level; it closes when the last is on the first. `offset` mm over the level. `class`: generic|wall|floor|roof|ceiling|column|beam|footing|member|plate|covering|railing|furniture|pipe, for IFC. `edit_made` changes its sizes, `form_edit` its points. Returns {ids}",
+        shaping::model_in_place,
+    )
+    .menu("Architecture > Model In-Place"),
+    edit(
+        "cut_openings",
+        ui_msg!("Cut Opening"),
+        &[],
+        "{ids: [id,…] | id, boundary: [[x,y],…], from?, to?, level?} an opening of any outline through elements `ids` at once (walls, floors, ceilings, roofs, columns, footings, the ground, runs): through all of them, or `from` and `to` mm over the level for a recess. Delete it to close them. Returns {ids}",
+        shaping::cut_openings,
+    )
+    .menu("Architecture > Cut Opening"),
+    edit(
+        "wall_niche",
+        ui_msg!("Wall Niche"),
+        &[],
+        "{id: wall, at: [x,y], width?, height?, sill?, depth?, side?: interior|exterior} a recess in a straight wall's face at `at`: `width` (600) by `height` mm (900), its foot `sill` mm over the wall's base (900), `depth` mm in (half the wall). Returns {ids}",
+        shaping::wall_niche,
+    )
+    .menu("Architecture > Wall Niche"),
+    edit(
+        "beam_opening",
+        ui_msg!("Beam Opening"),
+        &[],
+        "{ids: [beam,…] | id, at?: [x,y] | count?, width?, height?, profile?: round|rectangle, up?} openings through beams' webs, for services: one at `at`, or `count` evenly along each (1, its middle), `width` by `height` mm (200), their middle `up` mm over the beam's. They move with their beam. Returns {ids}",
+        shaping::beam_opening,
+    )
+    .menu("Structure > Beam Opening"),
+    edit(
+        "embed_wall",
+        ui_msg!("Embed Wall"),
+        &[],
+        "{ids: [wall,…] | id, host?} cuts a wall round another drawn along it, as Revit's Automatically Embed: a curtain wall as a shopfront in a masonry one. Each of `ids` runs inside its `host`, between its faces (without one, the wall it is found in); the hole follows both, and the embedded one goes with its host. Delete the opening or the wall to close it. Returns {ids: [the openings]}",
+        shaping::embed_wall,
+    )
+    .menu("Architecture > Embed Wall"),
+    edit(
+        "curtain_system",
+        ui_msg!("Curtain System"),
+        &[],
+        "{ids: [id,…] | id, faces?: sides|top|all, across?, up?, width?, depth?, glass?, out?, material?, pane?} a curtain system on the faces of elements `ids` (a mass, a form drawn in place, a component, a slab, a roof, a wall), as Revit's: mullions round every face and, on a grid, at most `across` mm apart along it (1500) and `up` mm apart up it (3000), 0 for none; each `width` mm wide (50) and `depth` deep (150), their middle `out` mm from the face (half their depth); panes `glass` mm thick (24; 0, none) of material `pane`. It follows what it is on, and `edit_made` changes it. Returns {ids}",
+        shaping::curtain_system,
+    )
+    .menu("Facade > Curtain System"),
+    edit(
+        "split_face",
+        ui_msg!("Split Face"),
+        &[],
+        "{id, side?: exterior|interior|top, boundary: [[x,y],…], name?, thickness?, material?} a region of a face in a finish of its own, as Revit's Split Face and Paint: `thickness` mm out from it (2). On a wall `boundary` is [along from its start, up from its base]; on a floor's, a roof's or the ground's `top`, points in plan. It follows its host and is open where that is. Returns {ids}",
+        shaping::split_face,
+    )
+    .menu("Modify > Split Face"),
+    edit(
+        "ground_region",
+        ui_msg!("Sub-Division"),
+        &[],
+        "{id?: toposolid, boundary: [[x,y],…], name?, thickness?, material?} a sub-division of the ground, as Revit's: a lawn, a road, a plaza, `thickness` mm thick (50), lying on the ground however that rises and falls, and following it when it is changed. Without `id`, the ground under it. Returns {ids}",
+        shaping::ground_region,
+    )
+    .menu("Landscape > Sub-Division"),
+    edit(
+        "column_head",
+        ui_msg!("Column Head"),
+        &[],
+        "{ids: [column,…] | id, kind?: drop|capital, width?, depth?, height?, material?} a drop panel (a block of slab, three times the column wide and 100 mm deep) or a capital (its section spreading to twice as wide over 500 mm) at the top of columns; it follows them. Returns {ids}",
+        shaping::column_head,
+    )
+    .menu("Structure > Column Head"),
+    edit(
+        "beam_plates",
+        ui_msg!("Beam Plates"),
+        &[],
+        "{ids: [beam,…] | id, ends?, spacing?, thickness?, past?, material?} plates across beams: at their `ends`, `past` mm past the section all round (0), and stiffeners at most `spacing` mm apart, `thickness` mm thick (12). They follow their beam. Returns {ids}",
+        shaping::beam_plates,
+    )
+    .menu("Structure > Beam Plates"),
+    edit(
+        "slanted_column",
+        ui_msg!("Slanted Column"),
+        &[],
+        "{from: [x,y], to: [x,y], height?, profile?: round|rectangle, width?, depth?, scale?, material?, level?, offset?} a column that leans from `from` at its foot to `to` at its head, `height` mm up (to the next level), `width` by `depth` mm (300), its head `scale` times its foot (1). Returns {ids}",
+        shaping::slanted_column,
+    )
+    .menu("Structure > Slanted Column"),
+    edit(
+        "downpipe",
+        ui_msg!("Downpipe"),
+        &[],
+        "{at: [x,y], to?: [x,y], top?, bottom?, shoe?, profile?: round|rectangle, width?, depth?, material?, level?} a rainwater pipe down a wall at `at` from `top` (the next level) to `bottom` (150) mm over the level, `width` mm across (100); from `to`, the gutter's outlet, by a swan neck, and out `shoe` mm at its foot. Returns {ids}",
+        shaping::downpipe,
+    )
+    .menu("Architecture > Downpipe"),
+    edit(
+        "model_line",
+        ui_msg!("Model Line"),
+        &[],
+        "{points: [[x,y] or [x,y,z],…], closed?, width?, level?, offset?, material?} a line in the model that every view shows, as Revit's: along `points`, `width` mm thick (5), `offset` mm over the level. Returns {ids}",
+        shaping::model_line,
+    )
+    .menu("Architecture > Model Line"),
+    other(
+        "voids_in",
+        ui_msg!("Select Voids"),
+        "{ids: [id,…] | id} the voids that cut elements `ids`: openings, niches, reveals, embedded walls' holes. Select one to change or delete it. Returns {ids}",
+        shaping::voids_in,
+    ),
+    edit(
+        "form_edit",
+        ui_msg!("Edit Form Points"),
+        &[],
+        "{id, vertex, at?: [x,y], z?, insert?, remove? | ring: [[x,y],…]} moves point `vertex` (from 0) of a form drawn in place, a sub-division or a region of a slab's top to `at` in plan, and of one swept along a path to height `z` too; `insert` puts a new point after it there, `remove` takes it out, and `ring` is a whole new outline. `ring` and `path` in `elements` list them, about the form's own place. Returns {id}",
+        shaping::form_edit,
+    )
+    .menu("Modify > Edit Form Points"),
+    edit(
+        "split_at_levels",
+        ui_msg!("Split at Levels"),
+        &[],
+        "{ids: [id,…] | id} splits walls and columns that pass levels into a piece a storey, each from its level up to the next; doors and windows go with their storey. Returns {ids, whole: [those no level crosses]}",
+        editing::split_at_levels,
+    )
+    .menu("Modify > Split at Levels"),
+    edit(
+        "divide",
+        ui_msg!("Divide"),
+        &[],
+        "{ids: [id,…] | id, count? | spacing?, rest?, gap?, across?, angle?} divides walls, runs and floors into `count` equal parts, or parts at most `spacing` mm long: equal, or, with `rest`, whole ones and what is left. `gap` mm between walls' and runs' parts, for joints. A floor is cut across `angle` degrees (its longest side's way) and, with `across`, that far apart the other way too: precast panels, pour strips. Returns {ids}",
+        editing::divide,
+    )
+    .menu("Modify > Divide"),
+    edit(
+        "merge",
+        ui_msg!("Merge"),
+        &[],
+        "{ids: [id,…]} makes one of walls in line, runs in line (their unions go) or floors that touch: of one type and one height, at most 100 mm apart. The first keeps its id; doors, windows and what is made for the others go to it. Returns {ids: [it]}",
+        editing::merge,
+    )
+    .menu("Modify > Merge"),
+    edit(
+        "distribute",
+        ui_msg!("Distribute"),
+        &[],
+        "{ids: [id,…], along?: auto|x|y|z|line, spacing?, gaps?} spaces elements evenly between the first and the last, or `spacing` mm apart from the first: their middles, or, with `gaps`, the clear distance between them. `line` is the line of the two farthest apart. Returns {ids: [moved], spacing}",
+        editing::distribute,
+    )
+    .menu("Modify > Distribute"),
+    edit(
+        "array_path",
+        ui_msg!("Array Along Path"),
+        &[],
+        "{ids: [id,…] | id, points: [[x,y],…], count? | spacing?, turn?, from?, group?} copies elements along a path: `count` of them, or at most `spacing` mm apart (3000), an equal way from one to the next, each turned with the path unless `turn` is false. They stand to the path's start as they do to `from` (the start itself). Returns {ids, group?, spacing}",
+        editing::array_path,
+    )
+    .menu("Modify > Array Along Path"),
+    edit(
+        "create_parts",
+        ui_msg!("Create Parts"),
+        &[],
+        "{ids: [wall,…] | id} takes compound walls apart into a wall for each layer, as Revit's Create Parts: each its own type, moved, painted, cut and scheduled by itself. The layer that carries keeps the wall's id, its doors and windows; the others are open there. Returns {ids, whole: [those of one layer]}",
+        editing::create_parts,
+    )
+    .menu("Modify > Create Parts"),
+    edit(
+        "selection_set",
+        ui_msg!("Saved Selection"),
+        &[],
+        "{name?, ids?, rename?, delete?} saves a selection by name, as Revit's Save Selection: `ids` saves them, a name alone returns its `ids`, no name lists the `sets`; `rename` and `delete` too",
+        editing::selection_set,
+    )
+    .menu("Manage > Saved Selections"),
+    edit(
+        "grid_system",
+        ui_msg!("Grid System"),
+        &[],
+        "{at?: [x,y], across?, up?, angle?, past?, numbers_up?, columns?, column_type?, level?} grids from their spacings: `across` between those that run up the page and `up` between those across it, as \"6000, 3*7200\"; the first two cross `at`, `angle` degrees round, each `past` mm past the last (2000). Numbered across and lettered up (no I or O), or with `numbers_up` the other way. `columns` puts a structural column of `column_type` at every crossing. Returns {ids, columns}",
+        editing::grid_system,
+    )
+    .menu("Architecture > Grid System"),
+    edit(
+        "level_system",
+        ui_msg!("Level System"),
+        &[],
+        "{heights, from?, names?} levels from the storeys' heights, lowest first, as \"3600, 5*3000\", over the highest level or `from` mm; one already there is kept. Returns {ids, kept}",
+        editing::level_system,
+    )
+    .menu("Architecture > Level System"),
+    edit(
+        "edge_barrier",
+        ui_msg!("Edge Wall or Railing"),
+        &[],
+        "{ids: [floor or flat roof,…] | id, kind?: wall|railing, type?, height?, inset?, openings?, edges?} walls (a parapet) or a railing (a balcony) round the edge of slabs, on their top, `height` mm tall (1000, a wall's), `inset` mm in from the edge (a wall's outer face 0, a railing 100); round their `openings` too, or on some `edges` alone, counted from 0. Returns {ids}",
+        editing::edge_barrier,
+    )
+    .menu("Architecture > Edge Wall or Railing"),
+    edit(
+        "finish_walls",
+        ui_msg!("Finish Walls"),
+        &[],
+        "{ids: [room,…] | id, type?, height?, base_offset?} a thin wall of `type` against the walls round rooms: tiles, panelling, a drywall lining; `height` mm tall (the room's) from `base_offset`, open at the doors and windows. Returns {ids}",
+        editing::finish_walls,
+    )
+    .menu("Architecture > Finish Walls"),
+    edit(
+        "openings_along",
+        ui_msg!("Openings Along Wall"),
+        &[],
+        "{ids: [wall,…] | id, kind?: window|door, type?, family?, count? | spacing?, margin?, sill?} windows or doors evenly along walls: `count` of them, or as many as fit `spacing` mm apart (3000), `margin` mm kept clear at each end. Returns {ids}",
+        editing::openings_along,
+    )
+    .menu("Architecture > Openings Along Wall"),
+    other(
+        "cut_and_fill",
+        ui_msg!("Cut and Fill"),
+        "{existing: toposolid, proposed: toposolid, step?, boundary?} the earth to move from one ground to another where they overlap, on squares `step` mm wide. Returns {cut_m3, fill_m3, net_m3, area_m2, deepest_cut, highest_fill, step}",
+        editing::cut_and_fill,
+    ),
     edit(
         "edit_array",
         ui_msg!("Edit Array"),
@@ -25722,7 +25944,7 @@ fn edit_type(s: &mut Session, p: &Value) -> R {
     let (thickness, width, height, sill) = (num(c, p, "thickness")?, num(c, p, "width")?, num(c, p, "height")?, num(c, p, "sill")?);
     // A stair type's `profile` is its risers' (straight or slanted), not a steel section.
     if !matches!(cat.as_str(), "structuralcolumn" | "beam")
-        && ["profile", "shape", "web", "flange", "radius"].iter().any(|key| !absent(p.get(key)) && !(cat == "stair" && *key == "profile"))
+        && ["profile", "shape", "web", "flange", "radius"].iter().any(|key| !absent(p.get(key)) && !(matches!(cat.as_str(), "stair" | "mullion" | "cornermullion") && *key == "profile"))
     {
         return Err(bad(c, "a steel section is for a structural column's or a beam's type"));
     }
@@ -26166,9 +26388,26 @@ fn edit_type(s: &mut Session, p: &Value) -> R {
             let corner = cat == "cornermullion";
             let old = if corner { m.types.corner_mullion.get(&name).cloned() } else { m.types.mullion.get(&name).cloned() };
             let t = crate::curtain::MullionType {
-                profile: crate::curtain::MullionProfile::Rectangular {
-                    width: width.or(old.as_ref().map(|t| t.width())).ok_or_else(|| need("width"))?,
-                    depth: num(c, p, "depth")?.or(old.as_ref().map(|t| t.depth())).ok_or_else(|| need("depth"))?,
+                profile: {
+                    use crate::curtain::{MullionProfile, SECTIONS, Section};
+                    let width = width.or(old.as_ref().map(|t| t.width())).ok_or_else(|| need("width"))?;
+                    let depth = num(c, p, "depth")?.or(old.as_ref().map(|t| t.depth())).ok_or_else(|| need("depth"))?;
+                    let section = match p.get("profile") {
+                        v if absent(v) => old.as_ref().and_then(|t| t.section().cloned()),
+                        Some(Value::Array(_)) => Some(Section::Drawn(points(c, p, "profile")?)),
+                        _ => match choice(c, p, "profile", &SECTIONS, "rectangle")? {
+                            "round" => Some(Section::Round),
+                            "bullnose" => Some(Section::Bullnose),
+                            "tee" => Some(Section::Tee),
+                            "i" => Some(Section::I),
+                            "trapezoid" => Some(Section::Trapezoid),
+                            _ => None,
+                        },
+                    };
+                    match section {
+                        Some(section) => MullionProfile::Shaped { width, depth, section },
+                        None => MullionProfile::Rectangular { width, depth },
+                    }
                 },
                 offset_x: num(c, p, "offset_x")?.or(old.as_ref().map(|t| t.offset_x)).unwrap_or(0.0),
                 offset_y: num(c, p, "offset_y")?.or(old.as_ref().map(|t| t.offset_y)).unwrap_or(0.0),

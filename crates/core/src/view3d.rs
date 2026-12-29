@@ -2086,7 +2086,9 @@ fn curtain_solids(out: &mut Vec<Solid>, m: &Model, id: Id, w: &crate::model::Wal
         // A part in its own axes, `[along, across, up]` from its centre, in the model.
         let world = |c: [f64; 3]| std::array::from_fn(|k| o3[k] + ax[0][k] * c[0] + ax[1][k] * c[1] + ax[2][k] * c[2]);
         if s.is_cut() {
-            let tris = s.tris().into_iter().map(|t| t.map(world)).collect();
+            // A shaped bar as long as its piece, however many parts that runs through.
+            let whole = s.section.is_some().then(|| curtain::Shape { size: piece.size, ..s.clone() });
+            let tris = whole.as_ref().unwrap_or(s).tris().into_iter().map(|t| t.map(world)).collect();
             out.push(Solid::Mesh { owner: id, color, tex, tris, caps: 0, round: false, shared: false, cut: true, vis: 0, part: 0 });
             continue;
         }
@@ -2193,6 +2195,28 @@ fn solids_in_with(
     components: &mut crate::component_geometry::Components,
 ) -> Vec<Solid> {
     let mut out = solids_uncut(m, elements, index, components);
+    // What voids drawn in the project take out of a run or a column: a wall's and a slab's are taken out as it is made.
+    if m.elements.values().any(|e| matches!(e, Element::Component(c) if matches!(c.made.as_deref(), Some(crate::made::Made::Form { void: true, .. }))))
+    {
+        for &(id, e) in elements {
+            if e.run().is_none() && !matches!(e, Element::Column(_) | Element::StructuralColumn(_) | Element::Footing(_)) {
+                continue;
+            }
+            let voids: Vec<Vec<[P3; 3]>> = m.hosted_voids(id).into_iter().flat_map(|(_, v)| v).collect();
+            if voids.is_empty() {
+                continue;
+            }
+            let (own, rest): (Vec<Solid>, Vec<Solid>) = std::mem::take(&mut out).into_iter().partition(|s| s.owner() == id);
+            out = rest;
+            for solid in own {
+                let color = solid.color();
+                match cut_by_voids(id, color, vec![solid.clone()], &voids) {
+                    Some(cut) => out.extend(cut),
+                    None => out.push(solid),
+                }
+            }
+        }
+    }
     if m.cuts.is_empty() {
         return out;
     }

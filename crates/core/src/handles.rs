@@ -1,4 +1,5 @@
-//! The handles a selected wall or column has in a 3D view, as a section box's faces have theirs: the wall's two ends, an arrow on
+//! The handles what is selected has in a 3D view, as a section box's faces have theirs: a slab's, a roof's, the ground's, a mass's or
+//! a drawn form's corners, sides and height; a railing's or a sweep's points; a component's place; the wall's two ends, an arrow on
 //! its top and one under its base; a column's place, and its two arrows; a scope box's arrow out of each of its six faces, which
 //! pushes or pulls that face. Where each stands, what a drag to a new place is as a
 //! command, and how the element would stand meanwhile are here, for any front end; a top or a base attached to a roof or a floor
@@ -7,6 +8,8 @@
 use serde_json::{Value, json};
 
 use crate::geom::P2;
+use crate::groups::Placement;
+use crate::made::{Made, Solid};
 use crate::model::{Column, Element, Id, Model, Wall};
 use crate::view3d::P3;
 use crate::walls::{self, Axis};
@@ -30,12 +33,18 @@ pub enum Handle {
     StartHeight,
     /// A run's end raised or lowered.
     EndHeight,
+    /// Corner `k` of an outline (a slab's, a roof's, the ground's, a mass's, a form's), or point `k` of the path of a railing or a form.
+    Vertex(usize),
+    /// Point `k` of a form's path raised or lowered.
+    Rise(usize),
+    /// A blend's top, moved over its foot: a slanted column's head.
+    Head,
 }
 
 impl Handle {
     /// Whether a drag moves it up and down, rather than over a level.
     pub fn vertical(self) -> bool {
-        matches!(self, Handle::Top | Handle::Base | Handle::StartHeight | Handle::EndHeight)
+        matches!(self, Handle::Top | Handle::Base | Handle::StartHeight | Handle::EndHeight | Handle::Rise(_))
     }
 }
 
@@ -43,7 +52,7 @@ impl Handle {
 /// scope box's side. None for a handle that is a point.
 pub fn arrow(m: &Model, id: Id, h: Handle) -> Option<P3> {
     match (h, m.elements.get(id)?) {
-        (Handle::Top | Handle::StartHeight | Handle::EndHeight, _) => Some([0.0, 0.0, 1.0]),
+        (Handle::Top | Handle::StartHeight | Handle::EndHeight | Handle::Rise(_), _) => Some([0.0, 0.0, 1.0]),
         (Handle::Base, _) => Some([0.0, 0.0, -1.0]),
         (Handle::Face(k), Element::ScopeBox(b)) => {
             let n = b.outline.len();
@@ -51,8 +60,266 @@ pub fn arrow(m: &Model, id: Id, h: Handle) -> Option<P3> {
             let out = (q - a).unit().perp() * -1.0;
             Some([out.0, out.1, 0.0])
         }
+        (Handle::Face(k), e) => {
+            let ring = outline(m, e)?.0;
+            let out = (*ring.get((k + 1) % ring.len().max(1))? - *ring.get(k)?).unit().perp() * -1.0;
+            Some([out.0, out.1, 0.0])
+        }
         _ => None,
     }
+}
+
+/// The most corners an outline shows handles at: a shape traced from a drawing has too many to tell apart.
+const CORNERS: usize = 80;
+
+/// The outline of an element that is one, counter-clockwise, and the height it is taken hold of at: a slab's top, a mass's foot.
+fn outline(m: &Model, e: &Element) -> Option<(Vec<P2>, f64)> {
+    let (ring, z) = match e {
+        Element::Floor(f) => (f.boundary.clone(), m.elevation(f.level) + f.offset),
+        Element::Ceiling(f) => (f.boundary.clone(), m.elevation(f.level) + f.offset),
+        Element::Roof(r) if r.extrusion.is_none() => (r.boundary.clone(), m.elevation(r.level) + r.offset),
+        Element::Toposolid(t) => (t.boundary.clone(), m.elevation(t.level) + t.offset),
+        Element::Shaft(t) => (t.boundary.clone(), m.elevation(t.level) + t.base_offset),
+        Element::Mass(t) if t.top.is_none() => (t.boundary.clone(), m.elevation(t.level) + t.base_offset),
+        Element::Component(c) => {
+            let ring = match c.made.as_deref()? {
+                Made::Form { solid: Solid::Extrusion { ring, .. } | Solid::Blend { ring, .. }, .. }
+                | Made::Patch { side: crate::made::Side::Top, ring, .. } => ring,
+                _ => return None,
+            };
+            let place = Placement { at: c.at, angle: c.angle, mirrored: c.mirrored };
+            (ring.iter().map(|q| place.forward()(*q)).collect(), m.elevation(c.level) + c.offset)
+        }
+        _ => return None,
+    };
+    let mut ring = ring;
+    if crate::geom::area(&ring) < 0.0 {
+        ring.reverse();
+    }
+    (ring.len() >= 3).then_some((ring, z))
+}
+
+/// The path of an element drawn along one, in the model.
+fn path(m: &Model, e: &Element) -> Option<Vec<P3>> {
+    match e {
+        Element::Railing(r) if r.host.is_none() && r.hosts.is_empty() && r.path.len() > 1 => {
+            let z = m.elevation(r.level) + r.base_offset;
+            let n = if r.path.first() == r.path.last() { r.path.len() - 1 } else { r.path.len() };
+            Some(r.path.iter().take(n).map(|q| [q.0, q.1, z]).collect())
+        }
+        Element::Component(c) => {
+            let Made::Form { solid: Solid::Sweep { path, .. }, .. } = c.made.as_deref()? else { return None };
+            let place = Placement { at: c.at, angle: c.angle, mirrored: c.mirrored };
+            let z = m.elevation(c.level) + c.offset;
+            let of = |q: &P3| {
+                let p = place.forward()(P2(q[0], q[1]));
+                [p.0, p.1, z + q[2]]
+            };
+            Some(path.iter().map(of).collect())
+        }
+        _ => None,
+    }
+}
+
+/// How high element `e` reaches over the outline it is drawn on, where an arrow sets that; and what a drag of it up makes `modify`
+/// or `edit_made` change.
+fn tall(m: &Model, e: &Element) -> Option<f64> {
+    match e {
+        Element::Mass(t) if t.top_level.is_none() => Some(t.height),
+        Element::Shaft(t) if t.top_level.is_none() => Some(t.height),
+        Element::Component(c) => match c.made.as_deref()? {
+            Made::Form { solid: Solid::Extrusion { height, .. } | Solid::Blend { height, .. }, .. } => Some(*height),
+            _ => None,
+        },
+        _ => {
+            let _ = m;
+            None
+        }
+    }
+}
+
+/// How far a blend's top is moved over its foot, in the model's axes, with the middle of its foot.
+fn lean(e: &Element) -> Option<(P2, P2)> {
+    let Element::Component(c) = e else { return None };
+    let Made::Form { solid: Solid::Blend { ring, lean, .. }, .. } = c.made.as_deref()? else { return None };
+    let place = Placement { at: c.at, angle: c.angle, mirrored: c.mirrored };
+    let mid = crate::geom::centroid(ring);
+    let foot = place.forward()(mid);
+    Some((foot, place.forward()(mid + *lean) - foot))
+}
+
+/// The handles of what is drawn as an outline or along a path: a point at each corner, an arrow out of each side, one that raises it.
+fn drawn_handles(m: &Model, e: &Element) -> Vec<(Handle, P3)> {
+    if let Some(path) = path(m, e) {
+        let railing = matches!(e, Element::Railing(_));
+        if path.len() > CORNERS {
+            return Vec::new();
+        }
+        let up = |q: &P3| [q[0], q[1], q[2] + RISE];
+        let mut out: Vec<(Handle, P3)> = path.iter().enumerate().map(|(k, q)| (Handle::Vertex(k), *q)).collect();
+        if railing {
+            out.extend(path.first().map(|q| (Handle::Top, up(q))));
+        } else {
+            out.extend(path.iter().enumerate().map(|(k, q)| (Handle::Rise(k), up(q))));
+        }
+        return out;
+    }
+    if let Some((ring, z)) = outline(m, e) {
+        let n = ring.len();
+        let mut out = Vec::new();
+        if n <= CORNERS {
+            out.extend(ring.iter().enumerate().map(|(k, q)| (Handle::Vertex(k), [q.0, q.1, z])));
+            out.extend((0..n).filter(|k| ring[*k].dist(ring[(k + 1) % n]) > 300.0).map(|k| {
+                let q = (ring[k] + ring[(k + 1) % n]) * 0.5;
+                (Handle::Face(k), [q.0, q.1, z])
+            }));
+        }
+        let mid = crate::geom::centroid(&ring);
+        let patch = matches!(e, Element::Component(c) if matches!(c.made.as_deref(), Some(Made::Patch { .. })));
+        let top = tall(m, e);
+        let over = lean(e).map_or(P2(0.0, 0.0), |l| l.1);
+        if let Some(h) = top {
+            out.push((Handle::Top, [mid.0 + over.0, mid.1 + over.1, z + h + if lean(e).is_some() { RISE } else { 0.0 }]));
+            out.push((Handle::Base, [mid.0, mid.1, z]));
+        } else if !patch {
+            out.push((Handle::Top, [mid.0, mid.1, z]));
+        }
+        if let (Some((foot, by)), Some(h)) = (lean(e), top) {
+            out.push((Handle::Head, [foot.0 + by.0, foot.1 + by.1, z + h]));
+        }
+        return out;
+    }
+    match e {
+        // A component placed by itself: its place, and how high it stands.
+        Element::Component(c) if c.host.is_none() && c.panel.is_none() && c.adaptive.is_none() && free(c) => {
+            let z = m.elevation(c.level) + c.offset;
+            vec![(Handle::Place, [c.at.0, c.at.1, z]), (Handle::Top, [c.at.0, c.at.1, z + RISE])]
+        }
+        Element::Footing(k) => vec![(Handle::Place, [k.at.0, k.at.1, m.column_span(e).1])],
+        // Along its wall.
+        Element::Door(o) => m.opening_frame(o).map(|(q, _, z)| (Handle::Place, [q.0, q.1, z])).into_iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Whether a component stands where it was put, not where what it is made for has it.
+fn free(c: &crate::model::Component) -> bool {
+    c.made.as_deref().is_none_or(|made| matches!(made, Made::Text { .. } | Made::Form { .. }))
+}
+
+/// How far over a point the arrow that raises it stands.
+const RISE: f64 = 300.0;
+
+/// What a drag of one of [`drawn_handles`] is, as a command.
+fn drawn_command(m: &Model, id: Id, e: &Element, handle: Handle, to: P2, z: f64) -> Option<(&'static str, Value)> {
+    const EPS: f64 = 1e-6;
+    let here = drawn_handles(m, e).into_iter().find(|(h, _)| *h == handle)?.1;
+    let (by, up) = (to - P2(here[0], here[1]), z - here[2]);
+    if if handle.vertical() { up.abs() <= EPS } else { by.length() <= EPS } {
+        return None;
+    }
+    let made = matches!(e, Element::Component(c) if matches!(c.made.as_deref(), Some(Made::Form { .. } | Made::Patch { .. })));
+    match handle {
+        Handle::Vertex(k) if let Some(path) = path(m, e) => {
+            if made {
+                return Some(("form_edit", json!({"id": id, "vertex": k, "at": [to.0, to.1]})));
+            }
+            let Element::Railing(r) = e else { return None };
+            let mut all = r.path.clone();
+            *all.get_mut(k)? = crate::commands::micron(to);
+            // Round a closed one, its last point with its first.
+            if k == 0 && all.len() > path.len() {
+                *all.last_mut()? = crate::commands::micron(to);
+            }
+            Some(("modify", json!({"id": id, "path": all})))
+        }
+        Handle::Rise(k) => Some(("form_edit", json!({"id": id, "vertex": k, "z": path(m, e)?.get(k)?[2] + up}))),
+        Handle::Vertex(_) | Handle::Face(_) => {
+            let ring = moved_outline(m, e, handle, to)?;
+            Some(if made { ("form_edit", json!({"id": id, "ring": ring})) } else { ("modify", json!({"id": id, "boundary": as_stored(e, ring)})) })
+        }
+        Handle::Head => {
+            let (foot, was) = lean(e)?;
+            let Element::Component(c) = e else { return None };
+            let place = Placement { at: c.at, angle: c.angle, mirrored: c.mirrored };
+            let now = place.backward()(foot + was + by) - place.backward()(foot);
+            Some(("edit_made", json!({"ids": [id], "lean": [hundredth(now.0), hundredth(now.1)]})))
+        }
+        Handle::Top => {
+            let command = if made { "edit_made" } else { "modify" };
+            match (tall(m, e), e) {
+                (Some(h), _) if made => (h + up >= 1.0).then(|| (command, json!({"ids": [id], "height": hundredth(h + up)}))),
+                (Some(h), _) => (h + up >= 1.0).then(|| (command, json!({"id": id, "height": hundredth(h + up)}))),
+                (None, Element::Railing(r)) => Some(("modify", json!({"id": id, "base_offset": hundredth(r.base_offset + up)}))),
+                _ => Some(("move", json!({"ids": [id], "by": [0, 0, hundredth(up)]}))),
+            }
+        }
+        // Its foot, its top staying where it is.
+        Handle::Base => Some(("move", json!({"ids": [id], "by": [0, 0, hundredth(up)]}))),
+        Handle::Place => Some(("move", json!({"ids": [id], "by": [by.0, by.1]}))),
+        _ => None,
+    }
+}
+
+fn hundredth(v: f64) -> f64 {
+    crate::commands::hundredth(v)
+}
+
+/// `ring`, taken counter-clockwise, the way round element `e` keeps its own: what goes by its edges (a roof's slopes) stays with them.
+fn as_stored(e: &Element, mut ring: Vec<P2>) -> Vec<P2> {
+    let own = match e {
+        Element::Floor(f) => &f.boundary,
+        Element::Ceiling(f) => &f.boundary,
+        Element::Roof(f) => &f.boundary,
+        Element::Toposolid(f) => &f.boundary,
+        Element::Shaft(f) => &f.boundary,
+        Element::Mass(f) => &f.boundary,
+        _ => return ring,
+    };
+    if crate::geom::area(own) < 0.0 {
+        ring.reverse();
+    }
+    ring
+}
+
+/// The outline of `e` with a corner or a side of it dragged to `to`.
+fn moved_outline(m: &Model, e: &Element, handle: Handle, to: P2) -> Option<Vec<P2>> {
+    let (mut ring, _) = outline(m, e)?;
+    match handle {
+        Handle::Vertex(k) => *ring.get_mut(k)? = crate::commands::micron(to),
+        Handle::Face(k) => {
+            let (a, b) = (*ring.get(k)?, *ring.get((k + 1) % ring.len())?);
+            let out = (b - a).unit().perp() * -1.0;
+            ring = crate::scope_box::edge_moved(&ring, k, (to - a).dot(out))?;
+        }
+        _ => {}
+    }
+    Some(ring)
+}
+
+/// How `e` would stand, one of [`drawn_handles`] dragged.
+fn drawn_preview(m: &Model, e: &Element, handle: Handle, to: P2, z: f64) -> Vec<Vec<P3>> {
+    let Some(here) = drawn_handles(m, e).into_iter().find(|(h, _)| *h == handle).map(|h| h.1) else { return Vec::new() };
+    let (by, up) = if handle.vertical() { (P2(0.0, 0.0), z - here[2]) } else { (to - P2(here[0], here[1]), 0.0) };
+    if let Some(mut path) = path(m, e) {
+        match handle {
+            Handle::Vertex(k) => path.get_mut(k).into_iter().for_each(|q| (q[0], q[1]) = (to.0, to.1)),
+            Handle::Rise(k) => path.get_mut(k).into_iter().for_each(|q| q[2] += up),
+            _ => path.iter_mut().for_each(|q| q[2] += up),
+        }
+        // Each stretch by itself: a path isn't closed by what draws it.
+        return path.windows(2).map(<[P3]>::to_vec).collect();
+    }
+    if let (Some((_, foot)), Some(ring)) = (outline(m, e), moved_outline(m, e, handle, to)) {
+        let lift = |ring: &[P2], z: f64, by: P2| ring.iter().map(|q| [q.0 + by.0, q.1 + by.1, z]).collect::<Vec<P3>>();
+        let over = lean(e).map_or(P2(0.0, 0.0), |l| l.1) + if handle == Handle::Head { by } else { P2(0.0, 0.0) };
+        return match (tall(m, e), handle) {
+            (Some(h), Handle::Top) => vec![lift(&ring, foot, P2(0.0, 0.0)), lift(&ring, foot + h + up, over)],
+            (Some(h), _) => vec![lift(&ring, foot + up, P2(0.0, 0.0)), lift(&ring, foot + h + up, over)],
+            _ => vec![lift(&ring, foot + up, P2(0.0, 0.0))],
+        };
+    }
+    vec![vec![here, [here[0] + by.0, here[1] + by.1, here[2] + up]]]
 }
 
 /// The handles of element `id`, each where it stands. None for what has none, and for an attached top's or base's arrow.
@@ -62,7 +329,10 @@ pub fn of(m: &Model, id: Id) -> Vec<(Handle, P3)> {
         Some(e @ (Element::Column(c) | Element::StructuralColumn(c))) => column_handles(m, e, c),
         Some(Element::ScopeBox(b)) => box_handles(b),
         Some(e) if e.run().is_some() => run_handles(m, e),
-        _ => Vec::new(),
+        // What follows a room has its outline from the room.
+        Some(_) if m.finish_of(id).is_some() => Vec::new(),
+        Some(e) => drawn_handles(m, e),
+        None => Vec::new(),
     }
 }
 
@@ -227,7 +497,8 @@ pub fn command(m: &Model, id: Id, handle: Handle, to: P2, z: f64) -> Option<(&'s
             let by = (to - a).dot(P2(out[0], out[1]));
             (by.abs() > EPS).then(|| ("scope_box_edge", json!({"id": id, "edge": k, "to": [to.0, to.1]})))
         }
-        _ => None,
+        (Element::Wall(_) | Element::Column(_) | Element::StructuralColumn(_) | Element::ScopeBox(_), _) => None,
+        (e, _) => drawn_command(m, id, e, handle, to, z),
     }
 }
 
@@ -280,7 +551,8 @@ pub fn preview(m: &Model, id: Id, handle: Handle, to: P2, z: f64) -> Vec<Vec<P3>
             };
             [lo, hi].iter().map(|h| ring.iter().map(|q| [q.0, q.1, *h]).collect()).collect()
         }
-        _ => Vec::new(),
+        Some(e) => drawn_preview(m, e, handle, to, z),
+        None => Vec::new(),
     }
 }
 

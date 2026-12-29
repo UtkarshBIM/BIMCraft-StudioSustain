@@ -241,6 +241,8 @@ mod mesh_in_tests;
 pub mod model;
 #[cfg(test)]
 mod modelling_tests;
+#[cfg(test)]
+mod shaping_tests;
 pub mod monitor;
 pub mod morph;
 #[cfg(test)]

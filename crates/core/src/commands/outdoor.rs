@@ -29,7 +29,7 @@ pub(super) fn load(s: &mut Session, set: &str) -> Result<(Vec<String>, Vec<Strin
 }
 
 /// The points of `path`, and whether it closes: its last point on its first.
-fn path_of(c: &str, p: &Value) -> Result<(Vec<P2>, bool), String> {
+pub(super) fn path_of(c: &str, p: &Value) -> Result<(Vec<P2>, bool), String> {
     let mut pts = points(c, p, "points")?;
     pts.dedup_by(|a, b| a.dist(*b) < 1.0);
     let closed = pts.len() > 3 && matches!((pts.first(), pts.last()), (Some(a), Some(b)) if a.dist(*b) < 1.0);
@@ -184,7 +184,7 @@ pub(super) fn place_along(s: &mut Session, p: &Value) -> R {
 }
 
 /// The walls `ids` names; an error for what isn't one.
-fn walls_in(c: &str, m: &Model, p: &Value) -> Result<Vec<Id>, String> {
+pub(super) fn walls_in(c: &str, m: &Model, p: &Value) -> Result<Vec<Id>, String> {
     let ids = ids_param(c, m, p)?;
     match ids.iter().find(|id| m.wall(**id).is_none()) {
         Some(id) => Err(bad(c, format!("{id} isn't a wall"))),

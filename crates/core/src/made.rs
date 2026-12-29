@@ -17,6 +17,10 @@ use crate::ids::{Changed, Guid};
 use crate::model::{Component, Element, Id, MAX_COORD, Model};
 use crate::walls;
 
+pub mod forms;
+
+pub use forms::{Faces, Head, Side, Solid};
+
 type P3 = [f64; 3];
 type Tri = [P3; 3];
 
@@ -183,7 +187,97 @@ pub enum Made {
         #[serde(default)]
         material: String,
     },
+    /// A solid drawn in the project itself, Revit's Model In-Place, or, `void`, one that cuts `hosts`.
+    Form {
+        name: String,
+        solid: Solid,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        void: bool,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        hosts: Vec<Guid>,
+        /// What it is, for IFC: one of [`CLASSES`]; none, no class of its own.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        class: String,
+        #[serde(default)]
+        material: String,
+    },
+    /// The hole in wall `host` that wall `wall` stands in: Revit's Automatically Embed.
+    Embed {
+        host: Guid,
+        wall: Guid,
+    },
+    /// A curtain system on the faces of `hosts`: mullions as a glazed roof's, and glass between them.
+    Skin {
+        hosts: Vec<Guid>,
+        #[serde(default)]
+        faces: Faces,
+        across: f64,
+        up: f64,
+        width: f64,
+        depth: f64,
+        /// How thick its panes are, mm; 0, none.
+        glass: f64,
+        /// How far out from the faces its middle is, mm.
+        #[serde(default)]
+        out: f64,
+        #[serde(default)]
+        material: String,
+        #[serde(default)]
+        pane: String,
+    },
+    /// A region of a face of `host` with a finish of its own, `thickness` mm out from it: Revit's Split Face, and a sub-division of
+    /// the ground.
+    Patch {
+        name: String,
+        host: Guid,
+        side: Side,
+        ring: Vec<P2>,
+        thickness: f64,
+        #[serde(default)]
+        material: String,
+    },
+    /// What widens a column's head under a slab.
+    Capital {
+        column: Guid,
+        shape: Head,
+        width: f64,
+        depth: f64,
+        height: f64,
+        #[serde(default)]
+        material: String,
+    },
+    /// Plates across a beam: at its ends, `past` mm past its section, and, `spacing` mm apart at most, stiffeners within it.
+    Plates {
+        beam: Guid,
+        #[serde(default)]
+        ends: bool,
+        #[serde(default)]
+        spacing: f64,
+        thickness: f64,
+        #[serde(default)]
+        past: f64,
+        #[serde(default)]
+        material: String,
+    },
 }
+
+/// What a form drawn in the project may be, by the name a command takes, with its IFC class and predefined type.
+pub const CLASSES: [(&str, &str, &str); 14] = [
+    ("generic", "IFCBUILDINGELEMENTPROXY", "NOTDEFINED"),
+    ("wall", "IFCWALL", "NOTDEFINED"),
+    ("floor", "IFCSLAB", "FLOOR"),
+    ("roof", "IFCROOF", "NOTDEFINED"),
+    ("ceiling", "IFCCOVERING", "CEILING"),
+    ("column", "IFCCOLUMN", "COLUMN"),
+    ("beam", "IFCBEAM", "BEAM"),
+    ("footing", "IFCFOOTING", "NOTDEFINED"),
+    ("member", "IFCMEMBER", "NOTDEFINED"),
+    ("plate", "IFCPLATE", "NOTDEFINED"),
+    ("covering", "IFCCOVERING", "CLADDING"),
+    ("railing", "IFCRAILING", "NOTDEFINED"),
+    ("furniture", "IFCFURNISHINGELEMENT", "NOTDEFINED"),
+    ("pipe", "IFCPIPESEGMENT", "NOTDEFINED"),
+];
 
 /// A component as its [`Made`] says it is now.
 struct Built {
@@ -752,7 +846,7 @@ impl Bar {
 /// The mullions of roofs `hosts`: along the edges of each face, one where two faces meet and none where a face is only in pieces, and
 /// on a grid over it, `across` mm apart along its eaves from its middle and `up` mm apart up its slope from them.
 fn mullions(m: &Model, hosts: &[Guid], across: f64, up: f64, width: f64) -> Result<Vec<Bar>, String> {
-    let mut faces: Vec<(Vec<P3>, P3)> = Vec::new();
+    let mut faces: Vec<(Vec<Vec<P3>>, P3)> = Vec::new();
     for h in hosts {
         let Some(Element::Roof(r)) = m.elements.get(*h) else { continue };
         for (ring, thickness) in m.roof_slabs(r) {
@@ -760,12 +854,17 @@ fn mullions(m: &Model, hosts: &[Guid], across: f64, up: f64, width: f64) -> Resu
             // Its normal, by Newell's sum.
             let n = (0..ring.len()).fold([0.0; 3], |n, i| add(n, cross(sub(ring[i], ring[0]), sub(ring[(i + 1) % ring.len()], ring[0]))));
             let Some(n) = unit(n) else { continue };
-            faces.push((ring, if n[2] < 0.0 { mul(n, -1.0) } else { n }));
+            faces.push((vec![ring], if n[2] < 0.0 { mul(n, -1.0) } else { n }));
         }
     }
+    bars(&faces, across, up, width)
+}
+
+/// The mullions of `faces`, each the loops round it and the way out of it, as [`mullions`] lays them.
+fn bars(faces: &[(Vec<Vec<P3>>, P3)], across: f64, up: f64, width: f64) -> Result<Vec<Bar>, String> {
     let key = |p: P3| p.map(|v| (v / 2.0).round() as i64);
     let mut edges: BTreeMap<[[i64; 3]; 2], (P3, P3, Vec<P3>)> = BTreeMap::new();
-    for (ring, n) in &faces {
+    for (ring, n) in faces.iter().flat_map(|(rings, n)| rings.iter().map(move |r| (r, n))) {
         for i in 0..ring.len() {
             let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
             if len(sub(b, a)) < 10.0 {
@@ -784,7 +883,8 @@ fn mullions(m: &Model, hosts: &[Guid], across: f64, up: f64, width: f64) -> Resu
         let sum = ns.iter().fold([0.0; 3], |s, n| add(s, *n));
         out.push(Bar { a, b, out: unit(sum).unwrap_or(ns[0]) });
     }
-    for (i, (ring, n)) in faces.iter().enumerate() {
+    for (i, (rings, n)) in faces.iter().enumerate() {
+        let Some(ring) = rings.first() else { continue };
         // Level along the eaves; a flat one's along its longest edge.
         let longest = (0..ring.len())
             .map(|i| sub(ring[(i + 1) % ring.len()], ring[i]))
@@ -794,14 +894,16 @@ fn mullions(m: &Model, hosts: &[Guid], across: f64, up: f64, width: f64) -> Resu
         let Some(x) = level else { continue };
         let y = cross(*n, x);
         // The grid of the whole face, so that its pieces' run on.
-        let same = |o: &(Vec<P3>, P3)| dot(o.1, *n) > 1.0 - 1e-9 && dot(sub(o.0[0], ring[0]), *n).abs() < 2.0;
+        let same = |o: &(Vec<Vec<P3>>, P3)| {
+            dot(o.1, *n) > 1.0 - 1e-9 && o.0.first().and_then(|r| r.first()).is_some_and(|q| dot(sub(*q, ring[0]), *n).abs() < 2.0)
+        };
         let span = |w: P3| {
-            faces.iter().filter(|f| same(f)).flat_map(|f| f.0.iter()).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), q| {
+            faces.iter().filter(|f| same(f)).flat_map(|f| f.0.iter().flatten()).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), q| {
                 let v = dot(*q, w);
                 (lo.min(v), hi.max(v))
             })
         };
-        let flat: Vec<P2> = ring.iter().map(|q| P2(dot(*q, x), dot(*q, y))).collect();
+        let flat: Vec<Vec<P2>> = rings.iter().map(|r| r.iter().map(|q| P2(dot(*q, x), dot(*q, y))).collect()).collect();
         let depth = dot(ring[0], *n);
         let space = |q: P2| add(add(mul(x, q.0), mul(y, q.1)), mul(*n, depth));
         for (upright, step) in [(true, across), (false, up)] {
@@ -821,7 +923,9 @@ fn mullions(m: &Model, hosts: &[Guid], across: f64, up: f64, width: f64) -> Resu
                     continue;
                 }
                 // Where the line crosses the outline, in pairs.
-                let mut cuts: Vec<f64> = geom::ring_edges(&flat)
+                let mut cuts: Vec<f64> = flat
+                    .iter()
+                    .flat_map(|r| geom::ring_edges(r))
                     .filter_map(|(a, b)| {
                         let (p, q, s, t) = if upright { (a.0, b.0, a.1, b.1) } else { (a.1, b.1, a.0, b.0) };
                         ((p > v) != (q > v)).then_some(s + (t - s) * (v - p) / (q - p))
@@ -847,14 +951,27 @@ fn mullions(m: &Model, hosts: &[Guid], across: f64, up: f64, width: f64) -> Resu
 impl Made {
     /// Whether it cuts element `host` rather than standing on it: a reveal along it.
     pub fn cuts(&self, host: &Guid) -> bool {
-        matches!(self, Made::Sweep { cut: true, hosts, .. } if hosts.contains(host))
+        match self {
+            Made::Sweep { cut: true, hosts, .. } | Made::Form { void: true, hosts, .. } => hosts.contains(host),
+            Made::Embed { host: h, .. } => h == host,
+            _ => false,
+        }
+    }
+
+    /// Whether it is a void: nothing of its own, only what it takes out of what it cuts.
+    pub fn void(&self) -> bool {
+        matches!(self, Made::Sweep { cut: true, .. } | Made::Form { void: true, .. } | Made::Embed { .. })
     }
 
     /// The elements it is made for, which it goes with.
     pub fn hosts(&self) -> Vec<Guid> {
         match self {
-            Made::Sweep { hosts, .. } | Made::Mullions { hosts, .. } => hosts.clone(),
+            Made::Sweep { hosts, .. } | Made::Mullions { hosts, .. } | Made::Form { hosts, .. } | Made::Skin { hosts, .. } => hosts.clone(),
             Made::Hanger { run, .. } | Made::Cap { run, .. } => vec![*run],
+            Made::Embed { host, wall } => vec![*host, *wall],
+            Made::Patch { host, .. } => vec![*host],
+            Made::Capital { column, .. } => vec![*column],
+            Made::Plates { beam, .. } => vec![*beam],
             Made::Flex { ends, .. } => ends.iter().flatten().map(|j| j.element).collect(),
             Made::Text { .. } => Vec::new(),
         }
@@ -864,12 +981,16 @@ impl Made {
     pub fn on_copies(&self, to: &dyn Fn(Guid) -> Option<Guid>) -> Option<Made> {
         let mut out = self.clone();
         match &mut out {
-            Made::Sweep { hosts, .. } | Made::Mullions { hosts, .. } => {
+            Made::Sweep { hosts, .. } | Made::Mullions { hosts, .. } | Made::Form { hosts, .. } | Made::Skin { hosts, .. } => {
                 for h in hosts {
                     *h = to(*h)?;
                 }
             }
             Made::Hanger { run, .. } | Made::Cap { run, .. } => *run = to(*run)?,
+            Made::Embed { host, wall } => (*host, *wall) = (to(*host)?, to(*wall)?),
+            Made::Patch { host, .. } => *host = to(*host)?,
+            Made::Capital { column, .. } => *column = to(*column)?,
+            Made::Plates { beam, .. } => *beam = to(*beam)?,
             Made::Flex { ends, .. } => {
                 for e in ends {
                     *e = e.and_then(|j| to(j.element).map(|element| Joint { element, ..j }));
@@ -884,6 +1005,10 @@ impl Made {
     /// further along, and anything else keeps its shape, made for nothing.
     pub fn copied_alone(&self, m: &Model, c: &Component) -> Option<Made> {
         let mut out = self.clone();
+        // A void cuts the same hosts where it now is, and a region of a slab or the ground lies on the same one.
+        if matches!(out, Made::Form { .. } | Made::Patch { side: Side::Top, .. }) {
+            return Some(out);
+        }
         let Made::Hanger { run, at, .. } = &mut out else { return None };
         let g = m.elements.get(*run).and_then(|e| m.run_geom(e))?;
         let d = unit(sub(g.b, g.a))?;
@@ -899,8 +1024,13 @@ impl Made {
             | Made::Mullions { material, .. }
             | Made::Hanger { material, .. }
             | Made::Flex { material, .. }
+            | Made::Form { material, .. }
+            | Made::Skin { material, .. }
+            | Made::Patch { material, .. }
+            | Made::Capital { material, .. }
+            | Made::Plates { material, .. }
             | Made::Text { material, .. } => Some(material),
-            Made::Cap { .. } => None,
+            Made::Cap { .. } | Made::Embed { .. } => None,
         }
     }
 
@@ -919,6 +1049,12 @@ impl Made {
                 }
             }
             Made::Text { .. } => "Model Text",
+            Made::Form { name, .. } | Made::Patch { name, .. } => name,
+            Made::Embed { .. } => "Embedded Wall Opening",
+            Made::Skin { .. } => "Curtain System",
+            Made::Capital { shape: Head::Drop, .. } => "Drop Panel",
+            Made::Capital { .. } => "Column Capital",
+            Made::Plates { .. } => "Beam Plates",
         }
     }
 
@@ -979,6 +1115,68 @@ impl Made {
                 }
                 size("a model text's `size`", *s, 5.0, 10_000.0)?;
                 size("a model text's `depth`", *depth, 1.0, 5000.0)
+            }
+            Made::Form { name, solid, hosts, class, .. } => {
+                if name.trim().is_empty() || name.len() > 100 {
+                    return Err("a form's `name` is 1 to 100 characters".into());
+                }
+                if hosts.len() > 1000 {
+                    return Err("a void cuts at most 1000 elements".into());
+                }
+                if !class.is_empty() && !CLASSES.iter().any(|(c, ..)| c == class) {
+                    let names: Vec<&str> = CLASSES.iter().map(|(c, ..)| *c).collect();
+                    return Err(format!("a form's `class` is one of {}, not `{class}`", names.join(", ")));
+                }
+                solid.check()
+            }
+            Made::Embed { host, wall } => {
+                if host == wall {
+                    return Err("a wall doesn't stand in itself".into());
+                }
+                Ok(())
+            }
+            Made::Skin { hosts, across, up, width, depth, glass, out, .. } => {
+                if hosts.is_empty() || hosts.len() > 1000 {
+                    return Err("a curtain system stands on 1 to 1000 elements".into());
+                }
+                for (what, v) in [("across", *across), ("up", *up)] {
+                    if v != 0.0 {
+                        size(&format!("a curtain system's `{what}`"), v, 100.0, 100_000.0)?;
+                    }
+                }
+                size("a mullion's `width`", *width, 5.0, 1000.0)?;
+                size("a mullion's `depth`", *depth, 5.0, 2000.0)?;
+                size("a pane's `glass`", *glass, 0.0, 500.0)?;
+                size("a curtain system's `out`", *out, -5000.0, 5000.0)
+            }
+            Made::Patch { name, ring, thickness, .. } => {
+                if name.trim().is_empty() || name.len() > 100 {
+                    return Err("a region's `name` is 1 to 100 characters".into());
+                }
+                if !(3..=MAX_PROFILE * 5).contains(&ring.len())
+                    || ring.iter().any(|q| !q.is_finite() || q.0.abs() > MAX_COORD || q.1.abs() > MAX_COORD)
+                {
+                    return Err(format!("a region is 3 to {} points", MAX_PROFILE * 5));
+                }
+                if geom::area(ring).abs() < 1.0 {
+                    return Err("a region goes round no area".into());
+                }
+                size("a region's `thickness`", *thickness, 0.5, 5000.0)
+            }
+            Made::Capital { width, depth, height, .. } => {
+                size("a capital's `width`", *width, 10.0, 20_000.0)?;
+                size("a capital's `depth`", *depth, 10.0, 20_000.0)?;
+                size("a capital's `height`", *height, 10.0, 10_000.0)
+            }
+            Made::Plates { ends, spacing, thickness, past, .. } => {
+                if !ends && *spacing <= 0.0 {
+                    return Err("a beam's plates are at its `ends`, or `spacing` mm apart along it, or both".into());
+                }
+                if *spacing != 0.0 {
+                    size("stiffeners' `spacing`", *spacing, 50.0, 100_000.0)?;
+                }
+                size("a plate's `thickness`", *thickness, 1.0, 500.0)?;
+                size("how far a plate goes `past` the beam", *past, 0.0, 1000.0)
             }
         }
     }
@@ -1163,6 +1361,142 @@ impl Made {
                 let family = family("generic", None, ("IFCBUILDINGELEMENTPROXY", "NOTDEFINED"), tris, material, &[("Depth", *depth)])?;
                 Ok(Built { name: None, family, at: here, angle: c.angle, tilt: c.tilt })
             }
+            Made::Form { solid, void, class, material, .. } => {
+                let ifc = CLASSES.iter().find(|(k, ..)| k == class).or(CLASSES.first()).map_or(("", ""), |(_, c, p)| (*c, *p));
+                let tris = solid.tris()?;
+                let volume = Solid::volume(&tris);
+                let mut family = family("generic", None, ifc, tris, material, &[])?;
+                family.parameters.extend(numbers(&[("Volume m3", volume)]));
+                if *void {
+                    family.forms.iter_mut().for_each(|f| f.void = true);
+                } else {
+                    in_plan(&mut family, &solid.plan());
+                }
+                Ok(Built { name: None, family, at: here, angle: c.angle, tilt: c.tilt })
+            }
+            Made::Embed { host, wall } => {
+                let (h, w) = (m.elements.id(*host), m.elements.id(*wall));
+                let (h, w) = h.zip(w).ok_or("the wall it stands in is gone")?;
+                let tris = forms::embedded(m, h, w)?;
+                let o = tris.first().map(|t| t[0]).ok_or("it has no shape")?;
+                let tris = tris.into_iter().map(|t| t.map(|p| sub(p, o))).collect();
+                let mut family = family("generic", None, ("IFCBUILDINGELEMENTPROXY", "NOTDEFINED"), tris, "", &[])?;
+                family.forms.iter_mut().for_each(|f| f.void = true);
+                Ok(Built { name: None, family, at: o, angle: 0.0, tilt: None })
+            }
+            Made::Skin { hosts, faces, across, up, width, depth, glass, out, material, pane } => {
+                let mut found = Vec::new();
+                for h in hosts {
+                    let id = m.elements.id(*h).ok_or("what it stands on is gone")?;
+                    found.extend(forms::faces(m, id, *faces)?);
+                }
+                let lift = |f: &forms::Face| f.loops.iter().map(|r| r.iter().map(|p| add(*p, mul(f.out, *out))).collect()).collect();
+                let lifted: Vec<(Vec<Vec<P3>>, P3)> = found.iter().map(|f| (lift(f), f.out)).collect();
+                let bars = bars(&lifted, *across, *up, *width)?;
+                let o = bars.first().map(|b| b.a).ok_or("there is no face there for a curtain system")?;
+                let length = bars.iter().map(|b| len(sub(b.b, b.a))).sum::<f64>();
+                let area: f64 = found.iter().flat_map(|f| &f.tris).map(|t| len(cross(sub(t[1], t[0]), sub(t[2], t[0]))) / 2e6).sum();
+                let tris = bars.iter().flat_map(|b| b.solid(o, *width, *depth)).collect();
+                let mut made = family("generic", None, ("IFCCURTAINWALL", "NOTDEFINED"), tris, material, &[("Length", length)])?;
+                if *glass > 0.0 {
+                    let panes = family("generic", None, ("IFCPLATE", "CURTAIN_PANEL"), forms::panes(&found, *glass, *out, o), pane, &[])?;
+                    made.forms.extend(panes.forms);
+                }
+                made.parameters.extend(numbers(&[("Area m2", area)]));
+                Ok(Built { name: None, family: made, at: o, angle: 0.0, tilt: None })
+            }
+            Made::Patch { host, side, ring, thickness, material, .. } => {
+                let id = m.elements.id(*host).ok_or("the face it is on is gone")?;
+                let ground = matches!(m.elements.get(id), Some(Element::Toposolid(_)));
+                let place = crate::groups::Placement { at: c.at, angle: c.angle, mirrored: c.mirrored };
+                let on: Vec<P2> = if *side == Side::Top { ring.iter().map(|q| place.forward()(*q)).collect() } else { ring.clone() };
+                let tris = forms::patch(m, id, *side, &on, *thickness)?;
+                let area: f64 = geom::area(ring).abs() / 1e6;
+                let ifc = if ground { ("IFCSLAB", "PAVING") } else { ("IFCCOVERING", if *side == Side::Top { "FLOORING" } else { "CLADDING" }) };
+                let (o, tris): (P3, Vec<Tri>) = if *side == Side::Top {
+                    let z = tris.iter().flatten().map(|p| p[2]).fold(f64::INFINITY, f64::min);
+                    let own = |p: P3| {
+                        let q = place.backward()(P2(p[0], p[1]));
+                        [q.0, q.1, p[2] - z]
+                    };
+                    let turn = |t: Tri| if c.mirrored { [t[0], t[2], t[1]] } else { t };
+                    ([c.at.0, c.at.1, z], tris.into_iter().map(|t| turn(t.map(own))).collect())
+                } else {
+                    let o = tris.first().map(|t| t[0]).ok_or("it has no shape")?;
+                    (o, tris.into_iter().map(|t| t.map(|p| sub(p, o))).collect())
+                };
+                let mut family = family("generic", None, ifc, tris, material, &[])?;
+                family.parameters.extend(numbers(&[("Area m2", area)]));
+                in_plan(&mut family, if *side == Side::Top { std::slice::from_ref(ring) } else { &[] });
+                Ok(Built { name: None, family, at: o, angle: if *side == Side::Top { c.angle } else { 0.0 }, tilt: None })
+            }
+            Made::Capital { column, shape, width, depth, height, material } => {
+                let e = m.elements.get(*column).ok_or("the column it is on is gone")?;
+                let k = e.column().ok_or("what it is on isn't a column")?;
+                let (lo, hi) = m.column_span(e);
+                if hi - lo < *height {
+                    return Err("the column is shorter than its capital".into());
+                }
+                let t = m.column_type(e).ok_or("the column it is on has no type")?;
+                let (w, d) = (t.width / 2.0, if t.round { t.width } else { t.depth } / 2.0);
+                let section = [P2(-w, -d), P2(w, -d), P2(w, d), P2(-w, d)];
+                let round = t.round && t.profile.is_none();
+                let tris = forms::head(*shape, &section, round, [*width, *depth, *height]);
+                let sizes = [("Width", *width), ("Depth", *depth), ("Height", *height)];
+                let ifc = if *shape == Head::Drop { ("IFCSLAB", "NOTDEFINED") } else { ("IFCCOLUMN", "NOTDEFINED") };
+                let family = family("generic", None, ifc, tris, material, &sizes)?;
+                Ok(Built { name: None, family, at: [k.at.0, k.at.1, hi], angle: k.angle, tilt: None })
+            }
+            Made::Plates { beam, ends, spacing, thickness, past, material } => {
+                let g = m.elements.get(*beam).and_then(|e| m.run_geom(e)).ok_or("the beam it is on is gone")?;
+                let (l, x) = (g.length(), unit(sub(g.b, g.a)).ok_or("the beam it is on has no length")?);
+                if l < thickness * 2.0 + 10.0 {
+                    return Err("the beam is too short for plates".into());
+                }
+                let (w, h) = (g.width / 2.0, if g.round { g.width } else { g.depth } / 2.0);
+                let plate = |at: f64, by: f64| block([at, -w - by, -h - by], [at + thickness, w + by, h + by]);
+                let mut tris = Vec::new();
+                if *ends {
+                    tris.extend(plate(0.0, *past));
+                    tris.extend(plate(l - thickness, *past));
+                }
+                if *spacing > 0.0 {
+                    let n = ((l / spacing - 1e-6).ceil() as usize).clamp(1, 2000);
+                    tris.extend((1..n).flat_map(|i| plate(l * i as f64 / n as f64 - thickness / 2.0, 0.0)));
+                }
+                let family = family("generic", None, ("IFCPLATE", "NOTDEFINED"), tris, material, &[("Thickness", *thickness)])?;
+                let z = unit(cross(x, g.across())).unwrap_or([0.0, 0.0, 1.0]);
+                let z = if z[2] < 0.0 { mul(z, -1.0) } else { z };
+                let level = x[2].abs() < 1e-9 && (z[2] - 1.0).abs() < 1e-9;
+                let (angle, tilt) = if level { (x[1].atan2(x[0]).to_degrees(), None) } else { (0.0, Some([x, z])) };
+                Ok(Built { name: None, family, at: g.a, angle, tilt })
+            }
+        }
+    }
+}
+
+/// Parameters that hold numbers, not lengths, for a schedule to list.
+fn numbers(of: &[(&str, f64)]) -> Vec<crate::family::Parameter> {
+    let v: Vec<Value> = of.iter().map(|(n, v)| json!({"name": n, "value": (v * 1000.0).round() / 1000.0 + 0.0, "kind": "number"})).collect();
+    serde_json::from_value(json!(v)).unwrap_or_default()
+}
+
+/// What a family of a mesh draws in a plan: `loops`, not the hull round it; nothing where it stands on a face.
+fn in_plan(family: &mut Family, loops: &[Vec<P2>]) {
+    let r = |v: f64| (v * 100.0).round() / 100.0 + 0.0;
+    let symbols: Vec<Value> = loops
+        .iter()
+        .filter(|l| l.len() > 2)
+        .take(crate::family::MAX_SYMBOLS)
+        .map(|l| {
+            let line: Vec<Value> = l.iter().chain(l.first()).map(|q| json!([r(q.0), r(q.1)])).collect();
+            json!({"line": line, "visibility": {"coarse": true}})
+        })
+        .collect();
+    if let Ok(symbols) = serde_json::from_value(json!(symbols)) {
+        family.symbols = symbols;
+        for f in &mut family.forms {
+            f.visibility = Some(crate::family::Visibility { plan: false, ..Default::default() });
         }
     }
 }
@@ -1320,8 +1654,12 @@ fn settle(s: &mut Session, id: Option<Id>, mut c: Component) -> Result<Component
         m.families.insert(name.clone(), b.family);
         m.adopt_materials();
     }
-    let hosted = !matches!(*made, Made::Text { .. } | Made::Flex { .. });
+    let hosted = !matches!(*made, Made::Text { .. } | Made::Flex { .. } | Made::Form { .. } | Made::Patch { side: Side::Top, .. });
     c.family = name;
+    if matches!(*made, Made::Patch { side: Side::Top, .. }) {
+        c.offset = hundredth(b.at[2] - s.model.elevation(c.level));
+        c.tilt = None;
+    }
     if hosted {
         c.at = geom::micron(P2(b.at[0], b.at[1]));
         c.offset = hundredth(b.at[2] - s.model.elevation(c.level));
@@ -1345,7 +1683,97 @@ fn moved(m: &Model, old: &Component, c: &mut Component) {
                 *at = hundredth((*at + by.0 * d[0] + by.1 * d[1]).clamp(0.0, g.length()));
             }
         }
+        // A region of a wall's face slides over it.
+        Made::Patch { host, side: Side::Exterior | Side::Interior, ring, .. } => {
+            if let Some(w) = m.elements.id(*host).and_then(|id| m.wall(id)) {
+                let along = by.dot((w.end - w.start).unit());
+                ring.iter_mut().for_each(|q| *q = geom::micron(*q + P2(along, dz)));
+            }
+        }
         _ => {}
+    }
+}
+
+/// Each wall that stands in another goes with it where the command moved the other alone.
+fn follow_hosts(s: &mut Session, before: &Arc<Model>) {
+    let mut moves = Vec::new();
+    for e in s.model.elements.values() {
+        let Element::Component(c) = e else { continue };
+        let Some(Made::Embed { host, wall }) = c.made.as_deref() else { continue };
+        let ends = |m: &Model, g: &Guid| m.elements.id(*g).and_then(|id| m.wall(id)).map(|w| (w.start, w.end, w.level, w.base_offset));
+        let (Some(h0), Some(h1)) = (ends(before, host), ends(&s.model, host)) else { continue };
+        let (Some(w0), Some(w1)) = (ends(before, wall), ends(&s.model, wall)) else { continue };
+        if h0 == h1 || w0 != w1 {
+            continue;
+        }
+        // Along and beside the host as it stood, from its start: a host made longer leaves it where it is.
+        let (u, v) = ((h0.1 - h0.0).unit(), (h1.1 - h1.0).unit());
+        let still = |p: P2| geom::dist_to_segment(p, h1.0, h1.1) < NEAR;
+        if still(w0.0) && still(w0.1) && h0.3 == h1.3 && h0.2 == h1.2 {
+            continue;
+        }
+        let place = |p: P2| {
+            let d = p - h0.0;
+            geom::micron(h1.0 + v * d.dot(u) + v.perp() * d.dot(u.perp()))
+        };
+        let up = if h0.2 == h1.2 { h1.3 - h0.3 } else { 0.0 };
+        moves.push((*wall, place(w0.0), place(w0.1), if w0.2 == h0.2 { h1.2 } else { w0.2 }, w0.3 + up));
+    }
+    for (g, start, end, level, base) in moves {
+        let Some(id) = s.model.elements.id(g) else { continue };
+        if let Some(Element::Wall(w)) = s.model_mut().elements.get_mut(id) {
+            (w.start, w.end, w.level, w.base_offset) = (start, end, level, base);
+        }
+    }
+}
+
+/// Each void that opens one element alone (a niche, an opening in a beam) goes with it where the command moved that alone.
+fn follow_opened(s: &mut Session, before: &Arc<Model>) {
+    // Two points and a height that move as the element does.
+    let frame = |m: &Model, g: Guid| -> Option<(P2, P2, f64)> {
+        let id = m.elements.id(g)?;
+        match m.elements.get(id)? {
+            Element::Wall(w) => Some((w.start, w.end, m.own_base(w))),
+            e @ (Element::Column(k) | Element::StructuralColumn(k) | Element::Footing(k)) => {
+                let (sin, cos) = k.angle.to_radians().sin_cos();
+                Some((k.at, k.at + P2(cos, sin) * 1000.0, m.column_span(e).0))
+            }
+            Element::Floor(f) => Some((*f.boundary.first()?, *f.boundary.get(1)?, m.elevation(f.level) + f.offset)),
+            Element::Ceiling(f) => Some((*f.boundary.first()?, *f.boundary.get(1)?, m.elevation(f.level) + f.offset)),
+            e => m.run_geom(e).map(|g| (P2(g.a[0], g.a[1]), P2(g.b[0], g.b[1]), g.a[2])),
+        }
+    };
+    let mut moves = Vec::new();
+    for (id, e) in &s.model.elements {
+        let Element::Component(c) = e else { continue };
+        let Some(Made::Form { void: true, hosts, .. }) = c.made.as_deref() else { continue };
+        let ([host], Some(Element::Component(was))) = (hosts.as_slice(), before.elements.get(*id)) else { continue };
+        if (was.at, was.offset, was.angle, was.level) != (c.at, c.offset, c.angle, c.level) {
+            continue;
+        }
+        let (Some(h0), Some(h1)) = (frame(before, *host), frame(&s.model, *host)) else { continue };
+        if h0 == h1 {
+            continue;
+        }
+        let ((d0, d1), dz) = ((h0.1 - h0.0, h1.1 - h1.0), h1.2 - h0.2);
+        let turn = d0.cross(d1).atan2(d0.dot(d1));
+        let turn = if turn.is_finite() && turn.abs() > 1e-6 { turn } else { 0.0 };
+        // Made longer or shorter along its own line, it leaves what is in it where that is.
+        let slid = geom::dist_to_segment(h0.0, h1.0, h1.1) < NEAR || geom::dist_to_segment(h1.0, h0.0, h0.1) < NEAR;
+        let (from, to) = match (turn == 0.0 && slid && (d0.length() - d1.length()).abs() > NEAR, h0.1 == h1.1) {
+            (true, _) => (P2(0.0, 0.0), P2(0.0, 0.0)),
+            (false, true) => (h0.1, h1.1),
+            _ => (h0.0, h1.0),
+        };
+        let d = c.at - from;
+        let (sin, cos) = turn.sin_cos();
+        let at = geom::micron(to + P2(d.0 * cos - d.1 * sin, d.0 * sin + d.1 * cos));
+        moves.push((*id, at, c.angle + turn.to_degrees(), hundredth(c.offset + dz)));
+    }
+    for (id, at, angle, offset) in moves {
+        if let Some(Element::Component(c)) = s.model_mut().elements.get_mut(id) {
+            (c.at, c.angle, c.offset) = (at, angle, offset);
+        }
     }
 }
 
@@ -1378,6 +1806,9 @@ pub(crate) fn keep(s: &mut Session, before: &Arc<Model>) -> Result<(), String> {
         let theirs = match **made {
             Made::Sweep { along: Along::Exterior | Along::Interior, .. } => walls,
             Made::Hanger { .. } => slabs,
+            // What lies on a face changes with what cuts the face, and a capital with the slab its column goes up to.
+            Made::Patch { .. } | Made::Skin { .. } => walls,
+            Made::Capital { .. } => slabs,
             _ => false,
         };
         if levels || theirs || changed.as_ref().is_none_or(|ids| ids.contains(id)) || made.hosts().into_iter().any(touched) {
@@ -1386,6 +1817,8 @@ pub(crate) fn keep(s: &mut Session, before: &Arc<Model>) -> Result<(), String> {
         }
     }
     again.sort_by_key(|(k, id, _)| (*k, *id));
+    follow_hosts(s, before);
+    follow_opened(s, before);
     let mut gone = Vec::new();
     for (_, id, now) in again {
         let mut c = now.clone();
@@ -1400,9 +1833,13 @@ pub(crate) fn keep(s: &mut Session, before: &Arc<Model>) -> Result<(), String> {
         let missing = hosts.iter().filter(|g| s.model.elements.get(**g).is_none()).count();
         match c.made.as_deref_mut() {
             // Along what is left of its walls, or free at the end it lost.
-            Some(Made::Sweep { hosts, .. } | Made::Mullions { hosts, .. }) if missing > 0 && missing < hosts.len() => {
+            Some(Made::Sweep { hosts, .. } | Made::Mullions { hosts, .. } | Made::Skin { hosts, .. })
+                if missing > 0 && missing < hosts.len() =>
+            {
                 hosts.retain(|g| s.model.elements.get(*g).is_some())
             }
+            // A form is what it was drawn, whatever it cut is gone.
+            Some(Made::Form { hosts, .. }) => hosts.retain(|g| s.model.elements.get(*g).is_some()),
             Some(Made::Flex { ends, .. }) => ends.iter_mut().for_each(|e| *e = e.filter(|j| s.model.elements.get(j.element).is_some())),
             _ if missing > 0 => {
                 gone.push(id);

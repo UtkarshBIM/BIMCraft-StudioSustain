@@ -45,11 +45,96 @@ pub struct CurtainPanelType {
     pub offset: f64,
 }
 
-/// A mullion's section. Only a rectangle for now; a drawn profile will be another kind.
+/// A mullion's section: a rectangle, or another filling that box.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum MullionProfile {
     Rectangular { width: f64, depth: f64 },
+    Shaped { width: f64, depth: f64, section: Section },
+}
+
+/// What a shaped mullion's section is, as wide and deep as its type says: its wide side, or its cap, toward the exterior.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Section {
+    /// A circle, or an ellipse where its width isn't its depth.
+    Round,
+    /// Square inside, half round outside.
+    Bullnose,
+    /// A cap outside and a web behind it.
+    Tee,
+    /// Two caps and a web between them.
+    I,
+    /// Narrower outside than inside.
+    Trapezoid,
+    /// Drawn, [along, out], stretched to the type's width and depth.
+    Drawn(Vec<P2>),
+}
+
+/// The sections `type` takes by name.
+pub const SECTIONS: [&str; 6] = ["rectangle", "round", "bullnose", "tee", "i", "trapezoid"];
+
+impl Section {
+    /// Its outline about its middle, counter-clockwise, `w` along by `d` out.
+    pub fn ring(&self, w: f64, d: f64) -> Vec<[f64; 2]> {
+        let (x, y) = (w / 2.0, d / 2.0);
+        let arc = |from: f64, to: f64, n: u32, ry: f64, up: f64| -> Vec<[f64; 2]> {
+            (0..n).map(|i| (from + (to - from) * f64::from(i) / f64::from(n)).to_radians()).map(|a| [x * a.cos(), up + ry * a.sin()]).collect()
+        };
+        match self {
+            Section::Round => arc(0.0, 360.0, 24, y, 0.0),
+            Section::Bullnose => {
+                let r = x.min(d * 0.9);
+                let mut out = vec![[-x, -y], [x, -y]];
+                out.extend(arc(0.0, 180.0, 12, r, y - r));
+                out.push([-x, y - r]);
+                out
+            }
+            Section::Tee => {
+                let (t, web) = (d * 0.2, w * 0.15);
+                vec![[-web, -y], [web, -y], [web, y - t], [x, y - t], [x, y], [-x, y], [-x, y - t], [-web, y - t]]
+            }
+            Section::I => {
+                let (t, web) = (d * 0.12, w * 0.1);
+                vec![
+                    [-x, -y],
+                    [x, -y],
+                    [x, t - y],
+                    [web, t - y],
+                    [web, y - t],
+                    [x, y - t],
+                    [x, y],
+                    [-x, y],
+                    [-x, y - t],
+                    [-web, y - t],
+                    [-web, t - y],
+                    [-x, t - y],
+                ]
+            }
+            Section::Trapezoid => vec![[-x, -y], [x, -y], [x * 0.5, y], [-x * 0.5, y]],
+            Section::Drawn(ring) => {
+                let span = |f: fn(&P2) -> f64| {
+                    ring.iter().map(f).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)))
+                };
+                let ((x0, x1), (y0, y1)) = (span(|q| q.0), span(|q| q.1));
+                let fit = |v: f64, lo: f64, hi: f64, to: f64| ((v - lo) / (hi - lo).max(1e-9) - 0.5) * to;
+                let mut out: Vec<[f64; 2]> = ring.iter().map(|q| [fit(q.0, x0, x1, w), fit(q.1, y0, y1, d)]).collect();
+                if geom::area(ring) < 0.0 {
+                    out.reverse();
+                }
+                out
+            }
+        }
+    }
+
+    fn check(&self) -> Result<(), String> {
+        let Section::Drawn(ring) = self else { return Ok(()) };
+        let sound = (3..=100).contains(&ring.len())
+            && ring.iter().all(|q| q.is_finite() && q.0.abs() <= MAX_SIZE && q.1.abs() <= MAX_SIZE)
+            && geom::area(ring).abs() >= 1.0
+            && !crate::made::forms::crosses(ring);
+        if sound { Ok(()) } else { Err("a drawn section is 3 to 100 points round an area, no side crossing another".into()) }
+    }
 }
 
 /// A type of a mullion family: its section, centred `offset_x` mm from its grid line along the wall's face and `offset_y` mm
@@ -81,14 +166,22 @@ impl MullionType {
     /// How wide it is along the wall's face.
     pub fn width(&self) -> f64 {
         match self.profile {
-            MullionProfile::Rectangular { width, .. } => width,
+            MullionProfile::Rectangular { width, .. } | MullionProfile::Shaped { width, .. } => width,
         }
     }
 
     /// How deep it is across the wall.
     pub fn depth(&self) -> f64 {
         match self.profile {
-            MullionProfile::Rectangular { depth, .. } => depth,
+            MullionProfile::Rectangular { depth, .. } | MullionProfile::Shaped { depth, .. } => depth,
+        }
+    }
+
+    /// The section it has in place of a rectangle.
+    pub fn section(&self) -> Option<&Section> {
+        match &self.profile {
+            MullionProfile::Rectangular { .. } => None,
+            MullionProfile::Shaped { section, .. } => Some(section),
         }
     }
 }
@@ -176,6 +269,7 @@ pub(crate) fn check(m: &Model) -> Result<(), String> {
         let who = format!("mullion type `{n}`");
         size(&who, "width", t.width())?;
         size(&who, "depth", t.depth())?;
+        t.section().map_or(Ok(()), Section::check).map_err(|e| format!("{who}: {e}"))?;
         offset(&who, "offset_x", t.offset_x)?;
         offset(&who, "offset_y", t.offset_y)?;
         material(&who, &t.material)?;
@@ -190,6 +284,7 @@ pub(crate) fn check(m: &Model) -> Result<(), String> {
         let who = format!("corner mullion type `{n}`");
         size(&who, "width", t.width())?;
         size(&who, "depth", t.depth())?;
+        t.section().map_or(Ok(()), Section::check).map_err(|e| format!("{who}: {e}"))?;
         offset(&who, "offset_x", t.offset_x)?;
         offset(&who, "offset_y", t.offset_y)?;
         material(&who, &t.material)?;
@@ -604,12 +699,39 @@ pub struct Shape {
     pub plan: Option<Quad>,
     /// Whether its type is of the Corner Mullion family.
     pub corner: bool,
+    /// A mullion's section where it isn't a rectangle, counter-clockwise, as (across its run on the face, out) from its centre.
+    pub section: Option<Vec<[f64; 2]>>,
+    /// Whether that section runs up the face, not along it.
+    pub upright: bool,
 }
 
 /// Four corners on a wall's face.
 pub type Quad = [[f64; 2]; 4];
 
 impl Shape {
+    /// A bar's triangles, its section run along it.
+    fn shaped(&self) -> Vec<[[f64; 3]; 3]> {
+        let Some(ring) = &self.section else { return Vec::new() };
+        let half = if self.upright { self.size[1] } else { self.size[0] } / 2.0;
+        // Up the face, its section lies as (along, out); along it, as (up, out), which turns it over.
+        let at = |c: P2, run: f64| if self.upright { [c.0, c.1, run] } else { [run, c.1, c.0] };
+        let ring: Vec<P2> = ring.iter().map(|c| P2(c[0], c[1])).collect();
+        let mut out = Vec::with_capacity(ring.len() * 4);
+        for t in geom::triangulate(&ring) {
+            let [a, b, c] = t.map(|i| ring.get(i).copied().unwrap_or_default());
+            out.push([at(a, half), at(b, half), at(c, half)]);
+            out.push([at(a, -half), at(c, -half), at(b, -half)]);
+        }
+        for (a, b) in geom::ring_edges(&ring) {
+            out.push([at(a, -half), at(b, -half), at(b, half)]);
+            out.push([at(a, -half), at(b, half), at(a, half)]);
+        }
+        if !self.upright {
+            out.iter_mut().for_each(|t| t.swap(1, 2));
+        }
+        out
+    }
+
     /// The material its type names, of whichever family it's a type of.
     pub fn material_in<'a>(&self, m: &'a Model) -> Option<&'a str> {
         let t = &m.types;
@@ -622,7 +744,7 @@ impl Shape {
 
     /// Whether it's cut, so drawn from its [`Shape::tris`], not a box.
     pub fn is_cut(&self) -> bool {
-        self.face.is_some() || self.plan.is_some()
+        self.face.is_some() || self.plan.is_some() || self.section.is_some()
     }
 
     /// Its triangles from its centre, as (along, across, up), turned outward: for a shape with a [`Shape::face`] or a [`Shape::plan`].
@@ -639,7 +761,7 @@ impl Shape {
             }
             return out;
         }
-        let Some(q) = &self.face else { return Vec::new() };
+        let Some(q) = &self.face else { return self.shaped() };
         let half = self.size[2] / 2.0;
         let at = |c: P2, across: f64| [c.0, across, c.1];
         let ring = |r: &[[f64; 2]]| r.iter().map(|c| P2(c[0], c[1])).collect::<Vec<P2>>();
@@ -809,8 +931,10 @@ impl Layout {
         };
         let same = |a: f64, b: f64| (a - b).abs() < SAME;
         let across = 1 - way;
-        !s.is_cut()
-            && !was.is_cut()
+        let whole = |s: &Shape| s.face.is_none() && s.plan.is_none();
+        whole(s)
+            && whole(was)
+            && s.section == was.section
             && p.turn == 0.0
             && before.turn == 0.0
             && s.type_name == was.type_name
@@ -1721,7 +1845,7 @@ impl Shapes {
             return s;
         }
         let s = self.shapes.len() as u32;
-        self.shapes.push(Shape { kind, type_name: name.to_string(), size, face, holes, plan, corner: false });
+        self.shapes.push(Shape { kind, type_name: name.to_string(), size, face, holes, plan, corner: false, section: None, upright: false });
         self.known.insert(key, s);
         s
     }
@@ -1760,7 +1884,16 @@ fn absorbed(spans: &mut Vec<Span>, short: &[usize]) -> bool {
 /// What wall `w` is made of; nothing if it isn't a curtain wall, or isn't one that can be built.
 pub fn layout(m: &Model, w: &Wall) -> Layout {
     let (walled, doorways) = w.curtain.as_ref().map_or((&[][..], &[][..]), |e| (&e.walled[..], &e.doorways[..]));
-    layout_with(m, w, walled, doorways)
+    let mut l = layout_with(m, w, walled, doorways);
+    // The bars whose type isn't a rectangle take its section: those cut round a corner or by a wall's shape stay square.
+    for s in l.shapes.iter_mut().filter(|s| s.kind == PartKind::Mullion && s.face.is_none() && s.plan.is_none()) {
+        let types = if s.corner { &m.types.corner_mullion } else { &m.types.mullion };
+        let Some(t) = types.get(&s.type_name) else { continue };
+        let Some(section) = t.section() else { continue };
+        s.upright = s.corner || ((s.size[0] - t.width()).abs() < SAME && s.size[1] > s.size[0] - SAME);
+        s.section = Some(section.ring(if s.upright { s.size[0] } else { s.size[1] }, s.size[2]));
+    }
+    l
 }
 
 /// As [`layout`], with walls or doors standing in the cells `walled`, doors in those of `doorways`.
@@ -1842,6 +1975,8 @@ fn layout_with(m: &Model, w: &Wall, walled: &[(i64, i64)], doorways: &[(i64, i64
                 holes: Vec::new(),
                 plan: None,
                 corner: true,
+                section: None,
+                upright: true,
             });
             let (centre, turn) = (post.centre, post.turn);
             let address = Address::Corner { column: end as i64, row: 0 };

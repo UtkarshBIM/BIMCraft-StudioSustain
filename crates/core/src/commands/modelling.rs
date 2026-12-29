@@ -578,7 +578,7 @@ pub(super) fn hanger(s: &mut Session, p: &Value) -> R {
 }
 
 /// Material `material` of `p`, one of the project's; empty when none is given.
-fn made_material(c: &str, m: &Model, p: &Value) -> Result<String, String> {
+pub(super) fn made_material(c: &str, m: &Model, p: &Value) -> Result<String, String> {
     match string(c, p, "material")? {
         Some(n) if n.is_empty() || m.materials.contains_key(&n) => Ok(n),
         Some(n) => Err(bad(c, format!("there's no material `{n}`"))),
@@ -868,7 +868,17 @@ pub(super) fn edit_made(s: &mut Session, p: &Value) -> R {
             if k == "profile" && val.is_string() || k == "depth" && v["kind"] == "sweep" {
                 continue;
             }
-            if matches!(k.as_str(), "kind" | "run" | "hosts" | "ends") {
+            // A form's own sizes are its solid's.
+            if let Some(o) = v.get_mut("solid").and_then(Value::as_object_mut)
+                && k != "shape"
+                && o.contains_key(k)
+            {
+                o.insert(k.clone(), val.clone());
+                continue;
+            }
+            let ends = k == "ends" && !matches!(**made, Made::Plates { .. });
+            let shape = k == "shape" && matches!(**made, Made::Form { .. });
+            if ends || shape || matches!(k.as_str(), "kind" | "run" | "hosts" | "host" | "wall" | "column" | "beam" | "side" | "solid") {
                 return Err(bad(c, format!("`{k}` doesn't change: delete it and place another")));
             }
             v[k.as_str()] = val.clone();
@@ -892,15 +902,14 @@ pub(super) fn edit_made(s: &mut Session, p: &Value) -> R {
         }
         let new: Made = serde_json::from_value(v).map_err(|e| bad(c, format!("{id}: {e}")))?;
         new.check().map_err(|e| bad(c, e))?;
-        let material = match &new {
-            Made::Sweep { material, .. }
-            | Made::Mullions { material, .. }
-            | Made::Hanger { material, .. }
-            | Made::Flex { material, .. }
-            | Made::Text { material, .. } => material.as_str(),
-            Made::Cap { .. } => "",
-        };
-        if !material.is_empty() && !m.materials.contains_key(material) {
+        let material = new.clone().material_mut().map(|s| s.clone()).unwrap_or_default();
+        if let Made::Skin { pane, .. } = &new
+            && !pane.is_empty()
+            && !m.materials.contains_key(pane)
+        {
+            return Err(bad(c, format!("there's no material `{pane}`")));
+        }
+        if !material.is_empty() && !m.materials.contains_key(&material) {
             return Err(bad(c, format!("there's no material `{material}`")));
         }
         if let Some(Element::Component(k)) = s.model_mut().elements.get_mut(*id) {

@@ -82,6 +82,28 @@ fn quarter(angle: f64) -> f64 {
     if a > 45.0 { a - 90.0 } else { a }
 }
 
+/// Counter-clockwise `outline` with edge `k` moved `offset` mm out: [`ScopeBox::edge_moved`], for any outline.
+pub fn edge_moved(outline: &[P2], k: usize, offset: f64) -> Option<Vec<P2>> {
+    let n = outline.len();
+    if k >= n || n < 3 || !offset.is_finite() {
+        return None;
+    }
+    let at = |i: usize| outline[i % n];
+    let (a, b) = (at(k), at(k + 1));
+    // Counter-clockwise, the inside is to the left: out is to the right.
+    let out = (b - a).unit().perp() * -1.0;
+    if out == P2(0.0, 0.0) {
+        return None;
+    }
+    let (a2, b2) = (a + out * offset, b + out * offset);
+    // Each moved corner where the moved edge meets its neighbour's line, or straight out where they run on together.
+    let meet = |p: P2, q: P2, fallback: P2| geom::line_intersection(a2, b2, p, q).filter(|x| x.is_finite()).unwrap_or(fallback);
+    let mut ring = outline.to_vec();
+    ring[k] = micron(meet(at(k + n - 1), a, a2));
+    ring[(k + 1) % n] = micron(meet(b, at(k + 2), b2));
+    Some(ring)
+}
+
 impl ScopeBox {
     /// Whether its outline is a rectangle: four corners, each square, every side with length.
     pub fn is_rectangle(&self) -> bool {
@@ -224,24 +246,7 @@ impl ScopeBox {
     /// Its outline with edge `k` (from corner `k` to the next) moved `offset` mm out (in, negative), square to itself: the
     /// edges either side keep their lines, so their corners slide along them. None for an edge it hasn't.
     pub fn edge_moved(&self, k: usize, offset: f64) -> Option<Vec<P2>> {
-        let n = self.outline.len();
-        if k >= n || n < 3 || !offset.is_finite() {
-            return None;
-        }
-        let at = |i: usize| self.outline[i % n];
-        let (a, b) = (at(k), at(k + 1));
-        // Counter-clockwise, the inside is to the left: out is to the right.
-        let out = (b - a).unit().perp() * -1.0;
-        if out == P2(0.0, 0.0) {
-            return None;
-        }
-        let (a2, b2) = (a + out * offset, b + out * offset);
-        // Each moved corner where the moved edge meets its neighbour's line, or straight out where they run on together.
-        let meet = |p: P2, q: P2, fallback: P2| geom::line_intersection(a2, b2, p, q).filter(|x| x.is_finite()).unwrap_or(fallback);
-        let mut ring = self.outline.clone();
-        ring[k] = micron(meet(at(k + n - 1), a, a2));
-        ring[(k + 1) % n] = micron(meet(b, at(k + 2), b2));
-        Some(ring)
+        edge_moved(&self.outline, k, offset)
     }
 
     /// Whether it is drawn in view `view` (a plan, a section, an elevation or a 3D view, by GUID): hidden there, never;

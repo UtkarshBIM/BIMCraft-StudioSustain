@@ -1471,8 +1471,8 @@ fn curtain_plan(d: &mut Drawing, m: &Model, look: &Look, wall: &CurtainInPlan, r
         if s.plan.is_some() {
             return p.corners(s).iter().map(|q| f.at(q[0], 0.0, q[1])).map(|c| P2(c[0], c[1])).collect();
         }
-        if s.face.is_some() {
-            // A shaped wall's cut part: where the cut plane passes through its own faces, or seen below it, its middle.
+        if s.face.is_some() || s.section.is_some() {
+            // A shaped wall's cut part, or a bar of another section: where the cut plane passes through its own faces, or seen below it, its middle.
             let [along, up, across] = p.centre;
             let (ax, o) = (f.axes(along, p.turn), f.at(along, up, across));
             let world = |c: [f64; 3]| std::array::from_fn(|k| o[k] + ax[0][k] * c[0] + ax[1][k] * c[1] + ax[2][k] * c[2]);
