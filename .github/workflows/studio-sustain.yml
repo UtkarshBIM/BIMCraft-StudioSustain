@@ -1,0 +1,78 @@
+# Studio Sustain's release, Windows only: a tag `studio-sustain-<version>` builds the installer and the portable zip, installs the one
+# and runs the other, and publishes both with their checksums as that tag's release, its notes from docs/releases/<version>.md. It runs
+# no tests: they are run before the tag is pushed (docs/areas/packaging.md).
+name: Studio Sustain release
+
+on:
+  push:
+    tags: ["studio-sustain-*"]
+
+permissions:
+  contents: write
+
+env:
+  BIMCRAFT_KEY_SECRET: ${{ secrets.BIMCRAFT_KEY_SECRET }}
+
+jobs:
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ($env:GITHUB_REF_NAME -ne "studio-sustain-$version") { throw "the tag is $env:GITHUB_REF_NAME, and Cargo.toml says $version" }
+          if (-not (Test-Path "docs/releases/$version.md")) { throw "docs/releases/$version.md is missing" }
+          Add-Content -Path $env:GITHUB_ENV -Value "VERSION=$version"
+
+      - name: Rust
+        run: rustup update stable && rustup default stable
+
+      # The C runtime linked in, as in release.yml.
+      - name: Build
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --release --locked --target x86_64-pc-windows-msvc -p bimcraft -p bimcraft-cli
+
+      - name: Check the programs
+        run: |
+          $bin = "$PWD\target\x86_64-pc-windows-msvc\release"
+          foreach ($exe in 'bimcraft.exe', 'bimcraft-cli.exe') {
+            $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$bin\$exe"))
+            if ($text.IndexOf('VCRUNTIME140', [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw "$exe needs the Visual C++ runtime" }
+          }
+          & "$bin\bimcraft-cli.exe" run --script ci/ifc-coverage.txt --save "$env:RUNNER_TEMP\coverage.ifc"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Installed to a folder of its own, upgraded with a rebuild and removed.
+      - name: Installer
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          $wix = "$env:USERPROFILE\.dotnet\tools\wix.exe"
+          & $wix extension add -g WixToolset.UI.wixext/5.0.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $msi = "bimcraft-$env:VERSION-windows-x64.msi"
+          foreach ($out in $msi, "$env:RUNNER_TEMP\rebuilt.msi") {
+            & $wix build packaging/windows/bimcraft.wxs -arch x64 -ext WixToolset.UI.wixext -d Version=$env:VERSION -d BinDir=target\x86_64-pc-windows-msvc\release -o $out
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          packaging/windows/check-install.ps1 -Msi $msi -Upgrade "$env:RUNNER_TEMP\rebuilt.msi"
+
+      - name: Portable zip
+        run: packaging/windows/portable.ps1 -Version $env:VERSION -BinDir target\x86_64-pc-windows-msvc\release
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = "bimcraft-$env:VERSION-windows-x64.msi", "bimcraft-$env:VERSION-windows-x64-portable.zip"
+          $sums = $files | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $_`n" }
+          [IO.File]::WriteAllText("$PWD\SHA256SUMS", -join $sums)
+          gh release create $env:GITHUB_REF_NAME @files SHA256SUMS --verify-tag --latest --title "BIMCraft Studio Sustain Build $env:VERSION" --notes-file "docs/releases/$env:VERSION.md"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

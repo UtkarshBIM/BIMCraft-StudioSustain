@@ -44,6 +44,7 @@ Moved from the root `CLAUDE.md`, word for word: the root keeps the rules and the
   its own `UpgradeCode`, folder (`Program Files\BIMCraft Studio Sustain Build`), registry key and ProgIds (`BIMCraftStudioSustain.*`)
   in `bimcraft.wxs`. The updater reads only `UtkarshBIM/BIMCraft-StudioSustain`'s releases (`REPO` in `crates/update/src/lib.rs`),
   never the original project's, whose installer would put the original in its place. Its releases are tagged `studio-sustain-*`, not
-  `v*`, which would start the release workflow. Built by hand on Windows: the release binaries, then
-  `wix build packaging\windows\bimcraft.wxs -arch x64 -ext WixToolset.UI.wixext -d Version=<x.y.z> -d BinDir=target\x86_64-pc-windows-msvc\release`,
-  `portable.ps1`, and a `SHA256SUMS` of both.
+  `v*`, which would start the release workflow. Such a tag, pushed on a commit whose
+  `Cargo.toml` has that version and whose tests have passed, runs `.github/workflows/studio-sustain.yml`: the release binaries, the
+  installer (installed, upgraded and removed), the portable zip and a `SHA256SUMS`, published with `docs/releases/<version>.md` as notes.
+  By hand on Windows it is the same steps.
