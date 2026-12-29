@@ -101,6 +101,8 @@ pub struct Drawing {
     /// Which of a shape's numbers is being typed (a rectangle's width, 0, or height, 1), and what's typed in the other.
     pub field: usize,
     pub other: String,
+    /// Pick Lines takes a CAD drawing's line with all that goes on from it, end to end, as Tab asked.
+    pub pick_chain: bool,
     /// The reading has a field in hand: `Tab` armed it, or a digit was typed into it. The pill boxes it.
     pub armed: bool,
     /// What the armed field holds is selected, as a text field's is: the next digit replaces it rather than appending.
@@ -134,6 +136,7 @@ impl Default for Drawing {
             other: String::new(),
             armed: false,
             selected: false,
+            pick_chain: false,
         }
     }
 }
@@ -958,19 +961,49 @@ impl BimApp {
             return walls::face_line(m, id, face, offset);
         }
         // A CAD drawing's line nearest the cursor, within what a pick reaches in the plan shown.
+        let c = draw::element_curve_at(m, id, at, self.pick_reach())?;
+        draw::pick(&c, at, offset)
+    }
+
+    /// Pick Lines' lines for element `id` near `at`: [`BimApp::picked_curve_at`]'s, or of a CAD drawing, with Tab, that line and
+    /// all that goes on from it, each beside it by the Options Bar's offset on the side clicked.
+    pub(crate) fn picked_curves_at(&self, id: Id, at: P2) -> Vec<Curve> {
+        let m = &self.session.model;
+        if !self.drawing.pick_chain || !matches!(m.elements.get(id), Some(Element::CadImport(_))) {
+            return self.picked_curve_at(id, at).into_iter().collect();
+        }
+        let chain = draw::element_chain_at(m, id, at, self.pick_reach());
+        let offset = self.draw_options().offset;
+        if offset == 0.0 {
+            return chain;
+        }
+        // The side of the one clicked is the side of them all: they run one way.
+        let nearest = chain.iter().min_by(|a, b| a.dist(at).total_cmp(&b.dist(at)));
+        let left = nearest.is_some_and(|c| {
+            let (t, _) = c.nearest(at);
+            c.tangent(t).cross(at - c.at(t)) >= 0.0
+        });
+        let by = if left { offset.abs() } else { -offset.abs() };
+        match curves::join(&chain).and_then(|c| draw::offset(&c, by)) {
+            Some(c) => vec![c],
+            None => chain.iter().filter_map(|c| draw::offset(c, by)).collect(),
+        }
+    }
+
+    /// How far round the pointer Pick Lines looks for a CAD drawing's line, mm.
+    fn pick_reach(&self) -> f64 {
         let scale = match self.sheet {
             crate::Sheet::Plan(k) | crate::Sheet::Ceiling(k) => self.canvas.view(k).map_or(1.0, |v| v.scale),
             _ => 1.0,
         };
-        let c = draw::element_curve_at(m, id, at, 2.0 * f64::from(crate::canvas::PICK) / scale.max(1e-9))?;
-        draw::pick(&c, at, offset)
+        2.0 * f64::from(crate::canvas::PICK) / scale.max(1e-9)
     }
 
-    pub(crate) fn picked_curve(&mut self, id: Id, at: P2) -> Option<Curve> {
+    pub(crate) fn picked_curves(&mut self, id: Id, at: P2) -> Vec<Curve> {
         if self.options_refused() {
-            return None;
+            return Vec::new();
         }
-        self.picked_curve_at(id, at)
+        self.picked_curves_at(id, at)
     }
 
     /// Join into Polyline (PJ): the detail lines selected, or while sketching the lines picked, joined end to end into one.

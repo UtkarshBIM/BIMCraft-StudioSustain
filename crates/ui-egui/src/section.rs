@@ -311,11 +311,17 @@ impl BimApp {
         let offset = view.px(source.mm((0.0, 0.0)));
         let place = Place { origin: rect.min + egui::vec2(offset.0, offset.1), k, hide: self.writing(), ..Place::at(rect.min) };
         let unproject = |(x, y): (f32, f32)| ((x - offset.0) / k, (y - offset.1) / k);
+        let modify = self.tool == Tool::Modify;
+        let origins = self.link_origins();
         // Under the cursor: what's drawn over the picture, else what the picture shows.
         let pick = |cut: &Cut, d: &render::Drawing, (x, y): (f32, f32)| {
             let (x, y) = unproject((x, y));
+            // Only Modify takes a linked model's element: no tool changes one.
             d.pick((x, y), PICK / k)
-                .or_else(|| cut.image.as_ref().filter(|_| displaying)?.pick(f64::from(x) * source_ppp[0], f64::from(y) * source_ppp[1]))
+                .or_else(|| {
+                    cut.image.as_ref().filter(|_| displaying)?.pick_linked(f64::from(x) * source_ppp[0], f64::from(y) * source_ppp[1])
+                })
+                .filter(|id| modify || !bimcraft_core::link::is_linked(*id))
         };
         // Modify and Demolish pick what is under the cursor, and the section tools take their references from it.
         let picks = matches!(
@@ -398,6 +404,10 @@ impl BimApp {
         // keeps Tab for its parts, as in a plan.
         let on_parts =
             hovered.is_some_and(|w| crate::curtain::tab_wall(&model, &self.selection, &[w], Some(w), self.tool == Tool::Modify) == Some(w));
+        // A linked model's element stands for its link, until Tab steps into it.
+        let on_link = modify && hovered.is_some_and(bimcraft_core::link::is_linked);
+        let hovered = if modify { self.linked.hover(&model, &origins, hovered, tab, self.select_pinned) } else { hovered };
+        let tab = tab && !on_link;
         let mut chain_tabbed = false;
         if tab && !on_parts && self.tool == Tool::Modify && (!detail_under.is_empty() || !other_under.is_empty()) {
             let shift = back || ui.input(|i| i.modifiers.shift);
@@ -439,11 +449,15 @@ impl BimApp {
         // A selected group lights its members, and a curtain wall selected stays as it is drawn, for the part Tab picks to be
         // seen on it; a group under the pointer lights its members, as a click would take it; in Edit Group the rest is greyed.
         let lit = crate::curtain::tinted_selection(&model, &self.lit_selection());
+        let lit_set: std::collections::HashSet<Id> = lit.iter().copied().collect();
         let scope = self.session.group_scope();
         let mut hover_lit = match self.tool {
             Tool::Modify => crate::groups::hover_lit(&model, hovered, scope.as_ref(), self.group_pick()),
             _ => hovered.into_iter().collect(),
         };
+        if hovered.is_some_and(|id| !self.selection.contains(&id)) {
+            hover_lit = self.with_links(hover_lit);
+        }
         for id in self.canvas.chain_members() {
             if !hover_lit.contains(&id) {
                 hover_lit.push(id);
@@ -456,7 +470,7 @@ impl BimApp {
             .chain(
                 hover_lit
                     .iter()
-                    .filter(|h| !lit.contains(h) && !(self.selection.contains(h) && crate::curtain::is_curtain(&model, **h)))
+                    .filter(|h| !lit_set.contains(h) && !(self.selection.contains(h) && crate::curtain::is_curtain(&model, **h)))
                     .map(|h| (*h, rgb(canvas_pal().hover))),
             )
             .collect();
@@ -604,7 +618,8 @@ impl BimApp {
             let (a, b) = (unproject(a), unproject(b));
             let scaled = |q: (f32, f32)| (f64::from(q.0) * source_ppp[0], f64::from(q.1) * source_ppp[1]);
             let mut found = d.in_box(a, b, crossing);
-            found.extend(image.map(|i| i.in_box(scaled(a), scaled(b), crossing)).unwrap_or_default());
+            let key = |id: Id| if bimcraft_core::link::is_linked(id) { origins.get(&id).map(|(link, _)| *link) } else { Some(id) };
+            found.extend(image.map(|i| i.in_box_by(scaled(a), scaled(b), crossing, &key)).unwrap_or_default());
             found.sort_unstable();
             found.dedup();
             found
@@ -705,7 +720,8 @@ impl BimApp {
                 // A member of a group is picked as its group, as in a plan; a chain Tab lit is taken whole.
                 let chain = self.canvas.chain_members();
                 let found: Vec<Id> = if chain.is_empty() {
-                    let found: Vec<Id> = pick(&self.cut, &d, q).into_iter().collect();
+                    let found = pick(&self.cut, &d, q);
+                    let found: Vec<Id> = self.linked.hover(&model, &origins, found, false, self.select_pinned).into_iter().collect();
                     self.group_picks(&self.session.model, &found, true)
                 } else {
                     self.group_picks(&self.session.model, &chain, true)

@@ -584,6 +584,7 @@ const UI_ACTIONS: &[(&str, &str, Category, ActionKind, &str)] = &[
     ("ui.view.wireframe", "Wireframe", Category::View, ActionKind::Immediate, "Wireframe"),
     ("ui.view.hidden_line", "Hidden Line", Category::View, ActionKind::Immediate, "Hidden Line"),
     ("ui.view.shaded", "Shaded", Category::View, ActionKind::Immediate, "Shaded"),
+    ("ui.view.view_range", "View Range", Category::View, ActionKind::Dialog, "View Range"),
     ("ui.view.filters", "Filters", Category::View, ActionKind::Dialog, "Filters"),
     ("ui.view.templates", "View Templates", Category::View, ActionKind::Dialog, "View Templates"),
     ("ui.manage.phasing", "Phasing", Category::Manage, ActionKind::Dialog, "Phasing"),
@@ -2873,12 +2874,12 @@ impl BimApp {
                 if self.sketch.is_some() {
                     self.unsketch();
                 } else {
-                    self.run("undo", json!({}));
+                    self.undo_last();
                 }
                 true
             }
             "redo" => {
-                self.run("redo", json!({}));
+                self.redo_last();
                 true
             }
             "reinforce" => {
@@ -2985,6 +2986,10 @@ impl BimApp {
             "Specify Coordinates at a Point" => self.specify_coordinates_pick(),
             "Rotate Project North" => self.set_tool(Tool::RotateNorth { centre: P2(0.0, 0.0), start: None, place: false }),
             "Visibility/Graphics" => self.open_graphics(0),
+            "View Range" => match self.sheet {
+                crate::Sheet::Plan(k) | crate::Sheet::Ceiling(k) => self.open_view_ranges(&[k]),
+                _ => self.status = crate::Status { text: t("View Range is a plan's: open a floor plan or a ceiling plan first").into(), error: true },
+            },
             "Hide Element" => self.hide_selection(false),
             "Hide Category" => self.hide_selection(true),
             "Temporary Hide Element" => self.temp_hide(false),

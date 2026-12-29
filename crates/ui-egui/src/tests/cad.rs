@@ -297,3 +297,62 @@ fn pick_lines_draws_along_a_cad_drawings_line_clicked() {
     click(&mut h, P2(9000.0, 5990.0));
     assert_eq!(walls(&h), before + 1, "a wall along the drawing's north line");
 }
+
+/// A file of a circle, an ellipse and a bulged polyline (a line, then a half circle), millimetres.
+fn curves(test: &str) -> PathBuf {
+    let e = pairs(&[(0, "CIRCLE"), (8, "0"), (10, "2000"), (20, "2000"), (40, "1000")])
+        + &pairs(&[(0, "ELLIPSE"), (8, "0"), (10, "7000"), (20, "2000"), (11, "2000"), (21, "0"), (40, "0.5")])
+        + &pairs(&[
+            (0, "LWPOLYLINE"), (8, "0"), (90, "3"), (70, "0"),
+            (10, "0"), (20, "5000"), (10, "4000"), (20, "5000"), (42, "1"), (10, "4000"), (20, "7000"),
+        ]);
+    let dir = std::env::temp_dir().join(format!("bimcraft-ui-cad-{}-{test}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("curves.dxf");
+    let head = "0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n";
+    std::fs::write(&path, format!("{head}0\nSECTION\n2\nENTITIES\n{e}0\nENDSEC\n0\nEOF\n")).unwrap();
+    path
+}
+
+#[test]
+fn walls_and_lines_are_picked_from_a_drawings_curves_and_tab_takes_all_a_line_goes_on_in() {
+    let mut h = app(&format!("import_cad {}", json!({"path": curves("curves"), "layers": "all", "position": "origin"})));
+    shortcut(&mut h, "WA");
+    h.state_mut().set_shape(crate::draw::Target::Wall, crate::draw::Shape::PickLines);
+    h.run();
+    click(&mut h, P2(3000.0, 2000.0));
+    let arcs = |h: &Harness<BimApp>| -> Vec<f64> {
+        let m = &h.state().session.model;
+        ids(h, "wall").iter().filter_map(|id| m.wall(*id)).map(|w| w.arc).collect()
+    };
+    assert_eq!(arcs(&h), [180.0, 180.0], "the circle: {}", h.state().status.text);
+    click(&mut h, P2(9000.0, 2000.0));
+    let all = arcs(&h);
+    assert!(all.len() > 6 && all.iter().all(|a| *a > 0.0), "the ellipse as arcs: {all:?}");
+    let before = all.len();
+    click(&mut h, P2(5000.0, 6000.0));
+    assert_eq!(arcs(&h).len(), before + 1, "the polyline's arc alone");
+    assert!((arcs(&h)[before] - 180.0).abs() < 1e-6);
+    h.state_mut().run("undo", json!({}));
+    let at = h.state().screen(P2(2000.0, 5000.0));
+    h.event(Event::PointerMoved(at));
+    h.run();
+    key(&mut h, Key::Tab);
+    click(&mut h, P2(2000.0, 5000.0));
+    assert_eq!(arcs(&h).len(), before + 2, "with Tab, its line and its arc");
+}
+
+#[test]
+fn mirror_picks_a_line_of_a_drawing_for_its_axis() {
+    let script = format!("import_cad {}\nwall {{\"points\": [[1000, 7000], [3000, 7000]]}}", json!({"path": curves("mirror"), "layers": "all", "position": "origin"}));
+    let mut h = wide(&script);
+    click(&mut h, P2(2000.0, 7000.0));
+    assert_eq!(h.state().selection, ids(&h, "wall"));
+    press(&mut h, "Mirror Pick Axis");
+    // A curve is no axis, and says so.
+    click(&mut h, P2(3000.0, 2000.0));
+    assert!(h.state().status.error);
+    click(&mut h, P2(2000.0, 5000.0));
+    let ys: Vec<f64> = ids(&h, "wall").iter().map(|id| h.state().session.model.wall(*id).unwrap().start.1).collect();
+    assert_eq!(ys, [7000.0, 3000.0], "{}", h.state().status.text);
+}

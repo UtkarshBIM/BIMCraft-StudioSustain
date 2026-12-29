@@ -314,3 +314,99 @@ fn a_dialog_of_its_own_is_drawn_in_the_pass_that_is_shown_when_a_grid_comes_into
     }
     assert!(window_rect(window).height() > before + 100.0, "the window grows to the grid: {before} then {:?}", window_rect(window));
 }
+
+/// A dialog of its own with three drop-downs, `items` in each, the `which`th opened: its window's size frame by frame, given
+/// each size `late` frames after it asks, as a system does.
+fn sizes_with_a_list(which: usize, items: usize, late: usize) -> Vec<Vec2> {
+    let ctx = Context::default();
+    ctx.set_embed_viewports(false);
+    let sizes: std::rc::Rc<RefCell<Vec<Vec2>>> = Default::default();
+    let queue: std::rc::Rc<RefCell<Vec<Event>>> = Default::default();
+    let (asked, waiting) = (std::rc::Rc::clone(&sizes), std::rc::Rc::clone(&queue));
+    Context::set_immediate_viewport_renderer(move |ctx, viewport| {
+        let ImmediateViewport { ids, builder, mut viewport_ui_cb } = viewport;
+        asked.borrow_mut().push(builder.inner_size.unwrap_or(vec2(400.0, 300.0)));
+        let list = asked.borrow();
+        let size = list[list.len().saturating_sub(1 + late)];
+        drop(list);
+        // Whole pixels, as a window's size is.
+        let rect = Rect::from_min_size(Pos2::ZERO, size.floor());
+        let mut input = RawInput {
+            viewport_id: ids.this,
+            screen_rect: Some(rect),
+            events: std::mem::take(&mut waiting.borrow_mut()),
+            focused: true,
+            time: Some(ctx.input(|i| i.time)),
+            ..RawInput::default()
+        };
+        let info = ViewportInfo { inner_rect: Some(rect), outer_rect: Some(rect), focused: Some(true), ..ViewportInfo::default() };
+        input.viewports.insert(ids.this, info);
+        let mut out = ctx.run_ui(input, |ui| viewport_ui_cb(ui));
+        out.textures_delta.clear();
+    });
+    let mut at = Pos2::ZERO;
+    let mut time = 0.0;
+    let mut frame = |events: Vec<Event>, at: &mut Pos2| {
+        queue.borrow_mut().extend(events);
+        time += 0.05;
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1400.0, 1000.0))),
+            time: Some(time),
+            ..RawInput::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            let _ = crate::popup::Modal::new(egui::Id::new("list-dialog"), "Columns at Grids").width(380.0).show(ui.ctx(), |ui| {
+                crate::popup::body(ui, |ui| {
+                    egui::Grid::new("fields").num_columns(2).show(ui, |ui| {
+                        for k in 0..3 {
+                            ui.label("Column Type");
+                            let c = egui::ComboBox::from_id_salt(k).selected_text("Type").width(150.0).truncate().show_ui(ui, |ui| {
+                                for i in 0..items {
+                                    let _ = ui.selectable_label(false, format!("UC {i} x 305 x 97 column of steel"));
+                                }
+                            });
+                            if k == which {
+                                *at = c.response.rect.center();
+                            }
+                            ui.end_row();
+                        }
+                    });
+                });
+                crate::popup::footer(ui, |ui| {
+                    let _ = ui.button("OK");
+                });
+            });
+        });
+        out.textures_delta.clear();
+    };
+    for _ in 0..4 {
+        frame(vec![], &mut at);
+    }
+    let to = at;
+    frame(vec![Event::PointerMoved(to)], &mut at);
+    for pressed in [true, false] {
+        frame(vec![Event::PointerButton { pos: to, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }], &mut at);
+    }
+    sizes.borrow_mut().clear();
+    // A late window's first sizes after this are the last it had.
+    for _ in 0..30 {
+        frame(vec![], &mut at);
+    }
+    let seen = sizes.borrow().clone();
+    seen
+}
+
+#[test]
+fn a_list_opened_in_a_dialog_of_its_own_grows_its_window_down_once_and_never_sideways() {
+    for which in 0..3 {
+        for items in [3, 10, 40] {
+            for late in [0, 1, 2] {
+                let seen = sizes_with_a_list(which, items, late);
+                let what = format!("list {which} of {items}, {late} frames late: {seen:?}");
+                assert!(seen.iter().all(|s| (s.x - seen[0].x).abs() < 0.5), "no wider, no narrower: {what}");
+                assert!(seen.windows(2).all(|w| w[1].y >= w[0].y - 0.5), "never back up while it is open: {what}");
+                assert!(seen.windows(2).filter(|w| (w[1].y - w[0].y).abs() > 0.5).count() <= 1, "in one step: {what}");
+            }
+        }
+    }
+}

@@ -5991,17 +5991,31 @@ fn visibility_graphics_is_a_table_each_cell_overriding_its_own_part() {
     // The search narrows the rows; None hides what it found and no more.
     type_role(&mut h, Role::TextInput, "Category name search:", "wal");
     assert!(h.query_by_role_and_label(Role::CheckBox, "Floors").is_none());
-    press(&mut h, "None");
+    // All highlights the rows it found and ticks nothing; a tick then goes to every highlighted row, as Revit's does.
+    press(&mut h, "All");
+    assert!(!plan_graphics(&h, 100000).hides("wall"));
+    pick(&mut h, Role::CheckBox, "Walls");
     press(&mut h, "OK");
     let g = plan_graphics(&h, 100000);
     assert!(g.categories["floor"].halftone && g.categories["floor"].cut.fill.is_none());
     assert!(g.hides("wall") && !g.hides("floor") && !g.hides("door"));
-    // Invert shows them again and hides the rest; All shows everything.
+    // None highlights nothing and changes nothing; Invert highlights the rest, and one tick shows or hides them all.
     shortcut(&mut h, "VV");
-    press(&mut h, "Invert");
     press(&mut h, "All");
+    press(&mut h, "None");
+    pick(&mut h, Role::CheckBox, "Walls");
+    press(&mut h, "Invert");
     press(&mut h, "OK");
-    assert!(!plan_graphics(&h, 100000).hides("wall"));
+    let g = plan_graphics(&h, 100000);
+    assert!(!g.hides("wall") && !g.hides("floor") && !g.hides("door"), "a tick with nothing highlighted is its own row's");
+    shortcut(&mut h, "VV");
+    press(&mut h, "All");
+    pick(&mut h, Role::CheckBox, "Floors");
+    press(&mut h, "OK");
+    let g = plan_graphics(&h, 100000);
+    assert!(g.hides("wall") && g.hides("floor") && g.hides("door"), "every row at once");
+    h.state_mut().run("undo", json!({}));
+    h.run();
     // Object Styles… stands in its place, for what isn't overridden, and gives it back as it was.
     shortcut(&mut h, "VV");
     pick(&mut h, Role::CheckBox, "Doors");
@@ -6016,6 +6030,60 @@ fn visibility_graphics_is_a_table_each_cell_overriding_its_own_part() {
     press(&mut h, "OK");
     assert!(h.state().vg_dialog.is_none());
     assert!(plan_graphics(&h, 100000).hides("door"), "the draft waited");
+}
+
+#[test]
+fn undo_brings_back_what_was_hidden_for_now_before_the_edit_under_it() {
+    let mut h = app(BOX);
+    let walls = ids(&h, "wall");
+    h.state_mut().run("wall", json!({"points": [[0, 9000], [4000, 9000]]}));
+    h.run();
+    click(&mut h, P2(5000.0, 0.0));
+    shortcut(&mut h, "HH");
+    assert!(!plan_shows(&mut h, walls[0]));
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert!(plan_shows(&mut h, walls[0]), "shown again");
+    assert_eq!(ids(&h, "wall").len(), 5, "and the edit before it stays");
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    h.run();
+    assert!(!plan_shows(&mut h, walls[0]), "redone");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert_eq!(ids(&h, "wall").len(), 4, "then the edit");
+}
+
+#[test]
+fn the_arrow_keys_move_the_selection_in_3d() {
+    let mut h = app(&format!("{BOX}\ncolumn {{\"at\": [4000, -3000]}}"));
+    press(&mut h, "Default 3D View");
+    let column = ids(&h, "column")[0];
+    h.state_mut().selection = vec![column];
+    h.run();
+    let at = |h: &Harness<BimApp>| serde_json::from_value::<P2>(field(h, column, "at")).unwrap();
+    let from = at(&h);
+    let on = |h: &Harness<BimApp>, p: P2| h.state().screen3([p.0, p.1, 0.0]);
+    key(&mut h, Key::ArrowRight);
+    let right = at(&h) - from;
+    assert!(right.length() > 0.5 && (right.0 == 0.0 || right.1 == 0.0), "{right:?} along an axis: {}", h.state().status.text);
+    assert!(on(&h, from + right).x > on(&h, from).x, "to the right on screen");
+    key(&mut h, Key::ArrowLeft);
+    assert_eq!(at(&h), from, "and back");
+    key(&mut h, Key::ArrowUp);
+    assert!(on(&h, at(&h)).y < on(&h, from).y, "up is away from the eye");
+}
+
+#[test]
+fn vr_opens_the_view_range_of_the_plan() {
+    let mut h = app(BOX);
+    shortcut(&mut h, "VR");
+    assert!(h.query_by_label("Cut plane").is_some() || h.query_by_label("View Range").is_some(), "{}", h.state().status.text);
+    let mut h = app(BOX);
+    press(&mut h, "Default 3D View");
+    shortcut(&mut h, "VR");
+    assert!(h.state().status.error, "a 3D view has none");
 }
 
 /// What Level 1's plan shows of the model it is drawn from, as the view control bar leaves it.
@@ -8684,6 +8752,7 @@ mod industrial_doors;
 mod modelling;
 mod nested_families;
 mod preview_visibility;
+mod steady;
 mod select_instances;
 mod sheet_fit;
 

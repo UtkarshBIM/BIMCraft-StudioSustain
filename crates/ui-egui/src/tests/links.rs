@@ -27,20 +27,103 @@ fn links(h: &Harness<BimApp>) -> Vec<Id> {
 }
 
 #[test]
-fn a_linked_model_is_drawn_in_the_plan_and_the_plan_cannot_pick_it() {
+fn a_linked_model_is_drawn_in_the_plan_and_a_click_on_it_takes_the_whole_link() {
     let path = shell("plan");
+    let mut h = app("wall {\"points\": [[0, 9000], [8000, 9000]]}\nwall {\"points\": [[0, -3000], [8000, -3000]]}");
+    h.state_mut().link_path(&path);
+    h.run();
+    let _ = std::fs::remove_file(&path);
+    let link = links(&h);
+    assert_eq!(link.len(), 1, "{}", h.state().status.text);
+    // The model the window draws has the walls; the project has its own alone.
+    assert_eq!(ids(&h, "wall").len(), 2);
+    let drawn = h.state_mut().view_model();
+    assert_eq!(drawn.elements.values().filter(|e| e.category() == "wall").count(), 6);
+    h.state_mut().selection.clear();
+    h.run();
+    click(&mut h, P2(4000.0, 0.0));
+    assert_eq!(h.state().selection, link, "whichever of its walls is clicked");
+    assert!(h.query_by_label("Origin").is_some(), "its Properties are the link's");
+    // Everything it builds is lit, not the wall clicked alone.
+    assert_eq!(h.state().lit_selection().len(), 1 + h.state().link_members(link[0]).len());
+    assert!(h.state().link_members(link[0]).len() >= 4);
+    // Move takes it, whole.
+    h.state_mut().run("move", json!({"ids": link, "by": [1000, 0]}));
+    assert_eq!(field(&h, link[0], "at"), json!([1000.0, 0.0]));
+    // A drag of it, once it is selected.
+    drag(&mut h, P2(5000.0, 0.0), P2(6000.0, 0.0));
+    assert_eq!(field(&h, link[0], "at"), json!([2000.0, 0.0]), "{}", h.state().status.text);
+    // The project's own is picked as ever.
+    click(&mut h, P2(4000.0, 9000.0));
+    assert_eq!(h.state().selection, ids(&h, "wall")[..1]);
+    // A drag begun on it while it isn't selected is a box: this one touches it.
+    drag(&mut h, P2(7000.0, 0.0), P2(6000.0, -500.0));
+    assert_eq!(h.state().selection, link);
+    assert_eq!(field(&h, link[0], "at"), json!([2000.0, 0.0]));
+    // A window round part of it takes nothing; round all of it, the link.
+    drag(&mut h, P2(1500.0, -500.0), P2(6000.0, 6500.0));
+    assert!(h.state().selection.is_empty(), "{:?}", h.state().selection);
+    drag(&mut h, P2(1500.0, -500.0), P2(10500.0, 6500.0));
+    assert_eq!(h.state().selection, link);
+}
+
+#[test]
+fn tab_picks_one_linked_element_to_read_and_nothing_changes_it() {
+    let path = shell("tab");
     let mut h = app("");
     h.state_mut().link_path(&path);
     h.run();
     let _ = std::fs::remove_file(&path);
-    assert_eq!(links(&h).len(), 1, "{}", h.state().status.text);
-    // The model the window draws has the walls; the project has none.
-    assert!(h.state().session.model.elements.values().all(|e| e.category() != "wall"));
-    let drawn = h.state_mut().view_model();
-    assert_eq!(drawn.elements.values().filter(|e| e.category() == "wall").count(), 4);
-    // A click on a linked wall selects nothing.
+    h.state_mut().selection.clear();
+    let at = h.state().screen(P2(4000.0, 0.0));
+    h.event(Event::PointerMoved(at));
+    h.run();
+    key(&mut h, Key::Tab);
     click(&mut h, P2(4000.0, 0.0));
-    assert!(h.state().selection.is_empty(), "{:?}", h.state().selection);
+    assert!(h.state().selection.is_empty(), "no command that edits the selection has it");
+    let id = h.state().picked_linked().expect("the wall under the pointer");
+    let seen = h.state_mut().view_model();
+    assert!(matches!(seen.elements.get(id), Some(Element::Wall(w)) if w.start.1 == 0.0 && w.end.1 == 0.0));
+    assert!(h.query_by_label("Base Constraint").is_some(), "its parameters are read");
+    let before = Arc::clone(&h.state().session.model);
+    key(&mut h, Key::Delete);
+    key(&mut h, Key::ArrowUp);
+    assert!(Arc::ptr_eq(&before, &h.state().session.model), "nothing changed: {}", h.state().status.text);
+    // Esc lets it go; Select Links off, neither it nor its link is picked.
+    key(&mut h, Key::Escape);
+    assert!(h.state().picked_linked().is_none());
+    h.state_mut().select_links = false;
+    h.run();
+    click(&mut h, P2(4000.0, 0.0));
+    assert!(h.state().selection.is_empty() && h.state().picked_linked().is_none());
+}
+
+#[test]
+fn a_linked_model_is_picked_in_3d_and_in_a_section_too() {
+    let path = shell("views");
+    let mut h = app("section {\"start\": [-1000, -1000], \"end\": [9000, -1000], \"depth\": 9000}");
+    h.state_mut().link_path(&path);
+    h.run();
+    let _ = std::fs::remove_file(&path);
+    let link = links(&h);
+    h.state_mut().selection.clear();
+    press(&mut h, "Default 3D View");
+    let at = h.state().screen3([4000.0, -100.0, 1500.0]);
+    click_at(&mut h, at);
+    assert_eq!(h.state().selection, link, "3D");
+    // Tab goes to the wall itself, and again back to the link.
+    key(&mut h, Key::Tab);
+    click_at(&mut h, at);
+    assert!(h.state().selection.is_empty() && h.state().picked_linked().is_some());
+    key(&mut h, Key::Tab);
+    click_at(&mut h, at);
+    assert_eq!(h.state().selection, link);
+    h.state_mut().selection.clear();
+    let view = ids(&h, "section")[0];
+    h.state_mut().open_sheet(Sheet::Section(view));
+    h.run();
+    click(&mut h, P2(4000.0, 1500.0));
+    assert_eq!(h.state().selection, link, "an elevation: {}", h.state().status.text);
 }
 
 #[test]

@@ -199,7 +199,7 @@ impl Modal {
             .with_resizable(false)
             .with_minimize_button(false)
             .with_window_level(crate::own_window::level(crate::own_window::app_focused(ctx)));
-        let (close, measured) = ctx.show_viewport_immediate(id, builder, |ui, _| {
+        let (close, measured, alone) = ctx.show_viewport_immediate(id, builder, |ui, _| {
             let ctx = ui.ctx().clone();
             // The viewport asked outside `data_mut`: the context's lock is held there, and asking for it again never returns.
             let here = ctx.viewport_id();
@@ -216,12 +216,17 @@ impl Modal {
             let asked = ctx.input(|i| i.viewport().close_requested());
             // What opened in it (a colour picker, a list) is drawn in the same window and cut at its edge, so the window
             // holds it too.
+            let listing = egui::Popup::is_any_open(&ctx);
             let popups: Vec<Rect> = ctx.memory(|m| {
                 let layers = m.areas().visible_layer_ids();
-                layers.iter().filter(|l| matches!(l.order, Order::Middle | Order::Foreground)).filter_map(|l| m.area_rect(l.id)).collect()
+                layers.iter().filter(|l| matches!(l.order, Order::Middle | Order::Foreground)).filter_map(|l| m.area_rect(l.id)).filter(|_| listing).collect()
             });
-            (close || escape || asked, holding(all, dialog, &popups))
+            let pointer = ctx.input(|i| i.pointer.interact_pos().or(i.pointer.latest_pos()));
+            (close || escape || asked, holding(all, dialog, &popups, pointer), popups.is_empty())
         });
+        // While a list is open its window only grows: one that shrank to the list once it stood clear jumped out and back each
+        // time a list was opened.
+        let measured = if alone { measured } else { measured.max(size) };
         let measured = measured.min(room + vec2(2.0 * DIALOG_MARGIN, 0.0));
         if (measured - size).length() > 0.5 {
             ctx.data_mut(|d| d.insert_temp(size_id, measured));
@@ -232,21 +237,28 @@ impl Modal {
 }
 
 /// How big a dialog's window of its own must be to hold the dialog (`dialog`) and each popup open in it whole: egui keeps a
-/// popup inside the window (`window`), pushing it against an edge and cutting it there when the window is too small, so a
-/// popup against an edge asks for its own size more, below and to the right, where it would stand by what opened it; once
-/// it stands there, clear of the edge, the window holds it with a margin for its shadow and no more.
-fn holding(window: Rect, dialog: Rect, popups: &[Rect]) -> Vec2 {
+/// popup inside the window (`window`), pushing it against an edge and cutting it there when the window is too small. One
+/// against the top or the bottom asks for its own height more below what opened it, which the `pointer` is on; one at a side
+/// is only moved along, so the window gets no wider for it unless it is narrower than the popup.
+fn holding(window: Rect, dialog: Rect, popups: &[Rect], pointer: Option<Pos2>) -> Vec2 {
     const SHADOW: f32 = 12.0;
-    let mut need = dialog;
+    let mut need = dialog.max - window.min;
     for p in popups {
-        need = need.union(p.expand(SHADOW));
         let inside = window.shrink(1.0);
-        let pushed = p.min.x <= inside.min.x || p.min.y <= inside.min.y || p.max.x >= inside.max.x || p.max.y >= inside.max.y;
-        if pushed {
-            need = need.union(Rect::from_min_size(window.min, dialog.size() + p.size() + Vec2::splat(SHADOW)));
+        let wide = p.width() + 2.0 * SHADOW;
+        if wide > need.x {
+            need.x = wide;
         }
+        let pushed = p.min.y <= inside.min.y || p.max.y >= inside.max.y;
+        let bottom = if pushed {
+            let under = pointer.map_or(dialog.max.y, |q| (q.y + 16.0).min(dialog.max.y));
+            under - window.min.y + p.height() + SHADOW
+        } else {
+            p.max.y - window.min.y + SHADOW
+        };
+        need.y = need.y.max(bottom);
     }
-    need.max - window.min
+    need
 }
 
 /// The room a dialog has: the main window's, also for a dialog in a window of its own, whose window is only as big as what it

@@ -1154,9 +1154,8 @@ impl BimApp {
                     if self.options_refused() {
                         return;
                     }
-                    if let Some(c) = wall.and_then(|id| self.picked_curve_at(id, raw)) {
-                        self.add_sketch_lines(vec![c]);
-                    }
+                    let picked = wall.map_or_else(Vec::new, |id| self.picked_curves_at(id, raw));
+                    self.add_sketch_lines(picked);
                     return;
                 }
                 _ => {
@@ -1366,7 +1365,7 @@ impl BimApp {
             // Pick Lines: the picked line beside the one under the pointer, by the Options Bar's Offset.
             (Tool::SketchLine(_), _) if self.shape() == draw::Shape::PickLines => {
                 let Some(id) = wall else { return };
-                if let Some(c) = self.picked_curve_at(id, view.mm(q)) {
+                for c in self.picked_curves_at(id, view.mm(q)) {
                     p.add(Shape::line(c.points().into_iter().map(at).collect(), stroke));
                 }
             }

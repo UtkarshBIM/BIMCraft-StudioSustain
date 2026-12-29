@@ -3777,7 +3777,7 @@ pub struct Face {
     pub tris: Vec<[P3; 3]>,
 }
 
-/// Where a level's name goes in a 3D view: a vertical plane, unseen, past the right end of its
+/// Where a level's name goes in a 3D view: a vertical plane (lying on the level when seen from above or below), unseen, past the right end of its
 /// plane's far edges and in line with the one that ends there, lettered with the name. It is where an
 /// elevation marker (an annotation family, later) will stand.
 #[derive(Clone, Debug, PartialEq)]
@@ -4922,11 +4922,24 @@ impl Scene {
         cam
     }
 
-    /// Each level's head as `cam` sees it: see [`LevelHead`].
     /// The elements a selection box between pixels `a` and `b` of the picture through `cam` picks, of those `look` shows: from
     /// the left (`crossing` false) those wholly inside it, from the right those it touches too. As Revit's, it goes by where
     /// the model is, not what's in front: what lies behind something else is boxed as well.
     pub fn in_box(&self, cam: &Camera, a: (f64, f64), b: (f64, f64), crossing: bool, look: &Look) -> Vec<Id> {
+        self.in_box_by(cam, a, b, crossing, look, &|id| (!crate::link::is_linked(id)).then_some(id))
+    }
+
+    /// [`Scene::in_box`] of what `key` counts each element as, and passes over where it says none: a link's elements as the
+    /// link, which a window takes when all of it is inside.
+    pub fn in_box_by(
+        &self,
+        cam: &Camera,
+        a: (f64, f64),
+        b: (f64, f64),
+        crossing: bool,
+        look: &Look,
+        key: &dyn Fn(Id) -> Option<Id>,
+    ) -> Vec<Id> {
         let (lo, hi) = (P2(a.0.min(b.0), a.1.min(b.1)), P2(a.0.max(b.0), a.1.max(b.1)));
         let inside = |q: P2| q.0 >= lo.0 && q.0 <= hi.0 && q.1 >= lo.1 && q.1 <= hi.1;
         let corners = [lo, P2(hi.0, lo.1), hi, P2(lo.0, hi.1)];
@@ -4945,7 +4958,8 @@ impl Scene {
         };
         // Each element: whether all of it is inside, and whether any of it is.
         let mut seen: BTreeMap<Id, (bool, bool)> = BTreeMap::new();
-        for t in self.tris.iter().filter(|t| t.seen_in(look) && !crate::link::is_linked(t.owner)) {
+        for t in self.tris.iter().filter(|t| t.seen_in(look)) {
+            let Some(id) = key(t.owner) else { continue };
             let on = t.p.map(|p| {
                 let (x, y, _) = cam.project(p);
                 P2(x, y)
@@ -4953,13 +4967,14 @@ impl Scene {
             if on.iter().any(|q| !(q.0.is_finite() && q.1.is_finite())) {
                 continue;
             }
-            let e = seen.entry(t.owner).or_insert((true, false));
+            let e = seen.entry(id).or_insert((true, false));
             *e = (e.0 && on.iter().all(|q| inside(*q)), e.1 || (crossing && touches(&on)) || on.iter().any(|q| inside(*q)));
         }
         // The levels, which are lines and a head over the picture rather than surfaces: by what of them is drawn, as Revit
         // boxes them, the far edges of each plane and its head.
         let shown = |id: Id| look.shows(id).then_some((Rgb(0, 0, 0), false));
         for marks in level_marks(&self.levels, cam, &shown) {
+            let Some(id) = key(marks.id) else { continue };
             let head = marks.head.iter().copied();
             let ends = marks.lines.iter().filter(|(_, w)| *w == 2).flat_map(|([a, b], _)| [*a, *b]);
             let on: Vec<P2> = head
@@ -4974,7 +4989,8 @@ impl Scene {
             }
             let all = on.iter().all(|q| inside(*q));
             let any = on.iter().any(|q| inside(*q)) || (crossing && on.chunks(2).any(|s| s.len() == 2 && touches(&[s[0], s[1], s[1]])));
-            seen.insert(marks.id, (all, any));
+            let e = seen.entry(id).or_insert((true, false));
+            *e = (e.0 && all, e.1 || any);
         }
         seen.into_iter().filter(|(_, (all, any))| if crossing { *any } else { *all }).map(|(id, _)| id).collect()
     }
@@ -6038,20 +6054,43 @@ impl Scene {
     }
 }
 
+/// How much of its length an edge must show on screen for a level's name to go on its line: less (about 14° off the line of
+/// sight) and the name would be seen edge-on, so it goes on the other far edge.
+const HEAD_TURN: f64 = 0.25;
+/// How steeply (degrees off the horizon) a view looks before the levels' names lie flat: standing, they would be edge-on.
+const HEAD_FLAT: f64 = 65.0;
+
 /// Each of `levels`' heads as `cam` sees it: see [`LevelHead`].
 fn heads(levels: &[(Id, String, [P3; 4])], cam: &Camera) -> Vec<LevelHead> {
     let px = 1.0 / cam.scale.max(1e-9);
+    let flat = cam.elevation.abs() > HEAD_FLAT;
+    // Of the turn of an edge's direction on screen, the part across the view: 1 square to it, 0 along the line of sight.
+    let across = |d: P3| dot(d, cam.axes().1).abs();
     levels
         .iter()
-        .map(|(id, name, c)| {
+        .enumerate()
+        .map(|(i, (id, name, c))| {
             let near = nearest(cam, c);
             let (far, sides) = (c[(near + 2) % 4], [c[(near + 1) % 4], c[(near + 3) % 4]]);
+            let right = |p: P3| cam.project(p).0;
             // The far edges' outer ends: the one further right.
-            let end = if cam.project(sides[0]).0 >= cam.project(sides[1]).0 { sides[0] } else { sides[1] };
-            let d = unit(sub(end, far));
+            let (end, other) = if right(sides[0]) >= right(sides[1]) { (sides[0], sides[1]) } else { (sides[1], sides[0]) };
+            let mut d = unit(sub(end, far));
+            let mut end = end;
+            // That edge runs along the line of sight (a view from a side): the other far edge's right end.
+            if across(d) < HEAD_TURN && across(unit(sub(other, far))) > across(d) {
+                let (from, to) = if right(far) >= right(other) { (other, far) } else { (far, other) };
+                (d, end) = (unit(sub(to, from)), to);
+            }
             let (w, h) = (f64::from(crate::font::width(name, HEAD_TEXT) + 2.0 * HEAD_PAD) * px, f64::from(HEAD_TEXT + 2.0 * HEAD_PAD) * px);
-            let foot = add(end, mul(d, 2.0 * f64::from(HEAD_PAD) * px));
-            let up = [0.0, 0.0, h];
+            let mut foot = add(end, mul(d, 2.0 * f64::from(HEAD_PAD) * px));
+            let mut up = [0.0, 0.0, h];
+            if flat {
+                // Lying on the level, read from the eye's side; one level over another, so their names stand in a column.
+                let way = if cam.elevation >= 0.0 { 1.0 } else { -1.0 };
+                up = [-d[1] * h * way, d[0] * h * way, 0.0];
+                foot = add(foot, mul(up, i as f64));
+            }
             let corners = [foot, add(foot, mul(d, w)), add(add(foot, mul(d, w)), up), add(foot, up)];
             LevelHead { level: *id, name: name.clone(), corners }
         })
@@ -6083,10 +6122,10 @@ fn level_marks(levels: &[(Id, String, [P3; 4])], cam: &Camera, color: &dyn Fn(Id
                 lines.push((seen, 2));
             }
         }
-        let [foot, along, ..] = head.corners;
-        let (d, px) = (unit(sub(along, foot)), 1.0 / cam.scale.max(1e-9));
+        let [foot, along, _, over] = head.corners;
+        let (d, up, px) = (unit(sub(along, foot)), unit(sub(over, foot)), 1.0 / cam.scale.max(1e-9));
         let height = f64::from(HEAD_TEXT + 2.0 * HEAD_PAD);
-        let to3 = |(x, y): (f32, f32)| add(add(foot, mul(d, f64::from(x) * px)), [0.0, 0.0, (height - f64::from(y)) * px]);
+        let to3 = |(x, y): (f32, f32)| add(add(foot, mul(d, f64::from(x) * px)), mul(up, (height - f64::from(y)) * px));
         for stroke in crate::font::strokes(&head.name, HEAD_PAD, HEAD_PAD + HEAD_TEXT, HEAD_TEXT) {
             for seg in stroke.windows(2) {
                 if let [a, b] = seg
@@ -7252,8 +7291,13 @@ impl Image {
 
     /// The element the pixel at `(x, y)` shows.
     pub fn pick(&self, x: f64, y: f64) -> Option<Id> {
+        self.pick_linked(x, y).filter(|id| !crate::link::is_linked(*id))
+    }
+
+    /// [`Image::pick`], a linked model's element too, by the id the views give it.
+    pub fn pick_linked(&self, x: f64, y: f64) -> Option<Id> {
         let t = *self.hit.get(self.index(x, y)?)?;
-        self.owners.get(t as usize).copied().filter(|id| !crate::link::is_linked(*id))
+        self.owners.get(t as usize).copied()
     }
 
     /// The face of the element the pixel at `(x, y)` shows, as paint names it: `exterior` or `interior` for a wall's, `top` or
@@ -7266,11 +7310,16 @@ impl Image {
     /// The elements the picture shows in the box from pixel `a` to `b`: those it shows only
     /// inside it, or with `crossing`, any of.
     pub fn in_box(&self, a: (f64, f64), b: (f64, f64), crossing: bool) -> Vec<Id> {
+        self.in_box_by(a, b, crossing, &|id| (!crate::link::is_linked(id)).then_some(id))
+    }
+
+    /// [`Image::in_box`] of what `key` counts each element as, and passes over where it says none.
+    pub fn in_box_by(&self, a: (f64, f64), b: (f64, f64), crossing: bool, key: &dyn Fn(Id) -> Option<Id>) -> Vec<Id> {
         let (lo, hi) = ((a.0.min(b.0), a.1.min(b.1)), (a.0.max(b.0), a.1.max(b.1)));
         // Each element: whether all of it is inside, and whether any of it is.
         let mut seen: BTreeMap<Id, (bool, bool)> = BTreeMap::new();
         for (k, t) in self.hit.iter().enumerate() {
-            let Some(&id) = self.owners.get(*t as usize).filter(|id| !crate::link::is_linked(**id)) else { continue };
+            let Some(id) = self.owners.get(*t as usize).copied().and_then(key) else { continue };
             let (x, y) = self.view_at(k);
             let inside = (lo.0..=hi.0).contains(&x) && (lo.1..=hi.1).contains(&y);
             let e = seen.entry(id).or_insert((true, false));

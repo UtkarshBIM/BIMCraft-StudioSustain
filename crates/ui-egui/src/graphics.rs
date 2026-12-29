@@ -61,6 +61,9 @@ pub(crate) struct VgDialog {
     draft: Graphics,
     tab: usize,
     pick: Option<Pick>,
+    /// The other rows highlighted with it (Ctrl or Shift and a click, All, Invert): a box ticked, a cell overridden on one of
+    /// them is on all.
+    picks: Vec<Pick>,
     listed: BTreeSet<Id>,
     cell: Option<CellEdit>,
     search: String,
@@ -170,6 +173,7 @@ impl VgDialog {
             draft,
             tab,
             pick: None,
+            picks: Vec::new(),
             listed: BTreeSet::new(),
             cell: None,
             search: String::new(),
@@ -188,6 +192,7 @@ impl VgDialog {
             draft: graphics,
             tab: 0,
             pick: None,
+            picks: Vec::new(),
             listed: BTreeSet::new(),
             cell: None,
             search: String::new(),
@@ -280,6 +285,7 @@ impl BimApp {
             own,
             tab,
             pick: None,
+            picks: Vec::new(),
             listed,
             cell: None,
             search: String::new(),
@@ -409,6 +415,7 @@ impl BimApp {
                             if ui.selectable_label(d.tab == i, t(label)).clicked() {
                                 d.tab = i;
                                 d.pick = None;
+                                d.picks.clear();
                             }
                         }
                     });
@@ -856,6 +863,47 @@ fn put(d: &mut VgDialog, model: &Model, pick: &Pick, o: Override) {
     }
 }
 
+impl VgDialog {
+    /// Whether row `pick` is highlighted.
+    fn highlighted(&self, pick: &Pick) -> bool {
+        self.pick.as_ref() == Some(pick) || self.picks.contains(pick)
+    }
+
+    /// A click on row `n` of `rows`: that row alone; with Ctrl, it joins or leaves the others; with Shift, every row from the
+    /// last clicked to it.
+    fn highlight(&mut self, rows: &[Row], n: usize, held: egui::Modifiers) {
+        let Some(row) = rows.get(n) else { return };
+        let from = self.pick.as_ref().and_then(|p| rows.iter().position(|r| r.pick == *p));
+        if held.shift
+            && let Some(from) = from
+        {
+            self.picks = rows[from.min(n)..=from.max(n)].iter().map(|r| r.pick.clone()).collect();
+        } else if held.command {
+            let was = self.highlighted(&row.pick);
+            self.picks.extend(self.pick.take().filter(|p| !self.picks.contains(p)));
+            if was {
+                self.picks.retain(|p| *p != row.pick);
+                self.pick = self.picks.last().cloned();
+            } else {
+                self.picks.push(row.pick.clone());
+                self.pick = Some(row.pick.clone());
+            }
+        } else {
+            self.pick = Some(row.pick.clone());
+            self.picks.clear();
+        }
+    }
+
+    /// The rows of `rows` a change to row `n` is made to: all those highlighted when it is one of them, else itself.
+    fn reached<'a>(&self, rows: &'a [Row], n: usize) -> Vec<&'a Row> {
+        match rows.get(n) {
+            Some(r) if self.highlighted(&r.pick) => rows.iter().filter(|r| self.highlighted(&r.pick)).collect(),
+            Some(r) => vec![r],
+            None => Vec::new(),
+        }
+    }
+}
+
 /// A column of the table that opens an editor, as Revit's: a style's lines or its patterns, in projection or where the
 /// view cuts, or the surface's transparency.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -873,6 +921,20 @@ impl Cell {
 
     fn cut(self) -> bool {
         matches!(self, Cell::CutLines | Cell::CutPatterns)
+    }
+
+    /// `was` with this cell as `from` has it, the rest of it left: what the other highlighted rows take of the one edited.
+    fn onto(self, from: &Override, mut was: Override) -> Override {
+        let (style, to) = if self.cut() { (&from.cut, &mut was.cut) } else { (&from.projection, &mut was.projection) };
+        match self {
+            Cell::ProjectionLines | Cell::CutLines => (to.color, to.weight, to.dash) = (style.color, style.weight, style.dash),
+            Cell::ProjectionPatterns | Cell::CutPatterns => {
+                let s = style.clone();
+                (to.fill, to.foreground, to.background, to.no_fill) = (s.fill, s.foreground, s.background, s.no_fill);
+            }
+            Cell::Transparency => was.transparency = from.transparency,
+        }
+        was
     }
 
     /// The column's heading, under its group's.
@@ -909,6 +971,8 @@ impl Cell {
 /// row's override as edited, and the pens a weight starts at, the row's object style.
 pub(crate) struct CellEdit {
     pick: Pick,
+    /// The other rows highlighted, and their overrides: OK gives them the cell as edited.
+    others: Vec<(Pick, Override)>,
     name: String,
     cell: Cell,
     over: Override,
@@ -1004,11 +1068,12 @@ fn table(ui: &mut Ui, d: &mut VgDialog, model: &Model, rows: &[Row], cols: &Colu
         for (n, row) in rows.iter().enumerate() {
             let (r, clicked) = ui.allocate_exact_size(vec2(total, ROW_H), Sense::click());
             if clicked.clicked() {
-                d.pick = Some(row.pick.clone());
+                d.highlight(rows, n, ui.input(|i| i.modifiers));
             }
             let picked = d.pick.as_ref() == Some(&row.pick);
+            let highlighted = d.highlighted(&row.pick);
             let p = ui.painter().clone();
-            if picked {
+            if highlighted {
                 p.rect_filled(r, 0.0, pal().select_fill);
             } else if n % 2 == 1 {
                 p.rect_filled(r, 0.0, ui.visuals().faint_bg_color);
@@ -1016,8 +1081,11 @@ fn table(ui: &mut Ui, d: &mut VgDialog, model: &Model, rows: &[Row], cols: &Colu
             p.hline(r.x_range(), r.bottom(), line);
             let cell = |x: f32, w: f32| Rect::from_min_size(pos2(x, r.top()), vec2(w, ROW_H));
             // Visibility, ticked to show it: a subcategory off unless shown (Rooms > Reference) is shown only by saying so.
-            let off = matches!(&row.pick, Pick::Category(c) if bimcraft_core::graphics::off_unless_shown(c)
-                || (three_d && bimcraft_core::graphics::OFF_IN_3D.contains(&c.as_str())));
+            let off_unless = |pick: &Pick| {
+                matches!(pick, Pick::Category(c) if bimcraft_core::graphics::off_unless_shown(c)
+                || (three_d && bimcraft_core::graphics::OFF_IN_3D.contains(&c.as_str())))
+            };
+            let off = off_unless(&row.pick);
             let mut visible = !row.over.hidden && (!off || row.over.shown);
             // A subcategory's box well in from its category's, which stands after the fold arrow.
             let indent = if row.sub { 14.0 + ui.spacing().item_spacing.x + 24.0 } else { 0.0 };
@@ -1038,7 +1106,10 @@ fn table(ui: &mut Ui, d: &mut VgDialog, model: &Model, rows: &[Row], cols: &Colu
                 c.add_space(14.0 + c.spacing().item_spacing.x);
             }
             if c.add_enabled(enabled, Checkbox::new(&mut visible, &row.name)).changed() {
-                edits.push((row.pick.clone(), Override { hidden: !visible, shown: visible && off, ..row.over.clone() }));
+                for r in d.reached(rows, n) {
+                    let shown = visible && off_unless(&r.pick);
+                    edits.push((r.pick.clone(), Override { hidden: !visible, shown, ..r.over.clone() }));
+                }
             }
             // The cells: Override… on the row picked, what each overrides on the rest.
             let mut x = r.left() + NAME_W;
@@ -1053,8 +1124,14 @@ fn table(ui: &mut Ui, d: &mut VgDialog, model: &Model, rows: &[Row], cols: &Colu
                 let b = c.add_enabled(enabled, Button::new(if picked { t("Override…") } else { "" }).frame(picked));
                 b.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, name.clone()));
                 if b.clicked() {
+                    if !highlighted {
+                        d.picks.clear();
+                    }
+                    let others = d.reached(rows, n).into_iter().filter(|r| r.pick != row.pick).map(|r| (r.pick.clone(), r.over.clone()));
+                    let others = others.collect();
                     d.pick = Some(row.pick.clone());
                     d.cell = Some(CellEdit {
+                        others,
                         pick: row.pick.clone(),
                         name: row.name.clone(),
                         cell: *k,
@@ -1075,7 +1152,7 @@ fn table(ui: &mut Ui, d: &mut VgDialog, model: &Model, rows: &[Row], cols: &Colu
             let h = c.add_enabled(enabled, Checkbox::without_text(&mut half));
             h.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, enabled, half, name.clone()));
             if h.changed() {
-                edits.push((row.pick.clone(), Override { halftone: half, ..row.over.clone() }));
+                edits.extend(d.reached(rows, n).into_iter().map(|r| (r.pick.clone(), Override { halftone: half, ..r.over.clone() })));
             }
             x += HALFTONE_W;
             // Detail Level: each category drawn at the view's, until a category can have its own.
@@ -1191,6 +1268,10 @@ fn cell_window(ctx: &Context, d: &mut VgDialog, model: &Model) {
             });
         });
     if ok {
+        for (pick, was) in std::mem::take(&mut e.others) {
+            let over = e.cell.onto(&e.over, was);
+            put(d, model, &pick, over);
+        }
         let pick = e.pick.clone();
         put(d, model, &pick, e.over);
     } else if !(cancel || r.should_close()) {
@@ -1198,18 +1279,22 @@ fn cell_window(ctx: &Context, d: &mut VgDialog, model: &Model) {
     }
 }
 
-/// All, None and Invert: every row of `rows` shown, hidden, or the other way about.
-fn visibility_buttons(ui: &mut Ui, d: &mut VgDialog, model: &Model, rows: &[Row], enabled: bool) {
+/// All, None and Invert: every row of `rows` highlighted, none, or those that weren't, as Revit's do: what is done to one
+/// highlighted row is then done to all of them.
+fn highlight_buttons(ui: &mut Ui, d: &mut VgDialog, rows: &[Row], enabled: bool) {
     for label in ["All", "None", msg!("Invert")] {
         if ui.add_enabled(enabled && !rows.is_empty(), Button::new(t(label)).min_size(vec2(64.0, 0.0))).clicked() {
-            for row in rows {
-                let hidden = match label {
-                    "All" => false,
-                    "None" => true,
-                    _ => !row.over.hidden,
-                };
-                put(d, model, &row.pick, Override { hidden, ..row.over.clone() });
-            }
+            let now: Vec<Pick> = rows
+                .iter()
+                .filter(|r| match label {
+                    "All" => true,
+                    "None" => false,
+                    _ => !d.highlighted(&r.pick),
+                })
+                .map(|r| r.pick.clone())
+                .collect();
+            d.pick = now.first().cloned();
+            d.picks = now;
         }
     }
 }
@@ -1265,7 +1350,7 @@ fn categories(ui: &mut Ui, d: &mut VgDialog, model: &Model, shown: &Graphics, na
     ui.add_space(6.0);
     let mut styles = false;
     ui.horizontal(|ui| {
-        visibility_buttons(ui, d, model, &rows, enabled);
+        highlight_buttons(ui, d, &rows, enabled);
         if model_tab {
             ui.add_space(16.0);
             ui.label(RichText::new(t("Categories not overridden are drawn as Object Styles sets them.")).color(pal().muted));

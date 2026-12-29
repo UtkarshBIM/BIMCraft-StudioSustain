@@ -184,6 +184,11 @@ impl Views {
         self.kept(m).2.get(&id).copied()
     }
 
+    /// Where each element the views' model of `m` brought in comes from: the same one while no link of it changes.
+    pub fn origins(&self, m: &Arc<Model>) -> Arc<Origins> {
+        self.kept(m).2
+    }
+
     fn kept(&self, m: &Arc<Model>) -> Kept {
         let kept = self.last.lock().ok().and_then(|l| l.clone());
         if let Some(k) = &kept

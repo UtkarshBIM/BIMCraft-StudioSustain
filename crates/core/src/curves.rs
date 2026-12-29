@@ -1360,6 +1360,56 @@ fn refit_with(truth: &dyn Fn(f64) -> P2, range: (f64, f64), mut points: Vec<P2>,
     Curve::Fit { points, tangents }
 }
 
+/// How far an arc may lie from the ellipse or the spline it stands for, mm: less than a wall is built to.
+const ARC_TOL: f64 = 2.0;
+
+/// An ellipse or a spline as arcs end to end, each from one point of it through its middle to the next, none further than
+/// [`ARC_TOL`] from it: what is built along it where only lines and arcs can be, as a wall is. Any other curve's own segments.
+pub fn arcs_along(c: &Curve) -> Vec<(P2, P2, f64)> {
+    match c {
+        Curve::Poly { arcs, .. } => {
+            return c.segments().iter().enumerate().map(|(i, s)| (s.start, s.end, arcs.get(i).copied().unwrap_or(0.0))).collect();
+        }
+        Curve::Circle { centre, radius } => {
+            let (a, b) = (*centre + P2(*radius, 0.0), *centre - P2(*radius, 0.0));
+            return vec![(a, b, 180.0), (b, a, 180.0)];
+        }
+        _ => {}
+    }
+    fn part(c: &Curve, (t0, a): (f64, P2), (t1, b): (f64, P2), deep: usize, out: &mut Vec<(P2, P2, f64)>) {
+        let at = |k: f64| c.at(t0 + (t1 - t0) * k);
+        let mid = at(0.5);
+        let arc = Curve::arc_through(a, b, mid);
+        let turn = match &arc {
+            Curve::Poly { arcs, .. } => arcs.first().copied().unwrap_or(0.0),
+            _ => 0.0,
+        };
+        let near = turn.abs() <= 120.0 && [0.125, 0.25, 0.375, 0.625, 0.75, 0.875].iter().all(|k| arc.dist(at(*k)) <= ARC_TOL);
+        if near || deep == 0 || a.dist(mid) <= 10.0 {
+            if a.dist(b) > TOL {
+                out.push((a, b, turn));
+            }
+            return;
+        }
+        let tm = (t0 + t1) / 2.0;
+        part(c, (t0, a), (tm, mid), deep - 1, out);
+        part(c, (tm, mid), (t1, b), deep - 1, out);
+    }
+    let (t0, t1) = c.domain();
+    // From a start fine enough that a curve running back on itself isn't taken for a short one; a spline's, from its knots.
+    let n = match c {
+        Curve::Spline { control, .. } => control.len().saturating_sub(3).clamp(1, 512),
+        Curve::Fit { points, .. } => points.len().saturating_sub(1).clamp(1, 512),
+        _ => 4,
+    };
+    let mut out = Vec::new();
+    for i in 0..n {
+        let (a, b) = (t0 + (t1 - t0) * i as f64 / n as f64, t0 + (t1 - t0) * (i + 1) as f64 / n as f64);
+        part(c, (a, c.at(a)), (b, c.at(b)), 6, &mut out);
+    }
+    out
+}
+
 /// A copy of an ellipse or a spline `by` mm to its left (to its right when negative), as a spline through points lying
 /// within [`FIT_TOL`] of the true offset: Revit's Offset can't do these. None where it would fold over itself, or isn't a
 /// curve that can be drawn.

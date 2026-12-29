@@ -265,11 +265,11 @@ enum Picker {
 }
 
 impl Picker {
-    /// What the picture shows at pixel `(x, y)`, taken through `cam`.
+    /// What the picture shows at pixel `(x, y)`, taken through `cam`, a linked model's element too.
     fn at(&self, cam: &Camera, x: f64, y: f64) -> Option<Hit> {
         match self {
-            Picker::Image(i) => Some(Hit { id: i.pick(x, y)?, face: i.face(x, y).unwrap_or("") }),
-            Picker::Mesh(m, tints, cut) => m.pick_cut(cam, tints, *cut, x, y),
+            Picker::Image(i) => Some(Hit { id: i.pick_linked(x, y)?, face: i.face(x, y).unwrap_or("") }),
+            Picker::Mesh(m, tints, cut) => m.pick_linked(cam, tints, *cut, x, y),
         }
     }
 
@@ -2400,6 +2400,7 @@ impl BimApp {
         let pasting = self.tool == Tool::Paste && sketch_z.is_none() && !picking;
         let paste_plane = pasting.then(|| model.work_plane(active).resolve(&model).ok()).flatten();
         let paste_box = paste_plane.and_then(|_| self.paste_extent(&bimcraft_core::clipboard::Frame::ThreeD));
+        let origins = self.link_origins();
         let o = &mut self.orbit;
         o.detail_most = self.scan_points;
         (o.rect, o.ppp) = (rect, ppp);
@@ -2717,7 +2718,10 @@ impl BimApp {
         // A box let go: what it picks, as the picture is now.
         let boxed_ids = selected_box
             .filter(|_| sketch_z.is_none() && self.roof_edge_edit.is_none())
-            .map(|(from, to)| scene.in_box(&cam, px(from), px(to), to.x < from.x, &o.look(&model)));
+            .map(|(from, to)| {
+                let key = |id: Id| if bimcraft_core::link::is_linked(id) { origins.get(&id).map(|(link, _)| *link) } else { Some(id) };
+                scene.in_box_by(&cam, px(from), px(to), to.x < from.x, &o.look(&model), &key)
+            });
         // On the card when the user asked for it and it can draw what the view shows; else on the processor.
         let mesh = match o.card_mesh(ui.ctx(), &mut self.card, card_ready) {
             OnCard::Loading => {
@@ -2739,7 +2743,10 @@ impl BimApp {
             // picture shows there stands in front of it.
             let edge = view3d::box_at(&model, &cam, &look3, (x, y), reach)
                 .filter(|(_, z)| surface(picker, &cam, at).is_none_or(|s| cam.project(s.at).2 <= z + cam.slack(1.5, *z)));
-            edge.map(|(id, _)| Hit { id, face: "" }).or_else(|| picker.as_ref().and_then(|p| p.at(&cam, x, y)))
+            // Only Modify takes a linked model's element: no tool changes one.
+            edge.map(|(id, _)| Hit { id, face: "" })
+                .or_else(|| picker.as_ref().and_then(|p| p.at(&cam, x, y)))
+                .filter(|h| modify || !bimcraft_core::link::is_linked(h.id))
         };
         // The view's dimensions, as the core draws them through this camera: over the picture, whichever painter drew it, and
         // picked where they are drawn.
@@ -2771,6 +2778,10 @@ impl BimApp {
         // its rails, posts, balusters and panels there.
         let tab = ui.input(|i| i.key_pressed(egui::Key::Tab));
         let tabbed = std::mem::take(&mut self.tab_cycle) | std::mem::take(&mut self.face_cycle) | tab;
+        // A linked model's element stands for its link, until Tab steps into it.
+        let on_link = modify && hovered.is_some_and(bimcraft_core::link::is_linked);
+        let hovered = if modify { self.linked.hover(&model, &origins, hovered, tabbed, pinned_too) } else { hovered };
+        let tabbed = tabbed && !on_link;
         // Tab's chain of the lines under the pointer: their axes projected as the picture shows them.
         let chaining = modify && self.sketch.is_none() && self.roof_edge_edit.is_none();
         let (chain_under, chain_lines) = if chaining && (tabbed || self.canvas.chain_active) {
@@ -2878,12 +2889,16 @@ impl BimApp {
         // selected stays as it is drawn, for the part Tab picks to be seen on it.
         let mut hover_lit: Vec<Id> =
             if modify { crate::groups::hover_lit(&model, hovered, scope.as_ref(), pick_mode) } else { hovered.into_iter().collect() };
+        if hovered.is_some_and(|id| !self.selection.contains(&id)) {
+            hover_lit = self.linked.with(&self.session, hover_lit);
+        }
         for id in self.canvas.chain_members() {
             if !hover_lit.contains(&id) {
                 hover_lit.push(id);
             }
         }
         let tinted = crate::curtain::tinted_selection(&model, &lit_ids);
+        let lit_set: std::collections::HashSet<Id> = lit_ids.iter().copied().collect();
         let mut tints: Vec<(Id, Rgb)> = tinted
             .iter()
             .chain(trim_first.iter())
@@ -2892,7 +2907,7 @@ impl BimApp {
             .chain(
                 hover_lit
                     .iter()
-                    .filter(|id| self.roof_edge_edit.is_none() && !lit_ids.contains(id))
+                    .filter(|id| self.roof_edge_edit.is_none() && !lit_set.contains(id))
                     .map(|id| (*id, rgb(canvas_pal().hover))),
             )
             .collect();
@@ -3469,6 +3484,7 @@ impl BimApp {
             // A member of a group is picked as its group, as in a plan.
             Some(found) if modify => {
                 let chain = self.canvas.chain_members();
+                let found = self.linked.hover(&model, &origins, found, false, self.select_pinned);
                 let picked: Vec<Id> = if chain.is_empty() { found.into_iter().collect() } else { chain };
                 let found = self.group_picks(&model, &picked, true);
                 self.pick_up(found, click_modifiers(ui));

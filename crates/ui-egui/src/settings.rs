@@ -139,6 +139,8 @@ pub struct Settings {
     pub grid_snapping: bool,
     /// Select Pinned Elements (the Select panel's list): a click or a window takes what is pinned too.
     pub select_pinned: bool,
+    /// Select Links, beside it: a click or a window takes linked models.
+    pub select_links: bool,
     /// Select Elements by Face, in a family document's plans and elevations: a face selects what it is of.
     pub select_by_face: bool,
     /// Drag Elements on Selection, beside it: a drag from the face of what isn't selected is that element's, and selects it.
@@ -217,6 +219,7 @@ impl Settings {
             "point_clouds": {"memory_mb": self.cloud_memory_mb, "points_3d": self.cloud_points_3d, "index_dir": self.cloud_index_dir},
             "grid_snapping": self.grid_snapping,
             "select_pinned": self.select_pinned,
+            "select_links": self.select_links,
             "guide_style": self.guide_style.code(),
             "compressed_save": self.compressed_save,
             "select_by_face": self.select_by_face,
@@ -286,6 +289,7 @@ impl Settings {
             },
             grid_snapping: v["grid_snapping"].as_bool().unwrap_or(base.grid_snapping),
             select_pinned: v["select_pinned"].as_bool().unwrap_or(base.select_pinned),
+            select_links: v["select_links"].as_bool().unwrap_or(base.select_links),
             guide_style: v["guide_style"].as_str().and_then(GuideStyle::from_code).unwrap_or(base.guide_style),
             compressed_save: v["compressed_save"].as_bool().unwrap_or(base.compressed_save),
             select_by_face: v["select_by_face"].as_bool().unwrap_or(base.select_by_face),
@@ -536,6 +540,7 @@ impl BimApp {
         self.session.index_dir = kept.cloud_index_dir.as_ref().map(std::path::PathBuf::from);
         self.grid_snapping = kept.grid_snapping;
         self.select_pinned = kept.select_pinned;
+        self.select_links = kept.select_links;
         self.guide_style = kept.guide_style;
         self.compressed_save = kept.compressed_save;
         (self.select_by_face, self.drag_on_selection) = (kept.select_by_face, kept.drag_on_selection);
@@ -611,6 +616,7 @@ impl BimApp {
             cloud_index_dir: self.session.index_dir.as_ref().map(|d| d.to_string_lossy().into_owned()),
             grid_snapping: self.grid_snapping,
             select_pinned: self.select_pinned,
+            select_links: self.select_links,
             guide_style: self.guide_style,
             compressed_save: self.compressed_save,
             select_by_face: self.select_by_face,

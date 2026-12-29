@@ -8,6 +8,7 @@ use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
 
+use crate::curves::Curve;
 use crate::dxf::{self, Color, Dxf, Entity, Shape};
 use crate::geom::P2;
 use crate::pen::Pen;
@@ -277,55 +278,192 @@ pub fn nearest<'c>(cad: &'c Cad, ci: &crate::model::CadImport, at: P2, reach: f6
         .map(|(e, d)| (e, d * ci.scale))
 }
 
-/// The line of a placed drawing nearest `at` in plan, of those it shows, within `reach` mm: what Pick Lines draws along, in
-/// the model's millimetres. A line, an arc or a circle comes as itself; a polyline (its arcs drawn as segments) or a hatch's
-/// boundary as its segment nearest `at`. Points and text have no line to pick.
-pub fn nearest_line(cad: &Cad, ci: &crate::model::CadImport, at: P2, reach: f64) -> Option<crate::curves::Curve> {
-    use crate::curves::Curve;
-    let q = crate::model::cad_unplace(ci, at);
-    let within = reach / ci.scale;
+/// A curve of a drawing placed as `ci` is.
+fn placed(c: &Curve, ci: &crate::model::CadImport) -> Curve {
     let place = crate::model::cad_place(ci);
+    c.scaled(P2(0.0, 0.0), ci.scale).map(|p| place(p * (1.0 / ci.scale)))
+}
+
+/// What Pick Lines may take of an entity, drawing units, each with how far it is from `q`: a line, an arc or a circle as itself;
+/// a polyline's segments, each a line or an arc; an ellipse, a spline. Of a run of short chords as an arc is drawn in a drawing
+/// flattened, the arc they lie on ([`arc_of`]). Points and text have none.
+fn curves(e: &dxf::Entity) -> Vec<Curve> {
     let on = |c: P2, r: f64, deg: f64| {
         let (s, k) = deg.to_radians().sin_cos();
         c + P2(r * k, r * s)
     };
-    let mut best: Option<(f64, Curve)> = None;
-    for e in cad.dxf().entities.iter().filter(|e| cad.shows(e, &ci.hidden)) {
+    if !e.curves.is_empty() {
+        return e.curves.clone();
+    }
+    match &e.shape {
+        Shape::Line(a, b) => vec![Curve::line(*a, *b)],
+        Shape::Circle { c, r } => vec![Curve::Circle { centre: *c, radius: *r }],
+        Shape::Arc { c, r, start, end } => {
+            let sweep = (end - start).rem_euclid(360.0);
+            if sweep < 1e-9 {
+                vec![Curve::Circle { centre: *c, radius: *r }]
+            } else {
+                vec![Curve::arc(on(*c, *r, *start), on(*c, *r, *end), sweep)]
+            }
+        }
+        Shape::Polyline { .. } | Shape::Fill { .. } => paths(&e.shape).into_iter().flat_map(|(pts, closed)| unflattened(pts, closed)).collect(),
+        Shape::Point(_) | Shape::Text { .. } => Vec::new(),
+    }
+}
+
+/// How many chords in a row it takes to be read as an arc: fewer, and they are corners.
+const ARC_CHORDS: usize = 4;
+/// The most, degrees, an arc's chords turn from one to the next: a hexagon's sides (60) and an octagon's (45) are sides.
+const ARC_TURN: f64 = 31.0;
+
+/// The segments through `pts`, with each run of [`ARC_CHORDS`] or more equal chords that keep turning by the same angle as the
+/// one arc they were flattened from: a circle, when they go all the way round.
+fn unflattened(mut pts: Vec<P2>, closed: bool) -> Vec<Curve> {
+    pts.dedup();
+    if closed && pts.len() > 2 && pts.first() != pts.last() {
+        pts.extend(pts.first().copied());
+    }
+    let turn = |i: usize| -> Option<f64> {
+        let (a, b, c) = (*pts.get(i)?, *pts.get(i + 1)?, *pts.get(i + 2)?);
+        let (u, v) = (b - a, c - b);
+        let t = u.cross(v).atan2(u.dot(v)).to_degrees();
+        let even = (u.length() - v.length()).abs() <= 0.02 * u.length();
+        (even && t.abs() > 0.05 && t.abs() <= ARC_TURN).then_some(t)
+    };
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let (Some(&a), Some(&b)) = (pts.get(i), pts.get(i + 1)) {
+        let mut n = 1;
+        if let Some(first) = turn(i) {
+            while turn(i + n - 1).is_some_and(|t| (t - first).abs() <= 0.04 * first.abs().max(1.0)) {
+                n += 1;
+            }
+            if n >= ARC_CHORDS
+                && let Some(&end) = pts.get(i + n)
+            {
+                let sweep = first * n as f64;
+                if end.dist(a) <= 1e-6 * (1.0 + a.length()) && (sweep.abs() - 360.0).abs() < 10.0 {
+                    // The chords' corners are on it.
+                    let radius = a.dist(b) / (2.0 * (first.to_radians().abs() / 2.0).sin());
+                    let sum = pts.get(i..i + n).unwrap_or_default().iter().fold(P2(0.0, 0.0), |s, p| s + *p);
+                    out.push(Curve::Circle { centre: sum * (1.0 / n as f64), radius });
+                    i += n;
+                    continue;
+                }
+                if sweep.abs() < 355.0 {
+                    out.push(Curve::arc(a, end, sweep));
+                    i += n;
+                    continue;
+                }
+            }
+        }
+        out.push(Curve::line(a, b));
+        i += 1;
+    }
+    out
+}
+
+/// The entity of a placed drawing nearest `at` in plan, of those it shows, within `reach` mm: its curves, drawing units, and
+/// which of them is nearest.
+fn nearest_entity(cad: &Cad, ci: &crate::model::CadImport, at: P2, reach: f64) -> Option<(usize, Vec<Curve>, usize)> {
+    let q = crate::model::cad_unplace(ci, at);
+    let within = reach / ci.scale;
+    let mut best: Option<(f64, usize, Vec<Curve>, usize)> = None;
+    for (n, e) in cad.dxf().entities.iter().enumerate().filter(|(_, e)| cad.shows(e, &ci.hidden)) {
         let [lo, hi] = e.shape.bounds();
         if q.0 < lo.0 - within || q.0 > hi.0 + within || q.1 < lo.1 - within || q.1 > hi.1 + within {
             continue;
         }
-        let found = match &e.shape {
-            Shape::Line(a, b) => Some((crate::geom::dist_to_segment(q, *a, *b), Curve::line(place(*a), place(*b)))),
-            Shape::Circle { c, r } => Some(((q.dist(*c) - r).abs(), Curve::Circle { centre: place(*c), radius: r * ci.scale })),
-            Shape::Arc { c, r, start, end } => {
-                let sweep = (end - start).rem_euclid(360.0);
-                let curve = if sweep < 1e-9 {
-                    Curve::Circle { centre: place(*c), radius: r * ci.scale }
-                } else {
-                    Curve::arc(place(on(*c, *r, *start)), place(on(*c, *r, *end)), sweep)
-                };
-                Some((distance(&e.shape, q), curve))
-            }
-            Shape::Polyline { .. } | Shape::Fill { .. } => paths(&e.shape)
-                .iter()
-                .flat_map(|(pts, closed)| {
-                    let close = (*closed).then(|| pts.last().copied().zip(pts.first().copied())).flatten();
-                    pts.windows(2).filter_map(|w| Some((*w.first()?, *w.get(1)?))).chain(close).collect::<Vec<_>>()
-                })
-                .filter(|(a, b)| a.dist(*b) > 0.0)
-                .map(|(a, b)| (crate::geom::dist_to_segment(q, a, b), Curve::line(place(a), place(b))))
-                .min_by(|x, y| x.0.total_cmp(&y.0)),
-            Shape::Point(_) | Shape::Text { .. } => None,
-        };
-        if let Some((d, c)) = found
-            && d <= within
-            && best.as_ref().is_none_or(|(b, _)| d < *b)
+        let near = best.as_ref().map_or(within, |b| b.0);
+        // What is drawn of it says whether it is worth making its curves.
+        if distance(&e.shape, q) > near && !matches!(e.shape, Shape::Fill { .. }) {
+            continue;
+        }
+        let all = curves(e);
+        let found = all.iter().enumerate().map(|(i, c)| (c.dist(q), i)).min_by(|a, b| a.0.total_cmp(&b.0));
+        // Its own curve, not its chords, so a hair further than what is drawn is as near.
+        if let Some((d, i)) = found
+            && (d <= near || (best.is_none() && d <= 1.5 * within))
         {
-            best = Some((d, c));
+            best = Some((d, n, all, i));
         }
     }
-    best.map(|(_, c)| c)
+    best.map(|(_, n, all, i)| (n, all, i))
+}
+
+/// The line of a placed drawing nearest `at` in plan, of those it shows, within `reach` mm: what Pick Lines draws along, in
+/// the model's millimetres. A line, an arc, a circle, an ellipse or a spline comes as itself; a polyline or a hatch's boundary as
+/// its segment nearest `at`, a line or an arc. Points and text have no line to pick.
+pub fn nearest_line(cad: &Cad, ci: &crate::model::CadImport, at: P2, reach: f64) -> Option<Curve> {
+    let (_, all, i) = nearest_entity(cad, ci, at, reach)?;
+    all.get(i).map(|c| placed(c, ci))
+}
+
+/// The most curves Tab takes together.
+const MAX_CHAIN: usize = 2_000;
+/// How close two ends meet to be one line's going on, mm in the model.
+const CHAIN_GAP: f64 = 1.0;
+
+/// The line [`nearest_line`] finds with all that goes on from it, end to end, as Tab takes them in Revit: a polyline whole, and
+/// lines, arcs and splines drawn one by one, on past each end while just one more starts there. In order, each running on from
+/// the one before.
+pub fn chain_at(cad: &Cad, ci: &crate::model::CadImport, at: P2, reach: f64) -> Vec<Curve> {
+    let Some((n, all, i)) = nearest_entity(cad, ci, at, reach) else { return Vec::new() };
+    let Some(seed) = all.get(i) else { return Vec::new() };
+    if seed.is_closed() {
+        return vec![placed(seed, ci)];
+    }
+    let gap = (CHAIN_GAP / ci.scale).max(1e-9);
+    let cell = |p: P2| ((p.0 / gap).floor() as i64, (p.1 / gap).floor() as i64);
+    // Every open curve shown, by its ends.
+    let mut lines: Vec<Curve> = Vec::new();
+    let mut ends: std::collections::HashMap<(i64, i64), Vec<usize>> = std::collections::HashMap::new();
+    let mut start = 0;
+    for (k, e) in cad.dxf().entities.iter().enumerate().filter(|(_, e)| cad.shows(e, &ci.hidden)) {
+        if matches!(e.shape, Shape::Fill { .. }) && k != n {
+            continue;
+        }
+        for (j, c) in curves(e).into_iter().enumerate().filter(|(_, c)| !c.is_closed() && c.start().dist(c.end()) > 0.0) {
+            if (k, j) == (n, i) {
+                start = lines.len();
+            }
+            for p in [c.start(), c.end()] {
+                ends.entry(cell(p)).or_default().push(lines.len());
+            }
+            lines.push(c);
+        }
+    }
+    let mut used = std::collections::HashSet::from([start]);
+    // On from `p`: the one other line with an end there, run from it; none where there is no other, or a choice.
+    let mut on = |p: P2| -> Option<Curve> {
+        let (x, y) = cell(p);
+        let mut found: Vec<usize> = (-1..=1)
+            .flat_map(|dx| (-1..=1).map(move |dy| (x + dx, y + dy)))
+            .filter_map(|k| ends.get(&k))
+            .flatten()
+            .copied()
+            .filter(|l| lines.get(*l).is_some_and(|c| c.start().dist(p) <= gap || c.end().dist(p) <= gap))
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        found.retain(|l| !used.contains(l));
+        let [one] = found.as_slice() else { return None };
+        used.insert(*one);
+        let c = lines.get(*one)?;
+        Some(if c.start().dist(p) <= gap { c.clone() } else { c.reversed() })
+    };
+    let mut chain = std::collections::VecDeque::from([seed.clone()]);
+    while chain.len() < MAX_CHAIN
+        && let Some(next) = chain.back().and_then(|c| on(c.end()))
+    {
+        chain.push_back(next);
+    }
+    while chain.len() < MAX_CHAIN
+        && let Some(before) = chain.front().and_then(|c| on(c.start()))
+    {
+        chain.push_front(before.reversed());
+    }
+    chain.iter().map(|c| placed(c, ci)).collect()
 }
 
 /// How many of a drawing's entities have an elevation, and their range, mm (drawing units times `scale`), all together and

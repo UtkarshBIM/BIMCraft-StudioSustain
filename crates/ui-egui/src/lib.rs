@@ -74,7 +74,8 @@ mod headingui;
 pub mod icons;
 mod image_grips;
 mod inquiry;
-pub mod lang;
+pub mod linked;
+mod lang;
 mod leveltypes;
 mod linestyles;
 mod lineweights;
@@ -509,7 +510,7 @@ type Buttons<'a> = &'a [(Icon, &'a str, &'a str, Option<Tool>, bool)];
 
 /// The desktop's own two-letter shortcuts, which [`BimApp::shortcut`] takes before the commands'
 /// aliases, and what Keyboard Shortcuts (KS) calls them.
-const SHORTCUTS: [(&str, &str); 70] = [
+const SHORTCUTS: [(&str, &str); 71] = [
     ("3D", "3D View"),
     ("MD", "Modify"),
     ("SB", "Floor: Structural"),
@@ -587,6 +588,7 @@ const SHORTCUTS: [(&str, &str); 70] = [
     ("CI", "Classification Manager"),
     // Revit has no Underlay Settings of this kind (its Underlay is a plan's range of levels); UD is free there and here.
     ("UD", "Underlay Settings"),
+    ("VR", "View Range"),
 ];
 
 /// How far an arrow key nudges the selection on screen, in pixels, before [`nudge_step`] rounds it to a length.
@@ -605,6 +607,24 @@ const CEILING_ANNOTATION: [&str; 10] = [
     "detail_group",
     "repeating_detail",
 ];
+
+/// How low (degrees over the horizon, or under it) a 3D view looks for the up and down arrows to raise and lower what is
+/// selected: higher, they push it away in plan and pull it back.
+const NUDGE_LEVEL: f64 = 20.0;
+
+/// `steps` right and up on screen in a 3D view as the model's directions: along the project's axis nearest the screen's right,
+/// so what is square to the building stays so, and square to that in plan away from the eye, or up in a view near level.
+fn nudge_3d(cam: &bimcraft_core::view3d::Camera, steps: P2) -> [f64; 3] {
+    // Square to the line of sight, in plan.
+    let (sin, cos) = cam.azimuth.to_radians().sin_cos();
+    let (x, y) = if sin.abs() >= cos.abs() { (-sin.signum(), 0.0) } else { (0.0, cos.signum()) };
+    if cam.elevation.abs() < NUDGE_LEVEL {
+        return [x * steps.0, y * steps.0, steps.1];
+    }
+    // Away from the eye, seen from above; from below, up on screen comes toward it.
+    let away = if cam.elevation >= 0.0 { 1.0 } else { -1.0 };
+    [x * steps.0 - y * away * steps.1, y * steps.0 + x * away * steps.1, 0.0]
+}
 
 /// The length an arrow key nudges by in a view of `scale` pixels a millimetre: [`NUDGE_PX`] pixels' worth, rounded down to 1, 2
 /// or 5 times a power of ten, so a step reads as a round number at any zoom; a millimetre at the least.
@@ -829,6 +849,10 @@ pub struct BimApp {
     grid_snapping: bool,
     /// Select Pinned Elements, in the Select panel's list: off, a click or a window passes over what is pinned.
     pub(crate) select_pinned: bool,
+    /// Select Links, beside it: off, a click or a window passes over linked models.
+    pub(crate) select_links: bool,
+    /// What picking knows of the links' elements.
+    pub(crate) linked: linked::Linked,
     /// How guides and the live drawing's aids are drawn (Manage > Snaps): the refined look, or the classic one to compare it with.
     guide_style: style::GuideStyle,
     /// Whether Save and Save As write the project zipped (File > Settings > Files, the File menu): off, plain JSON.
@@ -1164,6 +1188,8 @@ pub struct BimApp {
     pub(crate) typed_length: String,
     /// What each view hides or reveals for now (not the project's), and the model it is drawn from.
     temporary: HashMap<Sheet, footer::Temp>,
+    /// What Undo and Redo take back of those, which are no steps of the project's (`footer.rs`).
+    temporary_undo: footer::TempUndo,
     shadow: Option<footer::Shadow>,
     /// Linked 3D View, while it's on: where the 3D view was before it floated beside the plan.
     linked_3d: Option<section_box::Was>,
@@ -2142,6 +2168,8 @@ impl BimApp {
             underlay_error: None,
             grid_snapping: false,
             select_pinned: true,
+            select_links: true,
+            linked: linked::Linked::default(),
             guide_style: style::GuideStyle::default(),
             compressed_save: false,
             cut_fills_3d: true,
@@ -2331,6 +2359,7 @@ impl BimApp {
             dimension_segment_hover: None,
             dimension_reference_hover: None,
             temporary: HashMap::new(),
+            temporary_undo: footer::TempUndo::default(),
             shadow: None,
             linked_3d: None,
             link_dialog: false,
@@ -3864,18 +3893,22 @@ impl BimApp {
     }
 
     /// The arrow keys move what Modify has selected a step across the view, as Revit's nudge does: right, left, up or down on
-    /// screen in a plan however it is turned, along its line or up in a section or an elevation. A step is [`NUDGE_PX`] pixels
+    /// screen in a plan however it is turned, along its line or up in a section or an elevation, and in 3D along the project's
+    /// axes nearest the screen's ([`nudge_3d`]). A step is [`NUDGE_PX`] pixels
     /// at the view's zoom ([`nudge_step`]), and Shift makes it ten. Each press is one Move, so Undo takes them back one by one,
     /// and Move's rules hold: doors and windows slide along their walls, joined walls stretch, pinned elements stay.
     fn nudge_keys(&mut self, ctx: &Context) {
         if !matches!(self.tool, Tool::Modify) || self.selection.is_empty() || self.sketch.is_some() {
             return;
         }
-        let key = match self.sheet {
-            Sheet::Plan(k) | Sheet::Ceiling(k) | Sheet::Section(k) => k,
+        let (view, camera) = match self.sheet {
+            Sheet::Plan(k) | Sheet::Ceiling(k) | Sheet::Section(k) => (self.canvas.view(k), None),
+            Sheet::View3D => (None, self.orbit.camera),
             _ => return,
         };
-        let Some(view) = self.canvas.view(key) else { return };
+        if view.is_none() && camera.is_none() {
+            return;
+        }
         // Steps right and up on screen. Shift's first: a plain arrow's pattern matches one pressed with Shift too.
         let mut steps = P2(0.0, 0.0);
         for (k, dir) in [
@@ -3892,6 +3925,15 @@ impl BimApp {
         if steps.length() == 0.0 {
             return;
         }
+        if let Some(cam) = camera {
+            let step = nudge_step(cam.scale * f64::from(self.orbit.ppp.max(0.1)).recip());
+            let by = nudge_3d(&cam, steps).map(|v| (v * step * 1e3).round() / 1e3 + 0.0);
+            if by.iter().all(|v| v.is_finite()) {
+                self.run("move", json!({"ids": self.selection, "by": by}));
+            }
+            return;
+        }
+        let Some(view) = view else { return };
         // Screen right and up as the model's directions: a plan oriented to true north is turned on screen.
         let o = view.mm((0.0, 0.0));
         let (right, up) = ((view.mm((1.0, 0.0)) - o).unit(), (view.mm((0.0, -1.0)) - o).unit());
@@ -4640,6 +4682,8 @@ impl BimApp {
             self.status = Status::default();
             return;
         }
+        // A linked element Tab picked is let go of with the selection it stands in for.
+        self.linked_let_go();
         // Esc drops the drawing's marked references with the points they were marked for.
         self.canvas.guides_reset();
         // Walls' Outline's Options Bar clears its walls first: the mode itself stays on.
@@ -5277,6 +5321,7 @@ impl BimApp {
         (fresh.scan_memory_mb, fresh.scan_points) = (self.scan_memory_mb, self.scan_points);
         fresh.grid_snapping = self.grid_snapping;
         fresh.select_pinned = self.select_pinned;
+        fresh.select_links = self.select_links;
         fresh.guide_style = self.guide_style;
         fresh.compressed_save = self.compressed_save;
         fresh.cut_fills_3d = self.cut_fills_3d;
@@ -5443,7 +5488,7 @@ impl BimApp {
                     } else if self.sketch.is_some() {
                         self.unsketch();
                     } else {
-                        self.run("undo", json!({}));
+                        self.undo_last();
                     }
                 }
                 if !family {
@@ -5454,7 +5499,7 @@ impl BimApp {
                     if family {
                         self.family_redo();
                     } else {
-                        self.run("redo", json!({}));
+                        self.redo_last();
                     }
                 }
                 if !family {
@@ -5959,6 +6004,7 @@ impl BimApp {
                 ui.separator();
                 ui.checkbox(&mut self.select_pinned, t("Select Pinned Elements"))
                     .on_hover_text(t("Off, a click or a window passes over pinned elements, such as a pinned CAD drawing"));
+                ui.checkbox(&mut self.select_links, t(linked::SELECT_LINKS)).on_hover_text(t(linked::SELECT_LINKS_TIP));
             }
         });
         // Edit Group's Add, Remove, Finish and Cancel, beside Select on every tab while a group is edited.

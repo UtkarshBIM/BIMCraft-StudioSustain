@@ -2703,6 +2703,10 @@ impl BimApp {
             self.picked_views_properties(ui);
             return;
         }
+        // A linked model's element, picked with Tab: read, not changed.
+        if self.linked_held() && self.linked_properties(ui) {
+            return;
+        }
         let model = Arc::clone(&self.session.model);
         let subject = self.subject();
         // A camera view picked on a plan: its Properties are its camera's, the same panel the 3D tab shows for it.
@@ -2849,6 +2853,11 @@ impl BimApp {
         }
         ui.add_space(8.0);
         ui.with_layout(Layout::right_to_left(Align::Min), apply);
+    }
+
+    /// The parameters of element `id` of `model`, the views' model of a project's links, to be read.
+    pub(crate) fn linked_parameters(&mut self, ui: &mut Ui, model: &Arc<Model>, id: Id, category: &str) {
+        self.parameters(ui, model, &[id], rows(category));
     }
 
     /// Several views picked in the Project Browser: of one kind, its parameters, those they share filled in and a change

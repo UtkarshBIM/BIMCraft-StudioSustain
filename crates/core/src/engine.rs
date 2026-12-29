@@ -164,6 +164,13 @@ pub struct Mark {
     resets: usize,
 }
 
+impl Mark {
+    /// How many undo steps the session has made and not undone, those dropped past the most it keeps among them.
+    pub fn made(&self) -> usize {
+        self.steps + self.dropped
+    }
+}
+
 /// What a session makes things in ([`Session::made_in`]): its phase and design option, and the phase they come down in.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MadeIn {

@@ -7196,6 +7196,30 @@ fn a_levels_plane_in_3d_hides_its_near_edges_until_selected_and_names_itself_on_
     assert!(lettered > 10, "{lettered}");
 }
 
+#[test]
+fn a_levels_name_in_3d_faces_the_eye_from_every_side_and_from_above() {
+    let mut s = Session::default();
+    house(&mut s);
+    run(&mut s, "level", json!({"elevation": 9000, "name": "Top"}));
+    let scene = Scene::new(&s.model);
+    // The ViewCube's sides, a hair off them either way, and its top and bottom.
+    for (az, el) in (0..8).map(|k| (f64::from(k) * 45.0, 0.0)).chain([(-0.001, 0.0), (0.001, 0.0), (179.999, 0.0), (-90.0, 90.0), (-90.0, -90.0), (0.0, 90.0)]) {
+        let cam = scene.fit(az, el, 1600, 1000);
+        let heads = scene.level_heads(&cam);
+        for h in &heads {
+            let q = h.corners.map(|c| cam.project(c));
+            // Its foot runs right on screen and its lettering stands over it, neither squeezed to a line.
+            let (wide, tall) = (q[1].0 - q[0].0, q[0].1 - q[3].1);
+            assert!(wide > 10.0 && tall > 10.0, "{} from {az}, {el}: {wide} x {tall}", h.name);
+        }
+        if el != 0.0 {
+            // From above every level is in the same place: their names stand apart.
+            let foot: Vec<f64> = heads.iter().map(|h| cam.project(h.corners[0]).1).collect();
+            assert!(foot.windows(2).all(|w| (w[0] - w[1]).abs() > 10.0), "{foot:?}");
+        }
+    }
+}
+
 /// `v` as a file from before GUIDs: no `format`, elements numbered from 1, what points at one holding its number.
 fn before_guids(v: &Value) -> Value {
     fn walk(v: &mut Value, old: &std::collections::HashMap<String, u64>) {

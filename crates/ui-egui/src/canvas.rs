@@ -429,8 +429,13 @@ impl Shown {
         self.drawing.pick_all_measured_kept(self.own(at), tol / self.place.k)
     }
 
-    fn in_box(&self, a: (f32, f32), b: (f32, f32), crossing: bool) -> Vec<Id> {
-        self.drawing.in_box(self.own(a), self.own(b), crossing)
+    /// [`Shown::pick_all_ranked`] with what links build too.
+    fn pick_all_ranked_linked(&self, at: (f32, f32), tol: f32) -> Vec<(Id, f64)> {
+        self.drawing.pick_all_ranked_linked_kept(self.own(at), tol / self.place.k)
+    }
+
+    fn in_box_by(&self, a: (f32, f32), b: (f32, f32), crossing: bool, key: &dyn Fn(Id) -> Option<Id>) -> Vec<Id> {
+        self.drawing.in_box_by(self.own(a), self.own(b), crossing, key)
     }
 }
 
@@ -1773,6 +1778,21 @@ pub(crate) fn nearest_line(m: &Model, id: Id, p: P2) -> Option<(P2, P2)> {
     m.reference_at(id, p, |_| true).and_then(|(r, _)| m.reference_line(&r).ok())
 }
 
+/// The line Mirror - Pick Axis takes on element `id` near `p`: a CAD drawing's straight line within `reach` mm, or one of the
+/// element's own ([`nearest_line`]).
+pub(crate) fn mirror_axis(m: &Model, id: Id, p: P2, reach: f64) -> Option<(P2, P2)> {
+    if matches!(m.elements.get(id), Some(Element::CadImport(_))) {
+        return match bimcraft_core::draw::element_curve_at(m, id, p, reach)? {
+            bimcraft_core::curves::Curve::Poly { points, arcs, closed: false } if arcs.iter().all(|a| *a == 0.0) => match points.as_slice() {
+                [a, b] => Some((*a, *b)),
+                _ => None,
+            },
+            _ => None,
+        };
+    }
+    nearest_line(m, id, p)
+}
+
 /// The same candidate for hover and a click: a model edge/axis, or, on the second pick,
 /// a model pattern line when it is closer than the element's boundary.
 fn alignment_line(m: &Model, key: Id, id: Id, at: P2, reach: f64, pattern: bool) -> Option<(Line, bool)> {
@@ -2538,6 +2558,8 @@ impl BimApp {
         // Clicks carry their modifiers even when no key event came with them, as a test's or a synthesized event's do.
         let mods = click_modifiers(ui);
         let shape = self.shape();
+        let origins = self.link_origins();
+        let picks_lines = shape == draw::Shape::PickLines && matches!(self.tool, Tool::Wall(_) | Tool::DetailLine(_) | Tool::SketchLine(_));
         let pipeline = self.card.canvas();
         // The window drawn on the processor moves the last drawing too, while a worker makes the next: making one each frame cost
         // a pan most of its frame.
@@ -2569,16 +2591,27 @@ impl BimApp {
         let pick_mode = self.group_pick.filter(|_| scope.is_some());
         // Select Pinned Elements off: what is pinned is passed over, by a click and by a window.
         let pinned_too = self.select_pinned;
+        // A box counts what a link builds as the link.
+        let boxes = |id: Id| if bimcraft_core::link::is_linked(id) { origins.get(&id).map(|(link, _)| *link) } else { Some(id) };
         let picks = |ids: &[Id], boxed: bool| {
             let ids: Vec<Id> = ids.iter().copied().filter(|id| pinned_too || !model.is_pinned(*id)).collect();
             crate::groups::picks(&model, &ids, scope.as_ref(), pick_mode, boxed)
         };
         let under = match (&self.tool, local) {
             (Tool::Modify, Some(q)) if !sketching => {
-                let ranked = d.pick_all_ranked(q, PICK);
+                // A link is picked by what it builds, whole, before the project's own where it is drawn nearer the pointer; Tab
+                // goes on to each linked element.
+                let ranked = if origins.is_empty() { d.pick_all_ranked(q, PICK) } else { d.pick_all_ranked_linked(q, PICK) };
+                let (theirs, ranked): (Vec<_>, Vec<_>) = ranked.into_iter().partition(|(id, _)| bimcraft_core::link::is_linked(*id));
                 let picked = picks(&ranked.iter().map(|(id, _)| *id).collect::<Vec<_>>(), false);
                 let ranked: BTreeMap<Id, f64> = ranked.into_iter().collect();
-                crate::chain::order_under(&model, key, view.mm(q), picked, &ranked)
+                let first = match (theirs.first(), picked.first()) {
+                    (Some((_, a)), Some(own)) => ranked.get(own).is_some_and(|b| a + 0.5 < *b),
+                    _ => true,
+                };
+                let own = crate::chain::order_under(&model, key, view.mm(q), picked, &ranked);
+                let theirs: Vec<Id> = theirs.into_iter().map(|(id, _)| id).collect();
+                BimApp::links_under(&model, &origins, own, &theirs, first, pinned_too)
             }
             _ => Vec::new(),
         };
@@ -2699,6 +2732,10 @@ impl BimApp {
                 self.dimension_segment_hover = Some((id, next));
                 segment_tabbed = true;
             }
+        }
+        // Pick Lines on a CAD drawing: Tab takes the line under the pointer with all it goes on in, and again it alone.
+        if tabbed && picks_lines {
+            self.drawing.pick_chain = !self.drawing.pick_chain;
         }
         // In a sketch, Tab lights the tangent chain of the lines under the pointer, then each line on its own.
         let mut sketch_tabbed = false;
@@ -2904,7 +2941,10 @@ impl BimApp {
                     (reference.is_none() || !bimcraft_core::link::is_linked(*id))
                         && alignment_line(&model, key, *id, view.mm(q), near, reference.is_some()).is_some()
                 }),
-                Tool::Mirror { draw: false, .. } => d.pick(q, PICK).filter(|id| !model.reference_lines(*id).is_empty()),
+                Tool::Mirror { draw: false, .. } => {
+                    let (at, reach) = (d.view.mm(q), 2.0 * f64::from(PICK) / d.view.scale);
+                    d.pick_all(q, PICK).into_iter().find(|id| mirror_axis(&model, *id, at, reach).is_some())
+                }
                 // Something to measure to: with a line parallel to the first one picked, or for an angle,
                 // one across it.
                 // A link's walls too, as Revit measures into a link: the command keeps the link and the wall's GUID there.
@@ -3004,7 +3044,12 @@ impl BimApp {
             self.canvas.drag = Some(if outline_walls {
                 Drag::Box(o)
             } else {
-                match d.pick(o, PICK) {
+                // A link is moved so once it is selected: a box begun over one is a box.
+                let on_link = || {
+                    let on = d.pick_all_ranked_linked(o, PICK).into_iter().find_map(|(id, _)| origins.get(&id)).map(|(link, _)| *link);
+                    on.filter(|link| self.selection.contains(link))
+                };
+                match d.pick(o, PICK).or_else(on_link) {
                     Some(id) => {
                         self.grab(id);
                         let base = self.snap_point(&model, level, &view, o, &[], false);
@@ -3054,7 +3099,7 @@ impl BimApp {
                         }
                     }
                     Drag::Box(from) => {
-                        let found = picks(&d.in_box(from, q, q.0 < from.0), true);
+                        let found = picks(&d.in_box_by(from, q, q.0 < from.0, &boxes), true);
                         self.pick_up(found, click_modifiers(ui))
                     }
                 }
@@ -3201,6 +3246,9 @@ impl BimApp {
             .into_iter()
             .filter(|id| Some(*id) != shaped)
             .collect();
+        // A link selected lights all it builds, and a linked element picked with Tab itself.
+        marked = self.with_links(marked);
+        marked.extend(self.picked_linked());
         // A railing's hosts, while they are edited.
         marked.extend(self.railing_hosts_lit());
         // Walls picked for Walls' Outline are lit as the selection is.
@@ -3242,6 +3290,13 @@ impl BimApp {
         if let Some(g) = painted_hover.filter(|g| model.elements.get(*g).and_then(bimcraft_core::groups::instance).is_some()) {
             let members: HashSet<Id> = bimcraft_core::groups::members(&model, g).into_iter().filter(|id| !marked.contains(id)).collect();
             paint_hovered(&p, place, &d, &members, self.thin);
+        }
+        // A link under the pointer lights all it builds, unless it is selected and lit already.
+        if let Some(link) = painted_hover.filter(|l| !marked.contains(l)) {
+            let members = self.link_members(link);
+            if !members.is_empty() {
+                paint_hovered(&p, place, &d, &members, self.thin);
+            }
         }
         // The rest of Tab's chain, in the hover colour under the line it hangs from; what is selected keeps the accent.
         let chain: HashSet<Id> = chain_members.into_iter().filter(|id| !marked.contains(id) && Some(*id) != painted_hover).collect();
@@ -3931,13 +3986,17 @@ impl BimApp {
             .collect()
     }
 
-    pub(crate) fn pick_up(&mut self, found: Vec<Id>, mods: Modifiers) {
+    pub(crate) fn pick_up(&mut self, mut found: Vec<Id>, mods: Modifiers) {
         // Edit Hosts' Add or Remove: the stair, ramp or floor picked joins the railing's hosts or leaves them.
         if self.railing_host_pick_up(&found) {
             return;
         }
         // Edit Group's Add or Remove: what is picked joins the group or leaves it, and isn't selected.
         if self.group_pick_up(&found) {
+            return;
+        }
+        // A linked element Tab took is read, never selected.
+        if self.linked_pick_up(&mut found, mods.shift || mods.command) {
             return;
         }
         if mods.shift {
@@ -4122,8 +4181,9 @@ impl BimApp {
                 self.fillet_pick(picked.map(draw::Picked::Element), v.mm(at));
             }
             Tool::Wall(_) if self.shape() == draw::Shape::PickLines => {
-                if let Some(c) = hovered.and_then(|id| self.picked_curve(id, v.mm(at))) {
-                    self.make_walls(level, &[c]);
+                let picked = hovered.map_or_else(Vec::new, |id| self.picked_curves(id, v.mm(at)));
+                if !picked.is_empty() {
+                    self.make_walls(level, &picked);
                 }
             }
             Tool::Wall(_) if self.shape() == draw::Shape::PickFaces => {
@@ -4236,8 +4296,9 @@ impl BimApp {
                 }
             }
             Tool::Mirror { draw: false, .. } => {
-                if let Some(axis) = hovered.and_then(|id| nearest_line(m, id, v.mm(at))) {
-                    self.reflect(axis);
+                match hovered.and_then(|id| mirror_axis(m, id, v.mm(at), 2.0 * f64::from(PICK) / v.scale)) {
+                    Some(axis) => self.reflect(axis),
+                    None => self.status = Status { text: t("Pick a line, a wall or a grid to mirror about.").into(), error: true },
                 }
             }
             &Tool::Mirror { draw: true, start } => {
@@ -4548,8 +4609,9 @@ impl BimApp {
                         self.fillet_pick(picked.map(draw::Picked::Element), v.mm(at));
                     }
                     draw::Shape::PickLines => {
-                        if let Some(c) = hovered.and_then(|id| self.picked_curve(id, v.mm(at))) {
-                            self.make_detail_lines(key, &[c]);
+                        let picked = hovered.map_or_else(Vec::new, |id| self.picked_curves(id, v.mm(at)));
+                        if !picked.is_empty() {
+                            self.make_detail_lines(key, &picked);
                         }
                     }
                     _ => {
@@ -6798,7 +6860,8 @@ impl BimApp {
         let in_view = || m.plan_view(key).map(|_| m.guid(key));
         let sketched = |e: &Element| ghost(p, Place::at(origin), &render::sketch(m, *v, m.next_id, e), &[m.next_id], &|pt| pt);
         let ghost_of = |ids: &[Id], f: &dyn Fn(Pos2) -> Pos2| ghost(p, sc.place, sc.d, ids, f);
-        let ghost = |f: &dyn Fn(Pos2) -> Pos2| ghost_of(&self.selection, f);
+        let ghosted = self.with_links(self.selection.clone());
+        let ghost = |f: &dyn Fn(Pos2) -> Pos2| ghost_of(&ghosted, f);
         let chain = match &self.tool {
             Tool::PickNewHost => {
                 match self.rehost_params(hovered, v.mm(q), SNAP / v.scale).and_then(|params| self.rehost_preview(&params)) {
@@ -7171,7 +7234,9 @@ impl BimApp {
             }
             &Tool::Mirror { draw, start } => {
                 let axis = match (draw, start) {
-                    (false, _) => hovered.and_then(|id| nearest_line(m, id, v.mm(q))).map(|(a, b)| (sc.screen(a), sc.screen(b))),
+                    (false, _) => hovered
+                        .and_then(|id| mirror_axis(m, id, v.mm(q), 2.0 * f64::from(PICK) / v.scale))
+                        .map(|(a, b)| (sc.screen(a), sc.screen(b))),
                     (true, Some(a)) => Some((sc.screen(a), sc.screen(self.found(sc, q, &[a], shift)))),
                     (true, None) => None,
                 };

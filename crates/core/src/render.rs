@@ -932,6 +932,11 @@ impl Drawing {
         self.pick_kept(at, tol, false)
     }
 
+    /// [`Drawing::pick_all_ranked_kept`] with what links build too, by the ids the views give them: what Modify picks a link by.
+    pub fn pick_all_ranked_linked_kept(&self, at: (f32, f32), tol: f32) -> Vec<(Id, f64)> {
+        self.pick_kept(at, tol, true)
+    }
+
     fn pick_kept(&self, at: (f32, f32), tol: f32, linked: bool) -> Vec<(Id, f64)> {
         let grid = self.grid.get_or_init(|| pick::Grid::of(self));
         let picked = if grid.of_len(self.prims.len()) {
@@ -1009,13 +1014,19 @@ impl Drawing {
     /// The elements drawn wholly inside the box between pixels `a` and `b`: Revit's window
     /// selection. With `crossing`, the ones it touches too.
     pub fn in_box(&self, a: (f32, f32), b: (f32, f32), crossing: bool) -> Vec<Id> {
+        self.in_box_by(a, b, crossing, &|id| (!crate::link::is_linked(id)).then_some(id))
+    }
+
+    /// [`Drawing::in_box`] of what `key` counts each element as, and passes over where it says none: a link's elements as the
+    /// link, which a window takes when all it draws is inside.
+    pub fn in_box_by(&self, a: (f32, f32), b: (f32, f32), crossing: bool, key: &dyn Fn(Id) -> Option<Id>) -> Vec<Id> {
         let (lo, hi) = ((a.0.min(b.0), a.1.min(b.1)), (a.0.max(b.0), a.1.max(b.1)));
         let inside = |q: &(f32, f32)| (lo.0..=hi.0).contains(&q.0) && (lo.1..=hi.1).contains(&q.1);
         // Each element: whether all of it is inside, and whether any of it is.
         let mut seen: std::collections::BTreeMap<Id, (bool, bool)> = std::collections::BTreeMap::new();
         for (i, prim) in self.paint_prims() {
             let owner = self.owners.get(i).copied().flatten();
-            let Some(id) = owner.filter(|id| !crate::link::is_linked(*id)) else { continue };
+            let Some(id) = owner.and_then(key) else { continue };
             let corners;
             let (rings, closed): (Vec<&[(f32, f32)]>, bool) = match prim {
                 Prim::Fill { rings, .. } => (rings.iter().map(Vec::as_slice).collect(), true),

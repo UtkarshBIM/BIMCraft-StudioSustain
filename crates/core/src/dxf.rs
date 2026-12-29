@@ -7,6 +7,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 
+use crate::curves::Curve;
 use crate::geom::P2;
 use crate::render::Rgb;
 
@@ -220,6 +221,9 @@ pub struct Entity {
     /// Its line weight, mm, when it has one of its own.
     pub weight: Option<f64>,
     pub shape: Shape,
+    /// What a shape drawn as points is made of, when some of it is curved: a polyline's segments, each a line or an arc, an
+    /// ellipse, a spline. What Pick Lines copies, whole and true, where the points are chords. Empty for any other shape.
+    pub curves: Vec<Curve>,
     /// Its elevation, drawing units, when its file gives one: a contour's height. Drawing stays in plan; only what reads
     /// heights (an import's report, a query) looks at it.
     pub z: Option<Z>,
@@ -1016,6 +1020,7 @@ impl<'a> Reader<'a> {
                     Z::Each(each) => Z::Each(each.into_iter().map(|z| -z).collect()),
                 });
             }
+            let mut curves = Vec::new();
             let shape = match e.kind {
                 "LINE" => match (e.point(10)?, e.point(11)?) {
                     (Some(a), Some(b)) => Some(Shape::Line(a, b)),
@@ -1034,7 +1039,9 @@ impl<'a> Reader<'a> {
                 },
                 "LWPOLYLINE" => {
                     let closed = e.int(70)?.unwrap_or(0) & 1 != 0;
-                    polyline(e.points(10, 42)?, closed)
+                    let pts = e.points(10, 42)?;
+                    curves = bulged(&pts, closed);
+                    polyline(pts, closed)
                 }
                 "POLYLINE" => {
                     let flags = e.int(70)?.unwrap_or(0);
@@ -1064,11 +1071,19 @@ impl<'a> Reader<'a> {
                     if three_d {
                         z = Some(Z::of(each));
                     }
+                    curves = bulged(&pts, flags & 1 != 0);
                     polyline(pts, flags & 1 != 0)
                 }
                 "POINT" => e.point(10)?.map(Shape::Point),
-                "ELLIPSE" => ellipse(e)?,
-                "SPLINE" => spline(e)?,
+                "ELLIPSE" => {
+                    curves.extend(ellipse_curve(e)?);
+                    ellipse(e)?
+                }
+                "SPLINE" => {
+                    let shape = spline(e)?;
+                    curves.extend(spline_curve(e, shape.as_ref())?);
+                    shape
+                }
                 "TEXT" | "ATTRIB" => {
                     if e.kind == "ATTRIB" && e.int(70)?.unwrap_or(0) & 1 != 0 {
                         continue;
@@ -1086,6 +1101,7 @@ impl<'a> Reader<'a> {
                             linetype: style.linetype.clone(),
                             weight: style.weight,
                             shape: transformed(line, xf),
+                            curves: Vec::new(),
                             z: None,
                         })?;
                     }
@@ -1136,6 +1152,16 @@ impl<'a> Reader<'a> {
             }
             match shape {
                 Some(shape) => out.push(Entity {
+                    curves: match (&shape, xf.similarity()) {
+                        // A circle in a block stretched one way is an ellipse.
+                        (Shape::Circle { c, r }, None) => stretched(&Curve::Circle { centre: *c, radius: *r }, xf).into_iter().collect(),
+                        (Shape::Arc { c, r, start, end }, None) => {
+                            let whole = Curve::Ellipse { centre: *c, radii: [*r, *r], angle: 0.0, span: Some([*start, *end]) };
+                            stretched(&whole, xf).into_iter().collect()
+                        }
+                        // All of them or none: a part missing would be a part that can't be picked.
+                        _ => curves.iter().map(|c| placed_curve(c, xf)).collect::<Option<Vec<_>>>().unwrap_or_default(),
+                    },
                     layer: style.layer,
                     color: style.color,
                     linetype: style.linetype,
@@ -1223,6 +1249,119 @@ fn transformed(shape: Shape, xf: Xf) -> Shape {
             Shape::Text { at: at(p), height: height * k, angle: angle + turn, text, align, tag }
         }
     }
+}
+
+/// `c` through `xf`, itself where circles stay circles, else what it is stretched into; none where that has no form.
+fn placed_curve(c: &Curve, xf: Xf) -> Option<Curve> {
+    let out = match xf.similarity() {
+        Some((k, ..)) => c.scaled(P2(0.0, 0.0), k).map(|p| xf.at(p * (1.0 / k))),
+        None => stretched(c, xf)?,
+    };
+    out.points().iter().all(|p| p.is_finite()).then_some(out)
+}
+
+/// `c` through an `xf` that stretches one way more than another: a line stays one, a circle or an arc is an ellipse's, a spline
+/// is the one of its points moved.
+fn stretched(c: &Curve, xf: Xf) -> Option<Curve> {
+    match c {
+        Curve::Poly { points, arcs, closed } if arcs.iter().all(|a| *a == 0.0) => {
+            Some(Curve::Poly { points: points.iter().map(|p| xf.at(*p)).collect(), arcs: Vec::new(), closed: *closed })
+        }
+        Curve::Poly { points, arcs, closed: false } => {
+            let ([a, b], [sweep]) = (points.as_slice(), arcs.as_slice()) else { return None };
+            let centre = c.centres().first().copied()?;
+            let r = centre.dist(*a);
+            let deg = |p: P2| (p - centre).1.atan2((p - centre).0).to_degrees();
+            // Counter-clockwise, whichever way it was drawn.
+            let from = if *sweep > 0.0 { deg(*a) } else { deg(*b) };
+            stretched(&Curve::Ellipse { centre, radii: [r, r], angle: 0.0, span: Some([from, from + sweep.abs()]) }, xf)
+        }
+        Curve::Poly { .. } => None,
+        Curve::Circle { centre, radius } => {
+            stretched(&Curve::Ellipse { centre: *centre, radii: [*radius, *radius], angle: 0.0, span: None }, xf)
+        }
+        // Two conjugate half diameters, then the parameter where they stand square: its axes.
+        Curve::Ellipse { centre, radii, angle, span } => {
+            let (s, k) = angle.to_radians().sin_cos();
+            let (p, q) = (xf.vec(P2(k, s) * radii[0]), xf.vec(P2(-s, k) * radii[1]));
+            let t = 0.5 * (2.0 * p.dot(q)).atan2(p.dot(p) - q.dot(q));
+            let (u, v) = (p * t.cos() + q * t.sin(), q * t.cos() - p * t.sin());
+            if u.length() <= 0.0 || v.length() <= 0.0 {
+                return None;
+            }
+            let turn = t.to_degrees();
+            // Its second axis run back when it was mirrored, as `Curve::map` keeps one.
+            let second = if u.cross(v) < 0.0 { -v.length() } else { v.length() };
+            Some(Curve::Ellipse {
+                centre: xf.at(*centre),
+                radii: [u.length(), second],
+                angle: u.1.atan2(u.0).to_degrees(),
+                span: span.map(|[a, b]| [a - turn, b - turn]),
+            })
+        }
+        Curve::Spline { control, knots } => {
+            Some(Curve::Spline { control: control.iter().map(|p| xf.at(*p)).collect(), knots: knots.clone() })
+        }
+        Curve::Fit { points, tangents } => {
+            Some(Curve::Fit { points: points.iter().map(|p| xf.at(*p)).collect(), tangents: tangents.map(|t| t.map(|t| xf.vec(t))) })
+        }
+    }
+}
+
+/// A polyline's segments, each a line or an arc, when any of them is an arc.
+fn bulged(pts: &[(P2, f64)], closed: bool) -> Vec<Curve> {
+    if pts.iter().all(|(_, b)| *b == 0.0) {
+        return Vec::new();
+    }
+    let next = pts.iter().skip(1).chain(pts.first().filter(|_| closed));
+    pts.iter()
+        .zip(next)
+        .filter(|((a, _), (b, _))| a.dist(*b) > 0.0)
+        .map(|((a, bulge), (b, _))| Curve::arc(*a, *b, if bulge.is_finite() { 4.0 * bulge.atan().to_degrees() } else { 0.0 }))
+        .collect()
+}
+
+/// An ELLIPSE as one.
+fn ellipse_curve(e: &Ent) -> Result<Option<Curve>, String> {
+    let (Some(centre), Some(m), Some(ratio)) = (e.point(10)?, e.point(11)?, e.num(40)?) else { return Ok(None) };
+    if ratio <= 0.0 || m.length() == 0.0 {
+        return Ok(None);
+    }
+    let (u0, u1) = (e.num(41)?.unwrap_or(0.0), e.num(42)?.unwrap_or(std::f64::consts::TAU));
+    let sweep = (u1 - u0).rem_euclid(std::f64::consts::TAU);
+    let minor = m.length() * if e.num(230)?.is_some_and(|z| z < 0.0) { -ratio } else { ratio };
+    Ok(Some(Curve::Ellipse {
+        centre,
+        radii: [m.length(), minor],
+        angle: m.1.atan2(m.0).to_degrees(),
+        span: (sweep >= 1e-9).then(|| [u0.to_degrees(), (u0 + sweep).to_degrees()]),
+    }))
+}
+
+/// The most points a spline is held through, where it can't be held by its control points.
+const MAX_FIT: usize = 200;
+
+/// A SPLINE as one: by its control points when it is a plain cubic, else through points of `shape`, what it is drawn as.
+fn spline_curve(e: &Ent, shape: Option<&Shape>) -> Result<Option<Curve>, String> {
+    let Some(Shape::Polyline { pts, closed }) = shape else { return Ok(None) };
+    let (degree, knots, controls) = (e.int(71)?.unwrap_or(3), e.all(40)?, e.points(10, 41)?);
+    let plain = degree == 3 && controls.len() > 3 && knots.len() == controls.len() + 4 && controls.iter().all(|(_, w)| *w <= 0.0 || *w == 1.0);
+    // Clamped to its ends, as ours are.
+    let clamped = |k: &[f64]| k.windows(2).all(|w| w[0] == w[1]);
+    if plain && clamped(&knots[..4]) && clamped(&knots[knots.len() - 4..]) {
+        let c = Curve::Spline { control: controls.iter().map(|(p, _)| *p).collect(), knots: Some(knots) };
+        if c.sound("").is_ok() {
+            return Ok(Some(c));
+        }
+    }
+    let step = pts.len().div_ceil(MAX_FIT).max(1);
+    let mut points: Vec<P2> = pts.iter().copied().step_by(step).collect();
+    points.extend(pts.last().filter(|_| !(pts.len() - 1).is_multiple_of(step)));
+    if let Some(first) = pts.first().filter(|f| *closed && points.last().is_some_and(|l| l.dist(**f) > 0.0)) {
+        points.push(*first);
+    }
+    points.dedup();
+    Ok((points.len() >= 2).then_some(Curve::Fit { points, tangents: [None, None] }))
 }
 
 /// The arc counter-clockwise from `start` to `end` degrees, `start` brought into [0, 360) and `end` after it (a whole

@@ -1386,7 +1386,12 @@ impl Mesh {
 
     /// [`pick`](Self::pick) through section box `cut`, whichever box the mesh was made under.
     pub fn pick_cut(&self, cam: &Camera, tints: &[(Id, Rgb)], cut: Option<(P3, P3)>, x: f64, y: f64) -> Option<Hit> {
-        self.seen(cam, tints, cut, x, y).map(|(hit, _)| hit).filter(|h| !crate::link::is_linked(h.id))
+        self.pick_linked(cam, tints, cut, x, y).filter(|h| !crate::link::is_linked(h.id))
+    }
+
+    /// [`pick_cut`](Self::pick_cut), a linked model's element too, by the id the views give it.
+    pub fn pick_linked(&self, cam: &Camera, tints: &[(Id, Rgb)], cut: Option<(P3, P3)>, x: f64, y: f64) -> Option<Hit> {
+        self.seen(cam, tints, cut, x, y).map(|(hit, _)| hit)
     }
 
     /// The surface the line of sight through pixel `(x, y)` meets where the picture shows it, as

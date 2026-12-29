@@ -44,6 +44,24 @@ impl Temp {
     }
 }
 
+/// What Undo takes back of what views hid for now, and Redo gives again. Hiding for now changes nothing in the project, so it
+/// is no step of the session's: each is kept with where the project's steps stood, and goes before the step under it.
+#[derive(Default)]
+pub(crate) struct TempUndo {
+    undo: Vec<TempStep>,
+    redo: Vec<TempStep>,
+}
+
+/// One of them: the view, what it hid before (or after, to redo), and how many steps could be undone and redone then.
+struct TempStep {
+    sheet: Sheet,
+    temp: Temp,
+    at: (usize, usize),
+}
+
+/// The most of them kept.
+const TEMP_STEPS: usize = 100;
+
 /// The model a view draws while it hides or reveals something for now, and what it was made from.
 pub(crate) struct Shadow {
     base: Arc<Model>,
@@ -182,9 +200,67 @@ impl BimApp {
         self.session.seen()
     }
 
+    /// How many steps of the project could be undone and redone now, as Undo's and Redo's lists hold them.
+    fn steps_at(&self) -> (usize, usize) {
+        match &self.cowork {
+            Some(crate::cowork::Live::Guest(j)) => (j.history(false).len(), j.history(true).len()),
+            Some(crate::cowork::Live::Host(h)) => {
+                (self.session.own_steps(h.name(), false).len(), self.session.own_steps(h.name(), true).len())
+            }
+            None => (self.session.mark().made(), self.session.steps(true).len()),
+        }
+    }
+
+    /// Remembers what the view on screen hides for now, about to change, so Undo gives it back.
+    fn temp_step(&mut self) {
+        let step = TempStep { sheet: self.sheet, temp: self.temporary().cloned().unwrap_or_default(), at: self.steps_at() };
+        self.temporary_undo.redo.clear();
+        self.temporary_undo.undo.push(step);
+        if self.temporary_undo.undo.len() > TEMP_STEPS {
+            self.temporary_undo.undo.remove(0);
+        }
+    }
+
+    /// Undo: what a view hid for now since the project's last step, else that step.
+    pub(crate) fn undo_last(&mut self) {
+        if !self.temp_back(false) {
+            self.run("undo", json!({}));
+        }
+    }
+
+    /// Redo, the same way round.
+    pub(crate) fn redo_last(&mut self) {
+        if !self.temp_back(true) {
+            self.run("redo", json!({}));
+        }
+    }
+
+    /// Takes back the last change of what a view hides for now, or with `redo` gives it again, when it is the next to go.
+    fn temp_back(&mut self, redo: bool) -> bool {
+        let at = self.steps_at();
+        let kept = &mut self.temporary_undo;
+        let (from, to) = if redo { (&mut kept.redo, &mut kept.undo) } else { (&mut kept.undo, &mut kept.redo) };
+        // Those made after steps since undone and replaced went with them.
+        while from.last().is_some_and(|s| if redo { s.at.0 < at.0 } else { s.at.0 > at.0 }) {
+            from.pop();
+        }
+        let Some(step) = from.pop_if(|s| s.at.0 == at.0) else { return false };
+        let now = match step.temp == Temp::default() {
+            true => self.temporary.remove(&step.sheet),
+            false => self.temporary.insert(step.sheet, step.temp),
+        };
+        to.push(TempStep { sheet: step.sheet, temp: now.unwrap_or_default(), at });
+        // It is seen to come back: the view it was hidden in opens, when another is on screen.
+        if self.sheet != step.sheet {
+            self.open_sheet(step.sheet);
+        }
+        true
+    }
+
     /// Temporary Hide Element (HH), or with `category`, Hide Category (HC), of what is selected.
     pub(crate) fn temp_hide(&mut self, category: bool) {
         let Some(picked) = self.temp_picked() else { return };
+        self.temp_step();
         let t = self.temporary.entry(self.sheet).or_default();
         match category {
             true => t.categories.extend(picked.1.into_iter().map(String::from)),
@@ -196,6 +272,7 @@ impl BimApp {
     /// Temporary Isolate Element (HI), or with `category`, Isolate Category (IC): all but what is selected goes.
     pub(crate) fn temp_isolate(&mut self, category: bool) {
         let Some((elements, categories)) = self.temp_picked() else { return };
+        self.temp_step();
         let m = &self.session.model;
         let t = self.temporary.entry(self.sheet).or_default();
         let kept = |id: &Id| !elements.contains(id);
@@ -230,6 +307,9 @@ impl BimApp {
 
     /// Reset Temporary Hide/Isolate (HR): what the view hid or isolated for now comes back, and Reveal Hidden Elements goes off.
     pub(crate) fn temp_reset(&mut self) {
+        if self.temporary().is_some_and(|t| *t != Temp::default()) {
+            self.temp_step();
+        }
         self.temporary.remove(&self.sheet);
     }
 

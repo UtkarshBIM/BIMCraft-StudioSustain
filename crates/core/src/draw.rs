@@ -525,26 +525,19 @@ pub fn element_curve_at(m: &Model, id: Id, at: P2, reach: f64) -> Option<Curve> 
     element_curve(m, id)
 }
 
-/// The walls curves make, each a segment of a location line: from, to, and how far it turns (degrees counter-clockwise,
-/// as a wall's arc). A circle is two half circles; an ellipse or a spline makes none.
-pub fn wall_segments(curves: &[Curve]) -> Vec<(P2, P2, f64)> {
-    let mut out = Vec::new();
-    for c in curves {
-        match c {
-            Curve::Poly { arcs, .. } => {
-                for (i, s) in c.segments().iter().enumerate() {
-                    out.push((s.start, s.end, arcs.get(i).copied().unwrap_or(0.0)));
-                }
-            }
-            Curve::Circle { centre, radius } => {
-                let (a, b) = (*centre + P2(*radius, 0.0), *centre - P2(*radius, 0.0));
-                out.push((a, b, 180.0));
-                out.push((b, a, 180.0));
-            }
-            _ => {}
-        }
+/// Every line Pick Lines takes with Tab of element `id` at `at`: a CAD drawing's with all that goes on from it end to end
+/// ([`crate::cad::chain_at`]), any other element's own.
+pub fn element_chain_at(m: &Model, id: Id, at: P2, reach: f64) -> Vec<Curve> {
+    if let Some(crate::model::Element::CadImport(ci)) = m.elements.get(id) {
+        return m.cads.get(&ci.cad).map_or_else(Vec::new, |cad| crate::cad::chain_at(cad, ci, at, reach));
     }
-    out
+    element_curve(m, id).into_iter().collect()
+}
+
+/// The walls curves make, each a segment of a location line: from, to, and how far it turns (degrees counter-clockwise,
+/// as a wall's arc). A circle is two half circles; an ellipse or a spline as many arcs as keep to it.
+pub fn wall_segments(curves: &[Curve]) -> Vec<(P2, P2, f64)> {
+    curves.iter().flat_map(curves::arcs_along).collect()
 }
 
 /// Two straight lines rounded where they meet (or would, extended) by an arc of `radius`: the first line cut back to the
