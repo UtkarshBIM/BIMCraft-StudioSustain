@@ -1,6 +1,6 @@
 //! The handles what is selected has in a 3D view, as a section box's faces have theirs: a slab's, a roof's, the ground's, a mass's or
 //! a drawn form's corners, sides and height; a railing's or a sweep's points; a component's place; the wall's two ends, an arrow on
-//! its top and one under its base; a column's place, and its two arrows; a scope box's arrow out of each of its six faces, which
+//! its top and one under its base, and on a curtain wall a point on each line of its grid; a stair's grips; a column's place, and its two arrows; a scope box's arrow out of each of its six faces, which
 //! pushes or pulls that face. Where each stands, what a drag to a new place is as a
 //! command, and how the element would stand meanwhile are here, for any front end; a top or a base attached to a roof or a floor
 //! follows that and has no arrow. Heights land on a level within reach ([`settled`]).
@@ -39,12 +39,18 @@ pub enum Handle {
     Rise(usize),
     /// A blend's top, moved over its foot: a slanted column's head.
     Head,
+    /// Grip `k` of a stair, as [`crate::stairs::grips`] lists them: its foot, its top, its sides, where its runs end, its landings.
+    Stair(usize),
+    /// Upright line `k` of a curtain wall's grid, along the wall.
+    Column(usize),
+    /// Level line `k` of a curtain wall's grid, raised or lowered.
+    Row(usize),
 }
 
 impl Handle {
     /// Whether a drag moves it up and down, rather than over a level.
     pub fn vertical(self) -> bool {
-        matches!(self, Handle::Top | Handle::Base | Handle::StartHeight | Handle::EndHeight | Handle::Rise(_))
+        matches!(self, Handle::Top | Handle::Base | Handle::StartHeight | Handle::EndHeight | Handle::Rise(_) | Handle::Row(_))
     }
 }
 
@@ -52,7 +58,7 @@ impl Handle {
 /// scope box's side. None for a handle that is a point.
 pub fn arrow(m: &Model, id: Id, h: Handle) -> Option<P3> {
     match (h, m.elements.get(id)?) {
-        (Handle::Top | Handle::StartHeight | Handle::EndHeight | Handle::Rise(_), _) => Some([0.0, 0.0, 1.0]),
+        (Handle::Top | Handle::StartHeight | Handle::EndHeight | Handle::Rise(_) | Handle::Row(_), _) => Some([0.0, 0.0, 1.0]),
         (Handle::Base, _) => Some([0.0, 0.0, -1.0]),
         (Handle::Face(k), Element::ScopeBox(b)) => {
             let n = b.outline.len();
@@ -195,6 +201,23 @@ fn drawn_handles(m: &Model, e: &Element) -> Vec<(Handle, P3)> {
             let z = m.elevation(c.level) + c.offset;
             vec![(Handle::Place, [c.at.0, c.at.1, z]), (Handle::Top, [c.at.0, c.at.1, z + RISE])]
         }
+        Element::Stair(st) => {
+            let l = crate::stairs::first(m, st);
+            // Each at the height of the run it is nearest: its foot, its middle or its top.
+            let on = l.runs.iter().flat_map(|r| {
+                let mid = r.start + r.u * (r.length / 2.0);
+                [(r.start, r.z.0), (mid, f64::midpoint(r.z.0, r.z.1)), (r.end(), r.z.1)]
+            });
+            let on: Vec<(P2, f64)> = on.collect();
+            let height = |q: P2| on.iter().min_by(|a, b| a.0.dist(q).total_cmp(&b.0.dist(q))).map_or(m.stair_span(st).0, |x| x.1);
+            let grips = crate::stairs::grips(m, st);
+            if grips.len() > CORNERS {
+                return Vec::new();
+            }
+            grips.into_iter().enumerate().map(|(k, (_, q))| (Handle::Stair(k), [q.0, q.1, height(q)])).collect()
+        }
+        // Where it starts: all of it goes with that.
+        Element::Ramp(r) => vec![(Handle::Place, [r.start.0, r.start.1, m.elevation(r.level)])],
         Element::Footing(k) => vec![(Handle::Place, [k.at.0, k.at.1, m.column_span(e).1])],
         // Along its wall.
         Element::Door(o) => m.opening_frame(o).map(|(q, _, z)| (Handle::Place, [q.0, q.1, z])).into_iter().collect(),
@@ -257,6 +280,12 @@ fn drawn_command(m: &Model, id: Id, e: &Element, handle: Handle, to: P2, z: f64)
         // Its foot, its top staying where it is.
         Handle::Base => Some(("move", json!({"ids": [id], "by": [0, 0, hundredth(up)]}))),
         Handle::Place => Some(("move", json!({"ids": [id], "by": [by.0, by.1]}))),
+        Handle::Stair(k) => {
+            let Element::Stair(st) = e else { return None };
+            let (grip, _) = *crate::stairs::grips(m, st).get(k)?;
+            let after = crate::stairs::dragged(m, st, grip, to);
+            (after != *st).then(|| crate::stairs::dragged_params(id, &after, grip)).flatten().map(|p| ("modify", p))
+        }
         _ => None,
     }
 }
@@ -301,6 +330,16 @@ fn moved_outline(m: &Model, e: &Element, handle: Handle, to: P2) -> Option<Vec<P
 fn drawn_preview(m: &Model, e: &Element, handle: Handle, to: P2, z: f64) -> Vec<Vec<P3>> {
     let Some(here) = drawn_handles(m, e).into_iter().find(|(h, _)| *h == handle).map(|h| h.1) else { return Vec::new() };
     let (by, up) = if handle.vertical() { (P2(0.0, 0.0), z - here[2]) } else { (to - P2(here[0], here[1]), 0.0) };
+    if let (Element::Stair(st), Handle::Stair(k)) = (e, handle) {
+        let Some((grip, _)) = crate::stairs::grips(m, st).get(k).copied() else { return Vec::new() };
+        let l = crate::stairs::first(m, &crate::stairs::dragged(m, st, grip, to));
+        let runs = l.runs.iter().map(|r| {
+            let n = r.u.perp() * (r.width / 2.0);
+            [(r.start - n, r.z.0), (r.end() - n, r.z.1), (r.end() + n, r.z.1), (r.start + n, r.z.0)].map(|(q, z)| [q.0, q.1, z]).to_vec()
+        });
+        let pads = l.pads.iter().map(|p| p.ring.iter().map(|q| [q.0, q.1, p.z]).collect());
+        return runs.chain(pads).collect();
+    }
     if let Some(mut path) = path(m, e) {
         match handle {
             Handle::Vertex(k) => path.get_mut(k).into_iter().for_each(|q| (q[0], q[1]) = (to.0, to.1)),
@@ -408,7 +447,57 @@ fn wall_handles(m: &Model, w: &Wall) -> Vec<(Handle, P3)> {
     if w.attach_base.is_none() {
         out.push((Handle::Base, on(long / 2.0, m.own_base(w))));
     }
+    out.extend(grid_lines(m, w).into_iter().map(|(h, _, q)| (h, q)));
     out
+}
+
+/// The lines of a curtain wall's grid a drag moves: each one's number, and where it is taken hold of, an upright a quarter of the way
+/// up, a level one near the wall's start.
+fn grid_lines(m: &Model, w: &Wall) -> Vec<(Handle, i64, P3)> {
+    use crate::curtain::{GridWay, layout, line_on_face, pattern};
+    if pattern(m, w).is_none_or(crate::curtain::CurtainLayout::is_free) {
+        return Vec::new();
+    }
+    let l = layout(m, w);
+    let part = |[a, b]: [P3; 2], t: f64| [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * t);
+    // Near its start along a wall whose line bends, too.
+    let near = |at: f64| {
+        let long = l.surface.length();
+        l.surface.at((long / 8.0).min(300.0), at, 0.0)
+    };
+    let mut out = Vec::new();
+    if l.columns.len() <= CORNERS {
+        let of = |(k, x): (usize, &crate::curtain::Span)| {
+            (Handle::Column(k), x.index, part(line_on_face(m, w, GridWay::Vertical, x.from), 0.25))
+        };
+        out.extend(l.columns.iter().skip(1).enumerate().map(of));
+    }
+    if l.rows.len() <= CORNERS {
+        out.extend(l.rows.iter().skip(1).enumerate().map(|(k, x)| (Handle::Row(k), x.index, near(x.from))));
+    }
+    out
+}
+
+/// Where a drag of a line of a curtain wall's grid takes it: along the wall, or up it.
+fn grid_place(m: &Model, w: &Wall, handle: Handle, to: P2, z: f64) -> Option<(crate::curtain::GridWay, i64, f64)> {
+    let (_, line, here) = grid_lines(m, w).into_iter().find(|(h, ..)| *h == handle)?;
+    let f = crate::curtain::surface(m, w);
+    // Off the wall's own line as far as it was held, a leaning wall's too.
+    let along = |q: P2| f.project(q).0;
+    match handle {
+        Handle::Column(_) => {
+            let by = along(to) - along(P2(here[0], here[1]));
+            let was = crate::curtain::layout(m, w).columns.iter().find(|x| x.index == line)?.from;
+            (by.abs() > 0.5).then(|| (crate::curtain::GridWay::Vertical, line, (was + by).round()))
+        }
+        Handle::Row(_) => {
+            let was = crate::curtain::layout(m, w).rows.iter().find(|x| x.index == line)?.from;
+            let rise = f.at(0.0, 1000.0, 0.0)[2] - f.at(0.0, 0.0, 0.0)[2];
+            let by = (z - here[2]) / (rise / 1000.0).max(0.1);
+            (by.abs() > 0.5).then(|| (crate::curtain::GridWay::Horizontal, line, (was + by).round()))
+        }
+        _ => None,
+    }
 }
 
 fn column_handles(m: &Model, e: &Element, c: &Column) -> Vec<(Handle, P3)> {
@@ -477,6 +566,11 @@ pub fn command(m: &Model, id: Id, handle: Handle, to: P2, z: f64) -> Option<(&'s
             let by = to - if start { w.start } else { w.end };
             (by.length() > EPS).then(|| ("move", json!({"ids": [id], "by": [by.0, by.1], "end": if start { "start" } else { "end" }})))
         }
+        (Element::Wall(w), Handle::Column(_) | Handle::Row(_)) => {
+            let (way, line, at) = grid_place(m, w, handle, to, z)?;
+            let way = if way == crate::curtain::GridWay::Vertical { "vertical" } else { "horizontal" };
+            Some(("curtain_grid", json!({"wall": id, "way": way, "line": line, "at": at})))
+        }
         (Element::Wall(w), Handle::Top | Handle::Base) => {
             vertical(m.own_base(w), m.own_top(w), w.top_level.is_some(), w.height, w.base_offset, w.top_offset).map(|p| ("modify", p))
         }
@@ -523,6 +617,9 @@ pub fn preview(m: &Model, id: Id, handle: Handle, to: P2, z: f64) -> Vec<Vec<P3>
         return vec![vec![a, b]];
     }
     match m.elements.get(id) {
+        Some(Element::Wall(w)) if matches!(handle, Handle::Column(_) | Handle::Row(_)) => {
+            grid_place(m, w, handle, to, z).map(|(way, _, at)| crate::curtain::line_on_face(m, w, way, at).to_vec()).into_iter().collect()
+        }
         Some(Element::Wall(w)) => {
             let (lo, hi) = mid(m.base_z(w), m.top_z(w));
             let (a, b) = match handle {

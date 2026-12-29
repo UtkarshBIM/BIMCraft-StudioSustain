@@ -18,7 +18,7 @@ use crate::icons::Icon;
 use crate::lang::{t, tf};
 use crate::popup::Modal;
 use crate::style::pal;
-use crate::{BimApp, Status, Tool, big_button, panel, small_button};
+use crate::{BimApp, Sheet, Status, Tool, big_button, panel, small_button};
 
 /// What a field takes.
 #[derive(Clone, Copy)]
@@ -1004,6 +1004,8 @@ pub(crate) struct Modelling {
     window: Option<Window>,
     /// What was selected when a tool that takes clicks for it was started: starting one clears the selection.
     on: Vec<Id>,
+    /// How high over its level the face it is drawn on stands, in the 3D view.
+    pub(crate) lift: f64,
 }
 
 struct Window {
@@ -1308,7 +1310,9 @@ impl BimApp {
             _ if command == "graded_region" && of(self, "toposolid").len() != 1 => {
                 self.status = Status { text: t("Graded Region: select the toposolid to grade first").into(), error: true };
             }
-            _ if self.plan_level().is_none() => {
+            _ if self.plan_level().is_none()
+                && !(self.sheet == Sheet::View3D && crate::orbit::makes_on_faces(&Tool::Make(item.command, Vec::new()))) =>
+            {
                 self.status = Status { text: tf("{}: open a floor plan to draw it in", &[t(item.label)]), error: true };
             }
             _ => {
@@ -1586,6 +1590,10 @@ impl BimApp {
         let params = self.modelling_params(item, false).map(|mut p| {
             if !NO_LEVEL.contains(&command) {
                 p["level"] = json!(level);
+                // In the 3D view, as high as the face it is drawn on.
+                if self.modelling.lift != 0.0 && item.fields.iter().any(|f| f.key == "offset") {
+                    p["offset"] = json!(p["offset"].as_f64().unwrap_or(0.0) + self.modelling.lift);
+                }
             }
             match command {
                 "array" => {

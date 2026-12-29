@@ -1651,6 +1651,27 @@ pub fn dragged(m: &Model, st: &Stair, grip: Grip, to: P2) -> Stair {
     out
 }
 
+/// What `modify` takes to make stair `id` what [`dragged`] by `grip` left it as, `after`; none for what can't be.
+pub fn dragged_params(id: crate::model::Id, after: &Stair, grip: Grip) -> Option<serde_json::Value> {
+    use serde_json::json;
+    let start = [after.start.0, after.start.1];
+    Some(match grip {
+        // One drawn along a path: its points, where it starts and how wide it is.
+        _ if !after.path.is_empty() => {
+            json!({"id": id, "start": start, "angle": after.angle, "path": after.path, "width": after.width, "edges": after.edges})
+        }
+        // One drawn by hand: its risers, and where it starts with them.
+        _ if !after.sketch.is_empty() => json!({"id": id, "start": start, "angle": after.angle, "sketch": after.sketch}),
+        Grip::Riser(..) | Grip::Vertex(_) => return None,
+        Grip::Centre => json!({"id": id, "start": start, "angle": after.angle, "spiral": after.spiral}),
+        Grip::Foot => json!({"id": id, "start": start}),
+        Grip::Top => json!({"id": id, "angle": after.angle}),
+        Grip::Width(_) => json!({"id": id, "width": after.width}),
+        Grip::Turn(_) | Grip::Landing(_) => json!({"id": id, "landings": after.landings}),
+        Grip::Edge(..) => json!({"id": id, "edges": after.edges}),
+    })
+}
+
 /// A ramp's runs and landings and its walk line: laid by `ramps` when it is drawn along a line, sketched or flipped.
 pub fn ramp(m: &Model, r: &Ramp) -> Layout {
     if !r.path.is_empty() || !r.sketch.is_empty() || r.flipped {

@@ -1018,19 +1018,31 @@ fn draws_on_faces(tool: &Tool) -> bool {
             | Tool::Stair(_)
             | Tool::Ramp(_)
             | Tool::Railing(_)
+            | Tool::Mass(_)
             | Tool::ModelGroup
-    )
+    ) || makes_on_faces(tool)
+}
+
+/// Whether it is one of the modelling tools whose points go on a face, as they go on a plan's level: not one that picks a wall.
+pub(crate) fn makes_on_faces(tool: &Tool) -> bool {
+    matches!(tool, Tool::Make(command, _) if !matches!(*command, "split_with_gap" | "wall_niche"))
 }
 
 /// Whether the tool's points after its first go on the plane its first found: a wall chain's, a grid's, a stair's.
 fn holds_plane(tool: &Tool) -> bool {
-    matches!(tool, Tool::Wall(_) | Tool::Grid(_) | Tool::ReferencePlane(_) | Tool::Stair(_) | Tool::Ramp(_) | Tool::Railing(_))
+    matches!(tool, Tool::Wall(_) | Tool::Grid(_) | Tool::ReferencePlane(_) | Tool::Stair(_) | Tool::Ramp(_) | Tool::Railing(_) | Tool::Mass(_))
+        || makes_on_faces(tool)
 }
 
 /// The point the tool's next goes on from, in plan: a wall chain's last, a run's start.
 fn base_point(tool: &Tool) -> Option<P2> {
     match tool {
-        Tool::Wall(chain) | Tool::Stair(chain) | Tool::Ramp(chain) | Tool::Railing(chain) => chain.last().copied(),
+        Tool::Wall(chain)
+        | Tool::Stair(chain)
+        | Tool::Ramp(chain)
+        | Tool::Railing(chain)
+        | Tool::Mass(chain)
+        | Tool::Make(_, chain) => chain.last().copied(),
         Tool::Grid(start) | Tool::ReferencePlane(start) => *start,
         Tool::Run(_, start) => *start,
         _ => None,
@@ -2174,12 +2186,12 @@ impl BimApp {
                 if path.is_empty() && matches!(m.elements.get(plane.on), Some(Element::Stair(_) | Element::Ramp(_))) {
                     let p = self.typed("railing", json!({"host": plane.on}));
                     self.run("railing", p);
-                } else if let Tool::Railing(path) = &mut self.tool
-                    && path.last().is_none_or(|l| l.dist(at) > 1e-6)
-                {
-                    path.push(at);
+                } else {
+                    self.on_plane(plane, |app| app.path_click(plane.level, at));
                 }
             }
+            Tool::Mass(_) => self.on_plane(plane, |app| app.path_click(plane.level, at)),
+            Tool::Make(command, _) => self.on_plane(plane, |app| app.modelling_point(plane.level, command, at)),
             Tool::Stand(category) => self.place_stand_lifted(plane.level, at, category, plane.offset),
             Tool::Component | Tool::Fixture(_) => {
                 if self.placing_annotation().is_some() {
@@ -2196,6 +2208,13 @@ impl BimApp {
             _ => {}
         }
         self.orbit.plane = Some((at, plane));
+    }
+
+    /// `act`, what it makes standing as high over its level as work plane `plane`.
+    pub(crate) fn on_plane(&mut self, plane: CursorPlane, act: impl FnOnce(&mut BimApp)) {
+        self.modelling.lift = (plane.offset * 1e3).round() / 1e3 + 0.0;
+        act(self);
+        self.modelling.lift = 0.0;
     }
 
     /// The Aligned Dimension tool's click in the 3D view at pixel `at` through `cam`, `r` what it picks there: its first and
@@ -2385,10 +2404,16 @@ impl BimApp {
             (Tool::Wall(chain), crate::draw::Shape::Line) => chain.clone(),
             (Tool::Wall(chain), _) if chain.len() < 2 => chain.clone(),
             (Tool::Run(_, start), _) => start.iter().copied().collect(),
-            (Tool::Stair(pts) | Tool::Ramp(pts) | Tool::Railing(pts), _) => pts.clone(),
+            (Tool::Stair(pts) | Tool::Ramp(pts), _) => pts.clone(),
+            (Tool::Railing(pts) | Tool::Mass(pts) | Tool::Make(_, pts), shape) => {
+                let line = matches!(shape, crate::draw::Shape::Line | crate::draw::Shape::Polyline);
+                self.drawing.drawn.iter().chain(if line || pts.len() < 2 { pts.as_slice() } else { &[] }).copied().collect()
+            }
             (Tool::Grid(start) | Tool::ReferencePlane(start), _) => start.iter().copied().collect(),
             _ => Vec::new(),
         };
+        // The shape a wall or a path is drawn with, to show how it goes on to the cursor.
+        let shaping_path = self.shape_in_hand();
         // Place on Face: the Component tool placing a work plane-based family on the face clicked.
         let placing_on_face = matches!(self.tool, Tool::Component) && self.place_on_face && self.placing_on_work_plane();
         // Site's points the view shows, and which is selected: read before the view's state is borrowed.
@@ -3223,6 +3248,13 @@ impl BimApp {
             && let at = screen(q)
             && at.is_finite()
         {
+            // What is drawn of a path, and the shape in hand as a click here would leave it.
+            if let Some(shape) = &shaping_path {
+                for line in shape.lines(P2(q[0], q[1])) {
+                    let line: Vec<Pos2> = line.into_iter().map(|w| screen([w.0, w.1, q[2]])).filter(|w| w.is_finite()).collect();
+                    p.add(egui::Shape::line(line, Stroke::new(1.5, pal().accent)));
+                }
+            }
             // The point before, at the height of the plane it went on.
             let before = base_point(&self.tool).map(|b| [b.0, b.1, last3.map_or(plane.z, |(_, p)| p.z)]);
             if let Some(b) = before

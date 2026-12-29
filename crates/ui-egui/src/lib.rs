@@ -3650,11 +3650,13 @@ impl BimApp {
         if enter
             && self.sheet == Sheet::View3D
             && self.typed_length.is_empty()
-            && matches!(self.tool, Tool::Railing(_) | Tool::Ramp(_) | Tool::Stair(_))
+            && matches!(self.tool, Tool::Railing(_) | Tool::Ramp(_) | Tool::Stair(_) | Tool::Mass(_) | Tool::Make(..))
             && let Some((_, plane)) = self.orbit.plane
         {
             match self.tool {
-                Tool::Railing(_) => self.finish_railing(plane.level),
+                Tool::Railing(_) => self.on_plane(plane, |app| app.finish_railing(plane.level)),
+                Tool::Mass(_) => self.on_plane(plane, |app| app.finish_mass(plane.level)),
+                Tool::Make(..) => self.on_plane(plane, |app| app.finish_modelling(plane.level, false)),
                 Tool::Ramp(_) => self.finish_ramp_path(plane.level),
                 Tool::Stair(_) if self.stair_shape == StairShape::Risers => self.finish_stair_sketch(plane.level),
                 Tool::Stair(_) if self.stair_shape != StairShape::Spiral => self.finish_stair_path(plane.level),
@@ -7252,7 +7254,7 @@ impl BimApp {
         match self.tool {
             Tool::Wall(_) => self.draw_panel(ui, draw::Target::Wall),
             Tool::DetailLine(_) => self.draw_panel(ui, draw::Target::Detail),
-            _ if self.target() == Some(draw::Target::Path) && self.plan_level().is_some() => self.draw_panel(ui, draw::Target::Path),
+            _ if self.target() == Some(draw::Target::Path) && (self.plan_level().is_some() || self.sheet == Sheet::View3D) => self.draw_panel(ui, draw::Target::Path),
             _ => {}
         }
         // Detail lines selected, or sketch lines picked: Join into Polyline and Explode Polyline.

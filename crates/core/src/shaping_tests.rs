@@ -197,6 +197,13 @@ fn a_curtain_system_covers_the_faces_of_what_it_stands_on_and_follows_it() {
     run(&mut s, "edit_made", json!({"ids": [form], "height": 9000}));
     assert!(reach(&s, skin)[1][2] > 8900.0, "it grew with it");
     run(&mut s, "curtain_system", json!({"ids": [form], "faces": "top", "glass": 0}));
+    // Round a curve an upright each spacing, not one on each facet; up a twist they run on, none along its folds.
+    let round = one(&run(&mut s, "model_in_place", json!({"shape": "revolve", "at": [20000, 0], "profile": "cylinder", "width": 7000, "height": 9000})));
+    let skin = one(&run(&mut s, "curtain_system", json!({"ids": [round], "across": 1200, "up": 1500})));
+    // Eighteen uprights and seven rings.
+    let family = &s.model.families[&component(&s, skin).family];
+    let all = family.parameters.iter().find(|p| p.name == "Length").and_then(|p| p.value.as_f64()).unwrap();
+    close(all, 18.0 * 9000.0 + 7.0 * 7000.0 * std::f64::consts::PI, 400.0);
 }
 
 #[test]
@@ -538,4 +545,47 @@ fn points_and_sides_drag_in_the_3d_view_whatever_the_element() {
     close(o.offset, 2800.0, 1.0);
     // What a room or a stair shapes isn't pulled apart from it.
     assert!(handles::of(&s.model, 1).is_empty());
+}
+
+#[test]
+fn a_stair_a_ramp_and_a_curtain_wall_s_grid_drag_in_the_3d_view() {
+    use crate::handles::{self, Handle};
+    let mut s = Session::new();
+    let drag = |s: &mut Session, id: Id, h: Handle, by: [f64; 3]| {
+        let q = handles::of(&s.model, id).into_iter().find(|(x, _)| *x == h).unwrap_or_else(|| panic!("{h:?}")).1;
+        let (to, z) = (P2(q[0] + by[0], q[1] + by[1]), q[2] + by[2]);
+        assert!(!handles::preview(&s.model, id, h, to, z).is_empty(), "{h:?}");
+        let (c, p) = handles::command(&s.model, id, h, to, z).unwrap_or_else(|| panic!("{h:?}"));
+        run(s, c, p);
+    };
+    let stair = one(&run(&mut s, "stair", json!({"start": [0, 0], "angle": 0, "height": 3000, "width": 1000})));
+    let of = |s: &Session| match s.model.elements.get(stair) {
+        Some(Element::Stair(st)) => st.clone(),
+        other => panic!("{other:?}"),
+    };
+    // Its foot, its left side and its top, the last at the height it climbs to.
+    let handles = handles::of(&s.model, stair);
+    assert_eq!((handles.first().unwrap().1[2], handles.last().unwrap().1[2]), (0.0, 3000.0));
+    drag(&mut s, stair, Handle::Stair(0), [500.0, 200.0, 0.0]);
+    assert_eq!(of(&s).start, P2(500.0, 200.0));
+    drag(&mut s, stair, Handle::Stair(1), [0.0, 100.0, 0.0]);
+    close(of(&s).width, 1200.0, 1.0);
+    let ramp = one(&run(&mut s, "ramp", json!({"start": [0, 5000], "angle": 0, "height": 500, "width": 1500})));
+    drag(&mut s, ramp, Handle::Place, [100.0, 0.0, 0.0]);
+    assert!(matches!(s.model.elements.get(ramp), Some(Element::Ramp(r)) if r.start == P2(100.0, 5000.0)));
+    let wall = one(&run(&mut s, "wall", json!({"points": [[0, 9000], [9000, 9000]], "height": 4000, "type": "Curtain Wall"})));
+    let lines = |s: &Session, way: &str| -> Vec<f64> {
+        let l = crate::curtain::layout(&s.model, s.model.wall(wall).unwrap());
+        let of = if way == "vertical" { l.columns } else { l.rows };
+        of.iter().skip(1).map(|x| x.from).collect()
+    };
+    let (up, across) = (lines(&s, "vertical"), lines(&s, "horizontal"));
+    assert!(!up.is_empty() && !across.is_empty(), "{up:?} {across:?}");
+    drag(&mut s, wall, Handle::Column(0), [200.0, 0.0, 0.0]);
+    close(lines(&s, "vertical")[0], up[0] + 200.0, 1.0);
+    // Moved again, by hand now.
+    drag(&mut s, wall, Handle::Column(0), [-100.0, 0.0, 0.0]);
+    close(lines(&s, "vertical")[0], up[0] + 100.0, 1.0);
+    drag(&mut s, wall, Handle::Row(0), [0.0, 0.0, 150.0]);
+    close(lines(&s, "horizontal")[0], across[0] + 150.0, 1.0);
 }

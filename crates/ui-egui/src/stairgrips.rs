@@ -75,25 +75,7 @@ impl BimApp {
                 let after = self.stair_dragged(&m, level, view, &st, grip, (q.x - rect.min.x, q.y - rect.min.y), square);
                 self.snap_once = None;
                 if after != st {
-                    let p = match grip {
-                        // One drawn along a path: its points, where it starts and how wide it is.
-                        _ if !after.path.is_empty() => {
-                            json!({"id": id, "start": [after.start.0, after.start.1], "angle": after.angle, "path": after.path, "width": after.width, "edges": after.edges})
-                        }
-                        // One drawn by hand: its risers, and where it starts with them.
-                        _ if !after.sketch.is_empty() => {
-                            json!({"id": id, "start": [after.start.0, after.start.1], "angle": after.angle, "sketch": after.sketch})
-                        }
-                        Grip::Riser(..) | Grip::Vertex(_) => return,
-                        Grip::Centre => {
-                            json!({"id": id, "start": [after.start.0, after.start.1], "angle": after.angle, "spiral": after.spiral})
-                        }
-                        Grip::Foot => json!({"id": id, "start": [after.start.0, after.start.1]}),
-                        Grip::Top => json!({"id": id, "angle": after.angle}),
-                        Grip::Width(_) => json!({"id": id, "width": after.width}),
-                        Grip::Turn(_) | Grip::Landing(_) => json!({"id": id, "landings": after.landings}),
-                        Grip::Edge(..) => json!({"id": id, "edges": after.edges}),
-                    };
+                    let Some(p) = stairs::dragged_params(id, &after, grip) else { return };
                     self.run("modify", p);
                 }
             }

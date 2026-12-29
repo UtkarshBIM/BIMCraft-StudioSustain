@@ -5305,6 +5305,9 @@ impl BimApp {
             if let Some(t) = self.types.get("railing") {
                 p["type"] = json!(t);
             }
+            if self.modelling.lift != 0.0 {
+                p["base_offset"] = json!(self.modelling.lift);
+            }
             self.run("railing", p);
         }
         self.canvas.guides_reset();
@@ -5446,6 +5449,9 @@ impl BimApp {
             Ok(mut q) => {
                 q["boundary"] = json!(path.iter().map(|p| point(*p)).collect::<Vec<_>>());
                 q["level"] = json!(level);
+                if self.modelling.lift != 0.0 {
+                    q["base_offset"] = json!(self.modelling.lift);
+                }
                 self.run("mass", q);
             }
             Err(e) => self.status = Status { text: tf("mass: {}", &[&e]), error: true },

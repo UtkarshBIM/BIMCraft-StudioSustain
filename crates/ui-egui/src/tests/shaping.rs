@@ -249,3 +249,46 @@ fn a_slab_and_a_form_are_shaped_by_their_points_in_3d() {
     drag_handle(&mut h, form[0], Handle::Top, vec2(0.0, -50.0));
     assert!(volume(&h, form[0]) > was + 0.01, "{}", said(&h));
 }
+
+#[test]
+fn the_draw_panel_works_in_the_3d_view_on_the_face_drawn_on() {
+    let mut h = wide("");
+    let floor = made(&mut h, "floor", json!({"boundary": [[-3000, -2000], [3000, -2000], [3000, 2000], [-3000, 2000]], "offset": 500}));
+    h.state_mut().open_sheet(Sheet::View3D);
+    h.run();
+    h.run();
+    let at = |h: &mut Harness<BimApp>, x: f64, y: f64| {
+        let q = h.state().screen3([x, y, 500.0]);
+        h.hover_at(q);
+        h.run();
+        h.drag_at(q);
+        h.drop_at(q);
+        h.run();
+    };
+    on_tab(&mut h, Tab::Massing, "In-Place", "Model In-Place");
+    assert!(matches!(h.state().tool, Tool::Make("model_in_place", _)), "{}", said(&h));
+    press(&mut h, "Rectangle");
+    at(&mut h, -2000.0, -1000.0);
+    at(&mut h, 0.0, 1000.0);
+    let form = ids(&h, "component");
+    assert_eq!(form.len(), 1, "{}", said(&h));
+    // A snap may land a click a little off where it was meant.
+    assert!((volume(&h, form[0]) - 12.0).abs() < 0.5, "{}", volume(&h, form[0]));
+    let low = bimcraft_core::view3d::element_triangles(&h.state().session.model, form[0]);
+    let low = low.iter().flat_map(|(t, _)| t).map(|p| p[2]).fold(f64::INFINITY, f64::min);
+    assert!((low - 500.0).abs() < 1.0, "on the slab: {low}");
+    h.state_mut().set_tool(Tool::Railing(Vec::new()));
+    h.run();
+    press(&mut h, "Line");
+    at(&mut h, 1000.0, -1500.0);
+    at(&mut h, 2000.0, -1500.0);
+    press(&mut h, "Start-End-Radius Arc");
+    at(&mut h, 2000.0, 500.0);
+    at(&mut h, 2800.0, -500.0);
+    enter(&mut h);
+    let r = ids(&h, "railing");
+    assert_eq!(r.len(), 1, "{}", said(&h));
+    let Some(Element::Railing(r)) = h.state().session.model.elements.get(r[0]) else { panic!() };
+    assert!(r.path.len() > 5 && (r.base_offset - 500.0).abs() < 1.0, "{} {:?}", r.base_offset, r.path);
+    assert_eq!(floor.len(), 1);
+}

@@ -2,7 +2,7 @@
 //! wall stands in, a curtain system over faces, a region of a face in a finish of its own, a column's capital, and a beam's plates.
 //! Each is triangles in the axes the component is placed in; [`super::Made`] says what each is made of and places it.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::f64::consts::TAU;
 
 use serde::{Deserialize, Serialize};
@@ -475,6 +475,217 @@ fn border(tris: &[Tri]) -> Vec<Vec<P3>> {
         }
     }
     out
+}
+
+type EdgeKey = [[i64; 3]; 2];
+
+/// The edge from `a` to `b`, either way along it, as [`super::bars`] tells edges apart.
+fn edge_key(a: P3, b: P3) -> EdgeKey {
+    let of = |p: P3| p.map(|v| (v / 2.0).round() as i64);
+    let (a, b) = (of(a), of(b));
+    if a <= b { [a, b] } else { [b, a] }
+}
+
+/// The cosine two facets of one curved surface meet within, 25 degrees.
+const SMOOTH: f64 = 0.906;
+
+/// `faces` with the pairs of triangles a twisted side was folded into made one again, not quite flat.
+pub fn unfolded(faces: Vec<Face>) -> Vec<Face> {
+    let edge = |f: &Face, i: usize| (f.loops[0][i], f.loops[0][(i + 1) % 3]);
+    let alone = |f: &Face| f.loops.len() == 1 && f.loops[0].len() == 3;
+    let mut by: BTreeMap<EdgeKey, Vec<usize>> = BTreeMap::new();
+    for (i, f) in faces.iter().enumerate().filter(|(_, f)| alone(f)) {
+        // Its longest side alone, which such a fold is of one of the two at least.
+        for (a, b) in (0..3).map(|k| edge(f, k)) {
+            by.entry(edge_key(a, b)).or_default().push(i);
+        }
+    }
+    let longest = |f: &Face| (0..3).map(|k| edge(f, k)).map(|(a, b)| len(sub(b, a))).fold(0.0, f64::max);
+    let mut mate: HashMap<usize, usize> = HashMap::new();
+    for (i, f) in faces.iter().enumerate().filter(|(_, f)| alone(f)) {
+        if mate.contains_key(&i) {
+            continue;
+        }
+        let most = longest(f);
+        let found = (0..3).map(|k| edge(f, k)).filter(|(a, b)| len(sub(*b, *a)) > most * 0.999).find_map(|(a, b)| {
+            let other = by.get(&edge_key(a, b))?.iter().copied().find(|j| *j != i && !mate.contains_key(j))?;
+            let g = &faces[other];
+            // A side that leans would fold level; one is never folded along a level line.
+            let level = (a[2] - b[2]).abs() < 1.0 && f.out[2].abs() < 0.99;
+            (dot(f.out, g.out) > SMOOTH && !level).then_some(other)
+        });
+        if let Some(j) = found {
+            mate.insert(i, j);
+            mate.insert(j, i);
+        }
+    }
+    let mut out = Vec::with_capacity(faces.len());
+    let mut kept: Vec<Option<Face>> = faces.into_iter().map(Some).collect();
+    for i in 0..kept.len() {
+        let Some(mut f) = kept[i].take() else { continue };
+        if let Some(g) = mate.get(&i).and_then(|j| kept[*j].take()) {
+            let tris: Vec<Tri> = f.tris.iter().chain(&g.tris).copied().collect();
+            let loops = border(&tris);
+            if loops.len() == 1
+                && let Some(way) = unit(add(f.out, g.out))
+            {
+                f = Face { loops, out: way, tris };
+            } else {
+                out.push(g);
+            }
+        }
+        out.push(f);
+    }
+    out
+}
+
+/// What is one curved surface among faces: the edges between its facets that carry no mullion, and for each face how low and
+/// how high the surface it is a facet of goes.
+#[derive(Default)]
+pub struct Smooth {
+    pub bare: BTreeSet<EdgeKey>,
+    pub foot: Vec<Option<[f64; 2]>>,
+    /// The widest facet of the surface each face is a facet of.
+    wide: Vec<f64>,
+}
+
+/// The way along a facet's level edges, longest: how wide it is.
+fn level_edges(r: &[P3]) -> Vec<(P3, P3)> {
+    let edges = (0..r.len()).map(|i| (r[i], r[(i + 1) % r.len()]));
+    edges.filter(|(a, b)| (a[2] - b[2]).abs() < 0.02 * len(sub(*b, *a))).collect()
+}
+
+impl Smooth {
+    /// The uprights within facet `i`, `ring` round it, about `across` apart where the surface is widest.
+    pub fn uprights(&self, i: usize, ring: &[P3], across: f64) -> Vec<[P3; 2]> {
+        let n = (self.wide.get(i).copied().unwrap_or(0.0) / across).round();
+        let level = level_edges(ring);
+        let &[(a, b), (c, d)] = level.as_slice() else { return Vec::new() };
+        if ring.len() != 4 || n < 2.0 || n > 1000.0 {
+            return Vec::new();
+        }
+        let part = |p: P3, q: P3, t: f64| add(p, mul(sub(q, p), t));
+        (1..n as usize).map(|k| k as f64 / n).map(|t| [part(a, b, t), part(d, c, t)]).collect()
+    }
+
+    /// Of `faces`, an upright each `across` round a curve, on the facets' edges nearest.
+    pub fn of(faces: &[(Vec<Vec<P3>>, P3)], across: f64) -> Smooth {
+        let mut edges: BTreeMap<EdgeKey, (P3, P3, Vec<usize>)> = BTreeMap::new();
+        for (i, r) in faces.iter().enumerate().flat_map(|(i, (rings, _))| rings.iter().map(move |r| (i, r))) {
+            for (a, b) in (0..r.len()).map(|k| (r[k], r[(k + 1) % r.len()])) {
+                edges.entry(edge_key(a, b)).or_insert_with(|| (a, b, Vec::new())).2.push(i);
+            }
+        }
+        edges.retain(|_, (_, _, of)| match of[..] {
+            [i, j] => i != j && dot(faces[i].1, faces[j].1) > SMOOTH,
+            _ => false,
+        });
+        // The facets that go together, and the foot of each lot.
+        let mut lot: Vec<usize> = (0..faces.len()).collect();
+        fn root(lot: &mut [usize], mut i: usize) -> usize {
+            while lot[i] != i {
+                lot[i] = lot[lot[i]];
+                i = lot[i];
+            }
+            i
+        }
+        for (_, _, of) in edges.values() {
+            let (a, b) = (root(&mut lot, of[0]), root(&mut lot, of[1]));
+            lot[a.max(b)] = a.min(b);
+        }
+        let roots: Vec<usize> = (0..faces.len()).map(|i| root(&mut lot, i)).collect();
+        let mut foot: HashMap<usize, ([f64; 2], usize)> = HashMap::new();
+        for (i, (rings, _)) in faces.iter().enumerate() {
+            let e = foot.entry(roots[i]).or_insert(([f64::INFINITY, f64::NEG_INFINITY], 0));
+            let span = rings.iter().flatten().fold(e.0, |[lo, hi], p| [lo.min(p[2]), hi.max(p[2])]);
+            *e = (span, e.1 + 1);
+        }
+        let mut widest: HashMap<usize, f64> = HashMap::new();
+        for (i, (rings, _)) in faces.iter().enumerate() {
+            let w = rings.iter().flat_map(|r| level_edges(r)).map(|(a, b)| len(sub(b, a))).fold(0.0, f64::max);
+            let e = widest.entry(roots[i]).or_insert(0.0);
+            *e = e.max(w);
+        }
+        let wide = roots.iter().map(|r| widest.get(r).copied().unwrap_or(0.0)).collect();
+        let foot = roots.iter().map(|r| foot.get(r).filter(|(z, n)| *n > 1 && z[0].is_finite()).map(|(z, _)| *z)).collect();
+        // Level edges carry none: the surface's level bars go at their own heights.
+        let level = |a: P3, b: P3| (a[2] - b[2]).abs() < 0.02 * len(sub(b, a));
+        let uprights: BTreeMap<EdgeKey, (P3, P3, [usize; 2])> =
+            edges.iter().filter(|(_, (a, b, _))| !level(*a, *b)).map(|(k, (a, b, of))| (*k, (*a, *b, [of[0], of[1]]))).collect();
+        let mut keep: BTreeSet<EdgeKey> = BTreeSet::new();
+        if across > 0.0 {
+            let mut of: BTreeMap<usize, Vec<EdgeKey>> = BTreeMap::new();
+            for (k, (.., pair)) in &uprights {
+                pair.iter().for_each(|i| of.entry(*i).or_default().push(*k));
+            }
+            // Round each band of facets, one upright edge to the next.
+            let mid = |k: &EdgeKey| uprights.get(k).map(|(a, b, _)| mul(add(*a, *b), 0.5));
+            let apart = |a: &EdgeKey, b: &EdgeKey| mid(a).zip(mid(b)).map_or(0.0, |(p, q)| len(sub(q, p)));
+            let mut seen: BTreeSet<EdgeKey> = BTreeSet::new();
+            let mut bands: Vec<(f64, bool, Vec<EdgeKey>)> = Vec::new();
+            // From the ends of those that have some first, then those that go round.
+            let ends: Vec<EdgeKey> = uprights.iter().filter(|(_, (.., p))| p.iter().any(|i| of[i].len() == 1)).map(|(k, _)| *k).collect();
+            for start in ends.iter().chain(uprights.keys()) {
+                if !seen.insert(*start) {
+                    continue;
+                }
+                let mut band = vec![*start];
+                let mut at = *start;
+                loop {
+                    let next = uprights[&at].2.iter().flat_map(|i| &of[i]).find(|k| !seen.contains(*k)).copied();
+                    let Some(next) = next else { break };
+                    seen.insert(next);
+                    band.push(next);
+                    at = next;
+                }
+                let round = !uprights[start].2.iter().any(|i| of[i].len() == 1);
+                let far = band.windows(2).map(|w| apart(&w[0], &w[1])).sum::<f64>();
+                bands.push((far, round, band));
+            }
+            bands.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let mut joints: BTreeSet<[i64; 3]> = BTreeSet::new();
+            let mut taken: BTreeSet<usize> = BTreeSet::new();
+            for (far, round, band) in &bands {
+                // The longest band of a surface says where; the ones over and under it go on from there.
+                let lot = uprights.get(&band[0]).map(|(.., p)| roots[p[0]]).unwrap_or_default();
+                if !taken.insert(lot) {
+                    continue;
+                }
+                // The facets past the first and the last edges, half of them each side.
+                let facet = far / (band.len().max(2) - 1) as f64;
+                let whole = if *round { far + facet } else { far + 2.0 * facet };
+                let count = (whole / across).round().max(1.0);
+                let step = whole / count;
+                let mut gone = if *round { 0.0 } else { facet };
+                let mut next = if *round { 0.0 } else { step };
+                for (i, k) in band.iter().enumerate() {
+                    if i > 0 {
+                        gone += apart(&band[i - 1], k);
+                    }
+                    if gone + facet / 2.0 > next && (*round || next < whole - step / 2.0) {
+                        keep.insert(*k);
+                        joints.extend(*k);
+                        while gone + facet / 2.0 > next {
+                            next += step;
+                        }
+                    }
+                }
+            }
+            loop {
+                let more: Vec<EdgeKey> =
+                    uprights.keys().filter(|k| !keep.contains(*k) && k.iter().any(|p| joints.contains(p))).copied().collect();
+                if more.is_empty() {
+                    break;
+                }
+                for k in more {
+                    joints.extend(k);
+                    keep.insert(k);
+                }
+            }
+        }
+        let bare = edges.keys().filter(|k| !keep.contains(*k)).copied().collect();
+        Smooth { bare, foot, wide }
+    }
 }
 
 /// The panes of `faces`, `thick` mm each, half to each side of a plane `off` mm out from its face; `o` taken off.

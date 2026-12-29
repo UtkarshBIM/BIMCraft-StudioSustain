@@ -857,13 +857,16 @@ fn mullions(m: &Model, hosts: &[Guid], across: f64, up: f64, width: f64) -> Resu
             faces.push((vec![ring], if n[2] < 0.0 { mul(n, -1.0) } else { n }));
         }
     }
-    bars(&faces, across, up, width)
+    bars(&faces, across, up, width, None)
 }
 
-/// The mullions of `faces`, each the loops round it and the way out of it, as [`mullions`] lays them.
-fn bars(faces: &[(Vec<Vec<P3>>, P3)], across: f64, up: f64, width: f64) -> Result<Vec<Bar>, String> {
+/// The mullions of `faces`, each the loops round it and the way out of it, as [`mullions`] lays them; `off` mm out of the faces
+/// where they are a surface's, whose curves and twists are then one: the facets' own edges carry none but at the spacing.
+fn bars(faces: &[(Vec<Vec<P3>>, P3)], across: f64, up: f64, width: f64, off: Option<f64>) -> Result<Vec<Bar>, String> {
     let key = |p: P3| p.map(|v| (v / 2.0).round() as i64);
     let mut edges: BTreeMap<[[i64; 3]; 2], (P3, P3, Vec<P3>)> = BTreeMap::new();
+    let smooth = if off.is_some() { forms::Smooth::of(faces, across) } else { forms::Smooth::default() };
+    let off = off.unwrap_or(0.0);
     for (ring, n) in faces.iter().flat_map(|(rings, n)| rings.iter().map(move |r| (r, n))) {
         for i in 0..ring.len() {
             let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
@@ -876,12 +879,15 @@ fn bars(faces: &[(Vec<Vec<P3>>, P3)], across: f64, up: f64, width: f64) -> Resul
         }
     }
     let mut out = Vec::new();
-    for (a, b, ns) in edges.into_values() {
-        if ns.len() > 1 && ns.iter().all(|n| dot(*n, ns[0]) > 1.0 - 1e-9) {
+    for (k, (a, b, ns)) in edges {
+        if (ns.len() > 1 && ns.iter().all(|n| dot(*n, ns[0]) > 1.0 - 1e-9)) || smooth.bare.contains(&k) {
             continue;
         }
         let sum = ns.iter().fold([0.0; 3], |s, n| add(s, *n));
-        out.push(Bar { a, b, out: unit(sum).unwrap_or(ns[0]) });
+        let way = unit(sum).unwrap_or(ns[0]);
+        // Where the faces, each `off` out, meet.
+        let by = mul(way, off / dot(way, ns[0]).max(0.2));
+        out.push(Bar { a: add(a, by), b: add(b, by), out: way });
     }
     for (i, (rings, n)) in faces.iter().enumerate() {
         let Some(ring) = rings.first() else { continue };
@@ -903,15 +909,30 @@ fn bars(faces: &[(Vec<Vec<P3>>, P3)], across: f64, up: f64, width: f64) -> Resul
                 (lo.min(v), hi.max(v))
             })
         };
-        let flat: Vec<Vec<P2>> = rings.iter().map(|r| r.iter().map(|q| P2(dot(*q, x), dot(*q, y))).collect()).collect();
-        let depth = dot(ring[0], *n);
-        let space = |q: P2| add(add(mul(x, q.0), mul(y, q.1)), mul(*n, depth));
+        // Its points along the two, and where they are.
+        let flat: Vec<Vec<(P2, P3)>> = rings.iter().map(|r| r.iter().map(|q| (P2(dot(*q, x), dot(*q, y)), *q)).collect()).collect();
+        // A curved surface's level bars go at the same heights all round it.
+        let foot = smooth.foot.get(i).copied().flatten().filter(|_| y[2] > 0.1);
+        let foot = foot.map(|z| z.map(|z| (z - ring[0][2]) / y[2] + dot(ring[0], y)));
         for (upright, step) in [(true, across), (false, up)] {
             if step <= 0.0 {
                 continue;
             }
+            // A curved surface's facet is parted by shares of its width, so its uprights run on over the next.
+            if upright && foot.is_some() {
+                for [a, b] in smooth.uprights(i, ring, step).into_iter().take(MOST_BARS) {
+                    let by = mul(*n, off);
+                    out.push(Bar { a: add(a, by), b: add(b, by), out: *n });
+                }
+                continue;
+            }
             let (lo, hi) = span(if upright { x } else { y });
-            let first = if upright { (lo + hi) / 2.0 - ((hi - lo) / 2.0 / step).floor() * step } else { lo + step };
+            let step = if foot.is_some() { step / y[2] } else { step };
+            let first = match foot {
+                None if upright => (lo + hi) / 2.0 - ((hi - lo) / 2.0 / step).floor() * step,
+                Some([foot, _]) => foot + ((lo - foot) / step).ceil() * step,
+                None => lo + step,
+            };
             let count = ((hi - first) / step).floor();
             if !count.is_finite() || count >= MOST_BARS as f64 {
                 return Err(format!("that is more than {MOST_BARS} mullions: space them further apart"));
@@ -919,25 +940,30 @@ fn bars(faces: &[(Vec<Vec<P3>>, P3)], across: f64, up: f64, width: f64) -> Resul
             for k in 0..=(count.max(-1.0) + 1.0) as usize {
                 let v = first + k as f64 * step;
                 // None on, or against, the bar along the edge.
-                if v < lo + width || v > hi - width {
-                    continue;
-                }
+                let v = match foot {
+                    None if v < lo + width || v > hi - width => continue,
+                    None => v,
+                    // On an edge between two facets, the lower one's.
+                    Some([foot, head]) if v < foot + width || v > head - width || v < lo + 0.5 || v > hi + 0.5 => continue,
+                    Some(_) => v.min(hi - 0.01),
+                };
                 // Where the line crosses the outline, in pairs.
-                let mut cuts: Vec<f64> = flat
+                let mut cuts: Vec<(f64, P3)> = flat
                     .iter()
-                    .flat_map(|r| geom::ring_edges(r))
-                    .filter_map(|(a, b)| {
+                    .flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()])))
+                    .filter_map(|((a, at), (b, bt))| {
                         let (p, q, s, t) = if upright { (a.0, b.0, a.1, b.1) } else { (a.1, b.1, a.0, b.0) };
-                        ((p > v) != (q > v)).then_some(s + (t - s) * (v - p) / (q - p))
+                        let k = (v - p) / (q - p);
+                        ((p > v) != (q > v)).then_some((s + (t - s) * k, add(at, mul(sub(bt, at), k))))
                     })
                     .collect();
-                cuts.sort_by(f64::total_cmp);
+                cuts.sort_by(|a, b| a.0.total_cmp(&b.0));
                 for c in cuts.as_chunks::<2>().0 {
-                    if c[1] - c[0] < 10.0 {
+                    if c[1].0 - c[0].0 < 10.0 {
                         continue;
                     }
-                    let at = |w: f64| space(if upright { P2(v, w) } else { P2(w, v) });
-                    out.push(Bar { a: at(c[0]), b: at(c[1]), out: *n });
+                    let by = mul(*n, off);
+                    out.push(Bar { a: add(c[0].1, by), b: add(c[1].1, by), out: *n });
                 }
                 if out.len() > MOST_BARS {
                     return Err(format!("roof face {i} takes them past {MOST_BARS} mullions: space them further apart"));
@@ -1390,9 +1416,9 @@ impl Made {
                     let id = m.elements.id(*h).ok_or("what it stands on is gone")?;
                     found.extend(forms::faces(m, id, *faces)?);
                 }
-                let lift = |f: &forms::Face| f.loops.iter().map(|r| r.iter().map(|p| add(*p, mul(f.out, *out))).collect()).collect();
-                let lifted: Vec<(Vec<Vec<P3>>, P3)> = found.iter().map(|f| (lift(f), f.out)).collect();
-                let bars = bars(&lifted, *across, *up, *width)?;
+                let found = forms::unfolded(found);
+                let laid: Vec<(Vec<Vec<P3>>, P3)> = found.iter().map(|f| (f.loops.clone(), f.out)).collect();
+                let bars = bars(&laid, *across, *up, *width, Some(*out))?;
                 let o = bars.first().map(|b| b.a).ok_or("there is no face there for a curtain system")?;
                 let length = bars.iter().map(|b| len(sub(b.b, b.a))).sum::<f64>();
                 let area: f64 = found.iter().flat_map(|f| &f.tris).map(|t| len(cross(sub(t[1], t[0]), sub(t[2], t[0]))) / 2e6).sum();

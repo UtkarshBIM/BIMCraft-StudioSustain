@@ -227,6 +227,31 @@ pub(crate) fn join_path(all: &mut Vec<P2>, mut more: Vec<P2>) {
     }
 }
 
+/// A shape being drawn, apart from the window: what is drawn of its path before it, its points and its numbers.
+pub(crate) struct InHand {
+    shape: Shape,
+    options: Options,
+    tangent: Option<P2>,
+    points: Vec<P2>,
+    drawn: Vec<P2>,
+}
+
+impl InHand {
+    /// Its lines with the cursor at `cursor`.
+    pub(crate) fn lines(&self, cursor: P2) -> Vec<Vec<P2>> {
+        let mut out = vec![self.drawn.clone()];
+        if matches!(self.shape, Shape::Line | Shape::Polyline) {
+            out.push(self.points.clone());
+        } else if !matches!(self.shape, Shape::PickLines | Shape::PickFaces | Shape::Fillet)
+            && !(self.points.is_empty() && self.shape.clicks(&self.options) > 1)
+        {
+            out.extend(draw::preview(self.shape, &self.points, cursor, &self.options, self.tangent).iter().map(Curve::points));
+        }
+        out.retain(|l| l.len() > 1);
+        out
+    }
+}
+
 impl BimApp {
     /// What the tool in hand draws for.
     pub(crate) fn target(&self) -> Option<Target> {
@@ -698,7 +723,11 @@ impl BimApp {
                     points.push(p);
                 }
             }
-            Shape::PickLines | Shape::PickFaces => {}
+            Shape::PickLines | Shape::PickFaces => {
+                if self.plan_level().is_none() {
+                    self.status = Status { text: t("Pick Lines picks in a floor plan: open one, or draw here with another shape.").into(), error: true };
+                }
+            }
             Shape::Fillet => self.round_path(p),
             _ => {
                 if let Some(made) = self.shape_click(p) {
@@ -804,6 +833,16 @@ impl BimApp {
         {
             self.drawing.drawn = std::mem::take(points);
         }
+    }
+
+    /// What the 3D view shows of a wall's or a path's shape under way; none where there is nothing of it but a line from point to
+    /// point, which it draws as it does a run's.
+    pub(crate) fn shape_in_hand(&self) -> Option<InHand> {
+        let target = self.target().filter(|t| matches!(t, Target::Path | Target::Wall))?;
+        let points = self.points()?.clone();
+        let drawn = if target == Target::Path { self.drawing.drawn.clone() } else { Vec::new() };
+        let tangent = points.first().copied().and_then(|s| self.tangent_at(s));
+        Some(InHand { shape: self.shape(), options: self.draw_options(), tangent, points, drawn })
     }
 
     /// What the shape in hand shows with the cursor at `cursor`.
