@@ -328,6 +328,7 @@ impl BimApp {
             self.tool,
             Tool::Modify
                 | Tool::Demolish
+                | Tool::MatchType(_)
                 | Tool::Dimension(..)
                 | Tool::Move(_)
                 | Tool::Copy(_)
@@ -728,6 +729,11 @@ impl BimApp {
                 };
                 self.pick_up(found, click_modifiers(ui));
                 self.canvas.chain_clear();
+            }
+            (Some(q), Tool::MatchType(_)) => {
+                if let Some(id) = pick(&self.cut, &d, q) {
+                    self.match_click(id);
+                }
             }
             (Some(q), Tool::Demolish) => {
                 if let Some(id) = pick(&self.cut, &d, q) {

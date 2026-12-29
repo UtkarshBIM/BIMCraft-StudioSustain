@@ -84,3 +84,28 @@ fn the_type_selectors_list_stands_still_for_a_column_and_a_beam() {
         }
     }
 }
+
+/// A cursor on its way across the view crosses many alignment guides: each was a line that flashed up and was gone.
+#[test]
+fn a_guide_the_cursor_only_crosses_is_not_drawn_and_one_it_rests_on_is() {
+    let ctx = egui::Context::default();
+    let since = std::cell::Cell::new(None);
+    let shown = std::cell::Cell::new(0.0);
+    let at = |time: f64, on: Option<u32>| {
+        let mut out = ctx.run_ui(egui::RawInput { time: Some(time), ..Default::default() }, |ui| {
+            shown.set(crate::canvas::shown_after_rest(ui.ctx(), &since, on, |was| Some(*was) == on));
+        });
+        out.textures_delta.clear();
+        shown.get()
+    };
+    // Crossed: three frames on it, and off again; then another.
+    for (time, on) in [(1.0, Some(1)), (1.016, Some(1)), (1.033, Some(1)), (1.05, None), (1.066, Some(2)), (1.083, Some(2))] {
+        assert_eq!(at(time, on), 0.0, "{time}");
+    }
+    // Rested on.
+    assert!((0.1..0.9).contains(&at(1.2, Some(2))), "fading in: {}", shown.get());
+    assert_eq!(at(1.4, Some(2)), 1.0);
+    // Left, and come to again: from the start.
+    at(1.5, None);
+    assert_eq!(at(1.6, Some(2)), 0.0);
+}

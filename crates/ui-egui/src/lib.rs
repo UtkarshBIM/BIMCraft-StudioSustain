@@ -297,6 +297,8 @@ pub enum Tool {
     PushPull,
     /// Take the element picked down in the phase of the view on screen, or, if it comes down in it already, back up.
     Demolish,
+    /// Match Properties: the element whose type and properties each one clicked takes; none until it is picked.
+    MatchType(Option<Id>),
     /// Draw the edge clicked in the Options Bar's line style, in this view only, as Revit's Linework does.
     Linework,
     /// Place Detail Group: the Options Bar's group type where clicked.
@@ -2724,6 +2726,7 @@ impl BimApp {
             | Tool::Offset
             | Tool::PushPull
             | Tool::Demolish
+            | Tool::MatchType(_)
             | Tool::Linework
             | Tool::Attach
             | Tool::GableEdge
@@ -4103,34 +4106,65 @@ impl BimApp {
         }
     }
 
-    /// Match Properties (MA): with one element selected, its type is the one the next element drawn
-    /// of its category takes; with several, the `match_properties` command gives the first one's type
-    /// to the others of its category.
+    /// Match Properties (MA): with several elements selected, the first one's type and properties go to the others of its
+    /// category at once. Else it is a tool that stays on: the element selected, or the first one clicked, is what each one
+    /// clicked after it is matched to; Esc ends it. The next element drawn of the source's category takes its type too.
     pub(crate) fn match_properties(&mut self) {
-        let Some(&first) = self.selection.first() else {
-            self.status = Status { text: t("Select an element first to match its properties").into(), error: true };
+        if let [first, rest @ ..] = self.selection.clone().as_slice()
+            && !rest.is_empty()
+        {
+            self.match_to(*first, rest.to_vec());
             return;
-        };
-        let src = element_json(&self.session.model, first);
+        }
+        let source = self.selection.first().copied();
+        self.set_tool(Tool::MatchType(None));
+        if let Some(id) = source {
+            self.match_click(id);
+        }
+    }
+
+    /// A click on element `id` with Match Properties on: the source, or one to match to it.
+    pub(crate) fn match_click(&mut self, id: Id) {
+        if let Tool::MatchType(Some(source)) = self.tool
+            && self.session.model.elements.contains_key(source)
+        {
+            if source != id {
+                self.match_to(source, vec![id]);
+            }
+            return;
+        }
+        let src = element_json(&self.session.model, id);
         let Some(typ) = src["type"].as_str().filter(|t| !t.is_empty()) else {
             self.status = Status { text: t("The selected element has no type to match").into(), error: true };
             return;
         };
-        if self.selection.len() == 1 {
-            if let Some(el) = self.session.model.elements.get(first) {
-                self.types.insert(el.category(), typ.to_string());
-            }
-            if let Some(f) = src["family"].as_str() {
-                self.component = Some((f.to_string(), typ.to_string()));
-            }
-            self.status = Status {
-                text: tf("Match Properties: source type '{}' selected. Select target elements and press MA again.", &[typ]),
-                error: false,
-            };
-        } else if let Some(r) = self.run("match_properties", json!({"from": first, "ids": &self.selection[1..]})) {
+        if let Some(el) = self.session.model.elements.get(id) {
+            self.types.insert(el.category(), typ.to_string());
+        }
+        if let Some(f) = src["family"].as_str() {
+            self.component = Some((f.to_string(), typ.to_string()));
+        }
+        self.tool = Tool::MatchType(Some(id));
+        // The source stays lit while the others are clicked.
+        self.selection = vec![id];
+        self.status = Status { text: tf("Match Properties: matching to '{}'", &[typ]), error: false };
+    }
+
+    /// Gives the elements `ids` the type and properties of `source`; where one can't take the properties (a sill too high for
+    /// its wall), the type alone.
+    fn match_to(&mut self, source: Id, ids: Vec<Id>) {
+        let src = element_json(&self.session.model, source);
+        let typ = src["type"].as_str().unwrap_or_default().to_string();
+        let params = json!({"from": source, "ids": ids});
+        let done = self.run("match_properties", params.clone()).or_else(|| {
+            let mut alone = params;
+            alone["properties"] = json!(false);
+            self.run("match_properties", alone)
+        });
+        if let Some(r) = done {
             let n = r["modified"].as_array().map_or(0, Vec::len);
             self.status =
-                Status { text: tf("Matched properties: applied type '{}' to {} element(s)", &[typ, &n.to_string()]), error: false };
+                Status { text: tf("Matched properties: applied type '{}' to {} element(s)", &[&typ, &n.to_string()]), error: false };
         }
     }
 
@@ -4220,6 +4254,7 @@ impl BimApp {
                 | Tool::Offset
                 | Tool::PushPull
                 | Tool::Demolish
+                | Tool::MatchType(_)
                 | Tool::Linework
         );
         if edits && self.selection.is_empty() {
@@ -4990,11 +5025,15 @@ impl BimApp {
         let works = match sheet {
             Sheet::Plan(_) | Sheet::Ceiling(_) => true,
             Sheet::Section(_) => {
-                matches!(self.tool, Tool::Text | Tool::Spot | Tool::Demolish | Tool::CurtainGrid { .. } | Tool::CurtainSegment { .. })
+                matches!(
+                    self.tool,
+                    Tool::Text | Tool::Spot | Tool::Demolish | Tool::MatchType(_) | Tool::CurtainGrid { .. } | Tool::CurtainSegment { .. }
+                )
             }
             Sheet::View3D => matches!(
                 self.tool,
                 Tool::Demolish
+                    | Tool::MatchType(_)
                     | Tool::Paint
                     | Tool::Unpaint
                     | Tool::CurtainGrid { .. }
@@ -7497,6 +7536,11 @@ impl BimApp {
         });
         self.made_panel(ui);
         panel(ui, msg!("Geometry"), |ui| {
+            let tip = msg!("Match Properties (MA): click an element, then each one to give its type and properties");
+            let on = matches!(self.tool, Tool::MatchType(_));
+            if big_button(ui, Icon::Match, "Match Properties", on, tip).clicked() {
+                self.match_properties();
+            }
             let tip = msg!("Paint (PT): lay a material, and its texture, over the face you click in the 3D view");
             if big_button(ui, Icon::Paint, "Paint", self.tool == Tool::Paint, tip).clicked() {
                 self.set_tool(Tool::Paint);
@@ -8281,7 +8325,7 @@ impl BimApp {
             }
             (Sheet::Section(_), Tool::DetailLine(_) | Tool::Trim(_) | Tool::TrimTo { .. }) => {}
             // Demolish picks in these views as it does in a plan; Paint in the 3D view alone.
-            (Sheet::View3D | Sheet::Section(_), Tool::Demolish) | (Sheet::View3D, Tool::Paint | Tool::Unpaint) => {}
+            (Sheet::View3D | Sheet::Section(_), Tool::Demolish | Tool::MatchType(_)) | (Sheet::View3D, Tool::Paint | Tool::Unpaint) => {}
             // Shape Editing works on the floor's top in the 3D view too.
             (Sheet::View3D, Tool::ModifySubElements) => {
                 return msg!(
@@ -8427,6 +8471,10 @@ impl BimApp {
                 msg!("In a 3D view, click a flat face of a morph: it moves out by the Distance (a negative one pulls it in).")
             }
             Tool::Demolish => msg!("Click an element to take it down in the view's phase; click it again to take it back."),
+            Tool::MatchType(None) => msg!("Click the element to match the others to."),
+            Tool::MatchType(Some(_)) => {
+                msg!("Click each element of its category to give it the same type and properties. Esc stops.")
+            }
             Tool::Linework => msg!("Click an edge to draw it in the line style in the Options Bar; <By Category> puts it back."),
             Tool::DetailGroup | Tool::ModelGroup => msg!("Click where the group's origin goes."),
             Tool::RepeatingDetail(None) => msg!("Click where the repeating detail starts."),

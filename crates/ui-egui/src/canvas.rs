@@ -550,6 +550,10 @@ pub struct Canvas {
     pub(crate) now: Cell<f64>,
     /// The guide the last frame held, so leaving it takes 12 px, not 8.
     last_align: Cell<Option<AlignmentAxis>>,
+    /// The guide the cursor is on and since when: one is drawn once the cursor stays on it ([`BimApp::guide_opacity`]).
+    guide_since: Cell<Option<(AlignmentAxis, f64)>>,
+    /// The same of the angle the segment being drawn is held at, in degrees.
+    angle_since: Cell<Option<(f64, f64)>>,
     /// The tool and view the pins belong to: a change clears them.
     pin_tool: Option<std::mem::Discriminant<Tool>>,
     pin_view: Option<Id>,
@@ -607,6 +611,8 @@ impl Default for Canvas {
             start_edge: None,
             now: Cell::new(0.0),
             last_align: Cell::new(None),
+            guide_since: Cell::new(None),
+            angle_since: Cell::new(None),
             pin_tool: None,
             pin_view: None,
             alignment_cache: RefCell::new(None),
@@ -1469,6 +1475,25 @@ struct GuideAt {
     square: bool,
 }
 
+/// How strongly what the cursor is on is drawn, 0 to 1: not at all until it has been on the same thing (`same`) for a moment,
+/// then fading in. `since` keeps what it is on and since when.
+pub(crate) fn shown_after_rest<T: Copy>(ctx: &egui::Context, since: &Cell<Option<(T, f64)>>, on: Option<T>, same: impl Fn(&T) -> bool) -> f32 {
+    const REST: f64 = 0.09;
+    const FADE: f64 = 0.09;
+    let now = ctx.input(|i| i.time);
+    let Some(on) = on else {
+        since.set(None);
+        return 0.0;
+    };
+    let start = since.get().filter(|(was, _)| same(was)).unwrap_or((on, now));
+    since.set(Some(start));
+    let shown = ((now - start.1 - REST) / FADE).clamp(0.0, 1.0);
+    if shown < 1.0 {
+        ctx.request_repaint();
+    }
+    shown as f32
+}
+
 /// What the guides hold `kind` with, if they hold it: `None` leaves the point its own marker (an angle step's dot, a
 /// wall's square). The lock wins over an angle step, so a point both a step and two guides hold says which guides.
 pub(crate) fn lock_glyph(kind: Kind, lock: Lock, refined: bool) -> Option<LockGlyph> {
@@ -2283,10 +2308,22 @@ impl BimApp {
         self.guide_style == GuideStyle::Refined
     }
 
+    /// How strongly a guide is drawn: not at all until the cursor has been on it for a moment, then fading in. A cursor on its
+    /// way elsewhere crosses many, and each drawn at once was a line that flashed over the view and was gone. The point snaps
+    /// to it from the first.
+    fn guide_opacity(&self, ctx: &egui::Context, alignments: &[AlignmentResult]) -> f32 {
+        let on = alignments.first().map(|a| a.axis);
+        shown_after_rest(ctx, &self.canvas.guide_since, on, |axis| alignments.iter().any(|a| a.axis == *axis))
+    }
+
     /// Renders visual alignment guide lines, reference markers, and alignment tags: what holds the point, for the cursor's own
     /// glyph to say. `from` is the point being drawn from, whose segment the badge keeps off as it keeps off the rays.
     fn show_alignments(&self, sc: &Scene, alignments: &[AlignmentResult], from: Option<P2>) -> Lock {
         self.canvas.badge.set(None);
+        let opacity = self.guide_opacity(sc.p.ctx(), alignments);
+        let mut faded = sc.p.clone();
+        faded.multiply_opacity(opacity);
+        let sc = &Scene { p: &faded, ..*sc };
         // A temporary guide fades out 100 px past the cursor; the plan is never crossed edge to edge by a snap ray.
         let look = GuideLook::of(sc.p, self.refined_guides());
         let along = |d: P2| {
@@ -2420,10 +2457,12 @@ impl BimApp {
     /// marker, by what it snapped to; and its name.
     fn show_snap(&self, sc: &Scene, f: &Found, lock: Lock) {
         let name = snap_name(sc.m, f);
+        let angle = f.guide.map(|g| g.angle);
+        let opacity = shown_after_rest(sc.p.ctx(), &self.canvas.angle_since, angle, |was| angle.is_some_and(|a| (a - was).abs() < 1e-6));
         snap_mark(
             sc.p,
             sc.screen(f.at),
-            f.guide.map(|g| sc.screen(g.from)),
+            f.guide.map(|g| (sc.screen(g.from), opacity)),
             f.kind,
             lock,
             GuideLook::of(sc.p, self.refined_guides()),
@@ -2934,7 +2973,7 @@ impl BimApp {
                 Tool::TrimTo { .. } => d.pick_all(q, PICK).into_iter().find(|id| crate::draw::trims(&model, *id)),
                 Tool::PickNewHost => d.pick_all(q, PICK).into_iter().find(|id| model.wall(*id).is_some()),
                 Tool::Door | Tool::Window => d.pick(q, PICK).filter(|id| model.wall(*id).is_some()),
-                Tool::Demolish | Tool::Linework => d.pick(q, PICK),
+                Tool::Demolish | Tool::MatchType(_) | Tool::Linework => d.pick(q, PICK),
                 // Search all candidates: a non-alignable annotation must not hide a model edge.
                 Tool::Align(Some(_)) if sketching => None,
                 Tool::Align(reference) => d.pick_all(q, PICK).into_iter().find(|id| {
@@ -4358,6 +4397,11 @@ impl BimApp {
             &Tool::Vertex { delete } => {
                 let p = self.snap(m, level, v, at, &[], false).at;
                 self.vertex_click(hovered, if delete { v.mm(at) } else { p }, f64::from(PICK) / v.scale, delete);
+            }
+            Tool::MatchType(_) => {
+                if let Some(id) = hovered {
+                    self.match_click(id);
+                }
             }
             Tool::Demolish => {
                 if let Some(id) = hovered {
@@ -7987,10 +8031,10 @@ pub(crate) fn snap_name(m: &Model, f: &Found) -> String {
 /// A snap's marker at `at` on screen, by what it snapped to (`kind`), its guide dashed from `from` (the point it runs from,
 /// on screen) on past it, and `name` beside it: the plan's and a family's sketch's alike. `lock` says what holds a free
 /// point, which changes its marker; `look` is the frame's ink, refined or classic as Manage > Snaps chose.
-pub(crate) fn snap_mark(p: &Painter, at: Pos2, from: Option<Pos2>, kind: Kind, lock: Lock, look: GuideLook, name: String) {
+pub(crate) fn snap_mark(p: &Painter, at: Pos2, from: Option<(Pos2, f32)>, kind: Kind, lock: Lock, look: GuideLook, name: String) {
     let (ink, hair) = (look.ink, look.hair);
     let stroke = Stroke::new(if look.refined { 1.5 } else { 2.0 }, canvas_pal().accent);
-    if let Some(a) = from
+    if let Some((a, opacity)) = from
         && a.distance(at) > 1.0
     {
         // Back to the point it runs from, but no further than a screen's width: past that it can't be seen, and a point far
@@ -8002,6 +8046,7 @@ pub(crate) fn snap_mark(p: &Painter, at: Pos2, from: Option<Pos2>, kind: Kind, l
         } else {
             (Stroke::new(1.0, canvas_pal().accent), 6.0, 4.0)
         };
+        let stroke = Stroke::new(stroke.width, stroke.color.gamma_multiply(opacity));
         p.extend(Shape::dashed_line(&[at - u * back, at + u * 28.0], stroke, dash, gap));
     }
     // The guides' glyph comes first: a point both an angle step and two guides hold says which guides, not the step.

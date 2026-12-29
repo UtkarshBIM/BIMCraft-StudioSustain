@@ -1423,6 +1423,15 @@ fn ma_gives_the_walls_selected_after_the_first_its_type_in_one_undo_step() {
     shortcut(&mut h, "MA");
     assert_eq!(h.state().types.get("wall").map(String::as_str), Some("Exterior - 300mm"));
     assert_eq!(types(&h)[1], json!("Generic - 200mm"));
+    // And it stays on: each wall clicked takes it, until Esc.
+    assert_eq!(h.state().tool, Tool::MatchType(Some(walls[0])));
+    let at = h.state().screen(P2(8000.0, 3000.0));
+    click_at(&mut h, at);
+    assert_eq!(types(&h)[1], json!("Exterior - 300mm"), "{}", h.state().status.text);
+    assert_eq!(h.state().tool, Tool::MatchType(Some(walls[0])));
+    h.state_mut().run("undo", json!({}));
+    key(&mut h, Key::Escape);
+    assert_eq!(h.state().tool, Tool::Modify);
     // Several: the others of its category take the first's type, in one step.
     h.state_mut().selection = vec![walls[0], walls[1], walls[2]];
     shortcut(&mut h, "MA");
@@ -1430,10 +1439,14 @@ fn ma_gives_the_walls_selected_after_the_first_its_type_in_one_undo_step() {
     assert_eq!(types(&h), ["Exterior - 300mm"; 3].map(|t| json!(t)));
     h.state_mut().run("undo", json!({}));
     assert_eq!(types(&h), [json!("Exterior - 300mm"), json!("Generic - 200mm"), json!("Generic - 200mm")]);
-    // Nothing selected: it says so.
+    // Nothing selected: the first click is the source, in 3D as in a plan.
     h.state_mut().selection.clear();
+    press(&mut h, "Default 3D View");
     shortcut(&mut h, "MA");
-    assert!(h.state().status.error);
+    assert_eq!(h.state().tool, Tool::MatchType(None));
+    let at = h.state().screen3([5000.0, -100.0, 1500.0]);
+    click_at(&mut h, at);
+    assert_eq!(h.state().tool, Tool::MatchType(Some(walls[0])));
 }
 
 #[test]

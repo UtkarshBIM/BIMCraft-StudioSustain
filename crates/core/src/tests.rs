@@ -1018,6 +1018,34 @@ fn match_properties_gives_the_walls_one_wall_type_and_leaves_other_categories_al
 }
 
 #[test]
+fn match_properties_gives_what_goes_with_the_type_and_not_what_is_an_elements_own() {
+    let mut s = Session::new();
+    let ids = house(&mut s);
+    run(&mut s, "modify", json!({"id": ids[0], "top_level": null, "height": 2100, "base_offset": 150, "params": {"Comments": "low"}}));
+    let up = run(&mut s, "wall", json!({"points": [[0, 0], [4000, 0]], "level": "Level 2"}))["ids"][0].as_u64().unwrap();
+    let was = element(&mut s, up)["height"].clone();
+    run(&mut s, "match_properties", json!({"from": ids[0], "ids": [ids[1], up]}));
+    let w = element(&mut s, ids[1]);
+    assert_eq!((&w["height"], &w["base_offset"]), (&json!(2100.0), &json!(150.0)));
+    assert!(w["params"].is_null(), "its comments are its own: {w}");
+    assert_eq!(element(&mut s, up)["height"], was, "a height means the same only on the source's level");
+    // The type alone, when asked.
+    run(&mut s, "match_properties", json!({"from": ids[0], "ids": [ids[2]], "properties": false}));
+    assert_ne!(element(&mut s, ids[2])["height"], json!(2100.0));
+    // A window's sill, and a duct's system.
+    let mut opening = |at: f64, sill: f64| run(&mut s, "window", json!({"wall": ids[2], "offset": at, "sill": sill}))["id"].as_u64().unwrap();
+    let (a, b) = (opening(1000.0, 600.0), opening(3500.0, 900.0));
+    run(&mut s, "match_properties", json!({"from": a, "ids": [b]}));
+    assert_eq!(element(&mut s, b)["sill"], json!(600.0));
+    let mut duct = |y: f64, system: &str| {
+        run(&mut s, "duct", json!({"points": [[0, y], [3000, y]], "system": system}))["ids"][0].as_u64().unwrap()
+    };
+    let (a, b) = (duct(9000.0, "Return Air"), duct(11000.0, "Supply Air"));
+    run(&mut s, "match_properties", json!({"from": a, "ids": [b]}));
+    assert_eq!(element(&mut s, b)["system"], json!("Return Air"));
+}
+
+#[test]
 fn move_and_copy_refuse_levels_and_what_breaks_the_model() {
     let mut s = Session::new();
     let ids = house(&mut s);

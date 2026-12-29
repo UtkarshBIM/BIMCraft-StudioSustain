@@ -2325,6 +2325,7 @@ impl BimApp {
             .then(|| self.work_plane_ring(last, rect, ppp))
             .flatten();
         let (modify, demolish, selection) = (self.tool == Tool::Modify, self.tool == Tool::Demolish, self.selection.clone());
+        let matching = matches!(self.tool, Tool::MatchType(_));
         let (paint, unpaint) = (self.tool == Tool::Paint, self.tool == Tool::Unpaint);
         let attaching = self.tool == Tool::Attach;
         // Trim/Extend in the 3D view takes walls as a plan does, at the point of the face clicked.
@@ -2756,7 +2757,7 @@ impl BimApp {
         let pinned_too = self.select_pinned;
         let hovered = hover
             .filter(|_| {
-                (modify || demolish || paint || unpaint || attaching || trimming || splitting || aligning || offsetting || pushing)
+                (modify || demolish || matching || paint || unpaint || attaching || trimming || splitting || aligning || offsetting || pushing)
                     && o.drag.is_none()
                     && o.hot_grip.is_none()
                     && o.hot_handle.is_none()
@@ -3491,9 +3492,10 @@ impl BimApp {
                 self.canvas.chain_clear();
             }
             Some(Some(id)) if demolish => self.demolish(id),
+            Some(Some(id)) if matching => self.match_click(id),
             Some(Some(id)) if paint || unpaint => self.paint_face(id, face, unpaint),
             // Nothing under the cursor: nothing to take down, or to paint.
-            Some(None) if demolish || paint || unpaint => {}
+            Some(None) if demolish || matching || paint || unpaint => {}
             Some(_) if on_face => match face_target.flatten() {
                 Some((id, face, at)) => self.place_component_on_face(id, face, at),
                 None => {

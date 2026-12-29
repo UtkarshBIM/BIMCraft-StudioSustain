@@ -182,6 +182,7 @@ icon_names! {
     SelectById,
     IdsOfSelection,
     Demolish,
+    Match,
     Paint,
     Unpaint,
     Favorite,
@@ -2028,6 +2029,13 @@ pub fn outlines(icon: Icon, compact: bool) -> Vec<Outline> {
             g.line(&[(13.0, 12.0), (18.0, 12.0)]);
             g.line(&[(13.0, 16.0), (16.0, 16.0)]);
             g.circle((8.0, 12.0), 1.5);
+        }
+        Icon::Match => {
+            // A paint brush over the two alike shapes it passes a look between.
+            g.closed(&[(13.0, 9.0), (19.0, 3.0), (21.0, 5.0), (15.0, 11.0)]);
+            g.closed(&[(13.0, 9.0), (15.0, 11.0), (12.0, 14.0), (9.0, 14.0), (10.0, 12.0)]);
+            g.closed(&[(3.0, 16.0), (8.0, 16.0), (8.0, 21.0), (3.0, 21.0)]);
+            g.closed(&[(14.0, 16.0), (19.0, 16.0), (19.0, 21.0), (14.0, 21.0)]);
         }
         Icon::Demolish => {
             // A hammer with a handle perpendicular to its head and separate rubble marks.

@@ -2791,8 +2791,12 @@ pub static ALL: &[Command] = &[
         "match_properties",
         ui_msg!("Match Properties"),
         &["MA"],
-        "{from: id, ids: [id,…]} gives the elements in `ids` the type of `from` (and, for components, its family), as Revit's Match \
-         Properties does; only elements of `from`'s category take it, the rest come back in `skipped`. Returns {modified, skipped}",
+        "{from: id, ids: [id,…], properties?: false} gives the elements in `ids` the type of `from` (and, for components, doors and \
+         windows, its family), as Revit's Match Type Properties does, and with it what an element of that kind is set to beside its \
+         type: a wall's or a column's base and top (where both stand on one level), a pipe's, a duct's or a tray's system and \
+         insulation, a window's sill, and the instance parameters its family declares; never what is one element's own (its mark, \
+         its comments, where it is). `properties: false` gives the type alone. Only elements of `from`'s category take it, the rest \
+         come back in `skipped`. Returns {modified, skipped}",
         match_properties,
     ),
     edit(
@@ -26627,6 +26631,41 @@ fn modify(s: &mut Session, p: &Value) -> R {
     }
 }
 
+/// What Match Properties gives beside the type, as `modify` takes it: what goes with it on any level, and the heights that
+/// mean the same only on the source's own.
+fn matched_properties(m: &Model, source: &Element) -> (Map<String, Value>, Map<String, Value>) {
+    let map = |v: Value| if let Value::Object(o) = v { o } else { Map::new() };
+    // The family's instance parameters: the source's own values, and none where it leaves the type's.
+    let instance = |family: Option<&String>, params: &BTreeMap<String, Value>| {
+        let declared = family.and_then(|f| m.families.get(f)).into_iter().flat_map(|f| &f.parameters).filter(|p| p.instance);
+        let set: Map<String, Value> =
+            declared.map(|p| (p.name.clone(), params.get(&p.name).cloned().unwrap_or(Value::Null))).collect();
+        if set.is_empty() { Map::new() } else { map(json!({"params": set})) }
+    };
+    let none = Map::new;
+    match source {
+        Element::Wall(w) if w.panel_of.is_none() => (
+            none(),
+            map(json!({"base_offset": w.base_offset, "top_level": w.top_level, "height": w.height, "top_offset": w.top_offset})),
+        ),
+        Element::Column(k) | Element::StructuralColumn(k) => (
+            none(),
+            map(json!({"base_offset": k.base_offset, "top_level": k.top_level, "height": k.height, "top_offset": k.top_offset})),
+        ),
+        Element::Pipe(r) | Element::Duct(r) | Element::Conduit(r) | Element::CableTray(r) => {
+            (map(json!({"system": r.system, "insulation": r.insulation})), none())
+        }
+        Element::Door(o) => (instance(o.family.as_ref(), &o.params), none()),
+        Element::Window(o) => {
+            let mut with = instance(o.family.as_ref(), &o.params);
+            with.insert("sill".into(), json!(o.sill));
+            (with, none())
+        }
+        Element::Component(k) => (instance(Some(&k.family), &k.params), none()),
+        _ => (none(), none()),
+    }
+}
+
 fn match_properties(s: &mut Session, p: &Value) -> R {
     let c = "match_properties";
     let m = &s.model;
@@ -26638,7 +26677,10 @@ fn match_properties(s: &mut Session, p: &Value) -> R {
     let mut fields = json!({"type": typ});
     if let Some(family) = v.get("family").and_then(Value::as_str) {
         fields["family"] = json!(family);
+    } else if matches!(source, Element::Door(_) | Element::Window(_)) {
+        fields["family"] = Value::Null;
     }
+    let properties = p.get("properties").filter(|v| !v.is_null()).is_none_or(|v| v != &json!(false));
     let (matched, skipped): (Vec<Id>, Vec<Id>) = ids_param(c, m, p)?
         .into_iter()
         .filter(|id| *id != from)
@@ -26646,8 +26688,27 @@ fn match_properties(s: &mut Session, p: &Value) -> R {
     if matched.is_empty() {
         return Err(bad(c, format!("none of the elements is in the category of element {from} ({})", source.category())));
     }
-    fields["ids"] = json!(matched);
-    modify(s, &fields)?;
+    // What goes with the type wherever the element stands, and what does only on the source's own level.
+    let (with, heights) = if properties { matched_properties(m, source) } else { Default::default() };
+    if let Some(o) = fields.as_object_mut() {
+        o.extend(with);
+    }
+    let level = m.level_of(source);
+    let (here, elsewhere): (Vec<Id>, Vec<Id>) = matched
+        .iter()
+        .copied()
+        .partition(|id| !heights.is_empty() && m.elements.get(*id).is_some_and(|e| level.is_some() && m.level_of(e) == level));
+    if !elsewhere.is_empty() {
+        fields["ids"] = json!(elsewhere);
+        modify(s, &fields)?;
+    }
+    if !here.is_empty() {
+        fields["ids"] = json!(here);
+        if let Some(o) = fields.as_object_mut() {
+            o.extend(heights);
+        }
+        modify(s, &fields)?;
+    }
     Ok(json!({"modified": matched, "skipped": skipped}))
 }
 

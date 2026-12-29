@@ -1537,7 +1537,7 @@ impl FamilyEditor {
             crate::canvas::snap_mark(
                 painter,
                 at,
-                from,
+                from.map(|a| (a, 1.0)),
                 f.kind,
                 crate::canvas::Lock::Free,
                 crate::canvas::GuideLook::of(painter, false),
