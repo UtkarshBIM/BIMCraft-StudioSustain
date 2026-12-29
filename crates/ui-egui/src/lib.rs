@@ -7661,9 +7661,11 @@ impl BimApp {
                 }
                 self.modelling_small(ui, &["join_geometry"]);
             });
-            for pair in
-                [["divide", "merge"], ["split_at_levels", "create_parts"], ["distribute", "array_path"], ["voids_in", "selection_set"]]
-            {
+            // In a window with no room for them beside Paint and the rest, they are in the panel's list alone.
+            let pairs =
+                [["divide", "merge"], ["split_at_levels", "create_parts"], ["distribute", "array_path"], ["voids_in", "selection_set"]];
+            let room = ribbon::listing() || ribbon::in_palette() || ui.ctx().content_rect().width() >= 1900.0;
+            for pair in pairs.into_iter().filter(|_| room) {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     self.modelling_small(ui, &pair);

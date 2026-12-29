@@ -52,6 +52,10 @@ jobs:
           }
           & "$bin\bimcraft-cli.exe" run --script ci/ifc-coverage.txt --save "$env:RUNNER_TEMP\coverage.ifc"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bin\bimcraft-cli.exe" run --script ci/shaping.txt --save "$env:RUNNER_TEMP\shaping.bimc" --save "$env:RUNNER_TEMP\shaping.ifc"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$bin\bimcraft-cli.exe" info "$env:RUNNER_TEMP\shaping.bimc"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # Installed to a folder of its own, upgraded with a rebuild and removed.
       - name: Installer

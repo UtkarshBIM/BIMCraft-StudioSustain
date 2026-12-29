@@ -275,7 +275,7 @@ fn a_hidden_panel_is_still_listed_in_edit_tools_with_its_tools_tickable() {
 #[test]
 fn a_tab_whose_panels_are_all_hidden_says_so_and_the_button_brings_them_back() {
     let mut h = bimcraft(BOX);
-    for panel in ["Select", "Build", "Edges & Text", "Circulation", "Room & Area", "Opening", "Datum"] {
+    for panel in ["Select", "Build", "Edges & Text", "In-Place & Finishes", "Circulation", "Room & Area", "Opening", "Datum"] {
         h.state_mut().panels_hidden.insert(format!("tab:Architecture/{panel}"));
     }
     h.run();

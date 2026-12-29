@@ -238,15 +238,15 @@ msgstr "Korsskraffering"
 msgid "Crown Spread"
 msgstr ""
 
-#: crates/core/src/curtain.rs:639
+#: crates/core/src/curtain.rs:643
 msgid "Curtain Wall Double Glass"
 msgstr ""
 
-#: crates/core/src/curtain.rs:638
+#: crates/core/src/curtain.rs:642
 msgid "Curtain Wall Single Glass"
 msgstr ""
 
-#: crates/core/src/curtain.rs:640
+#: crates/core/src/curtain.rs:644
 msgid "Curtain Wall Sliding Glass"
 msgstr ""
 
@@ -294,7 +294,7 @@ msgstr ""
 msgid "Dependent"
 msgstr "Beroende"
 
-#: crates/core/src/commands/outdoor.rs:271
+#: crates/core/src/commands/outdoor.rs:276
 #: crates/core/src/family.rs:3629
 msgid "Depth"
 msgstr "Djup"
@@ -366,11 +366,11 @@ msgstr "Dubbelskjut"
 msgid "Double Swing"
 msgstr "Dubbelslag"
 
-#: crates/core/src/commands/shaping.rs:748
+#: crates/core/src/commands/shaping.rs:760
 msgid "Downpipe"
 msgstr ""
 
-#: crates/core/src/commands/shaping.rs:899
+#: crates/core/src/commands/shaping.rs:912
 msgid "Drawn Mullion"
 msgstr ""
 
@@ -413,7 +413,7 @@ msgstr "Elkraft"
 
 #: crates/core/src/commands.rs:22360
 #: crates/core/src/commands.rs:22388
-#: crates/core/src/commands.rs:28395
+#: crates/core/src/commands.rs:28397
 msgid "Elevation"
 msgstr "Fasad"
 
@@ -515,10 +515,10 @@ msgid "Gate Valve"
 msgstr "Slidventil"
 
 #: crates/core/src/commands/modelling.rs:834
-#: crates/core/src/curtain.rs:650
+#: crates/core/src/curtain.rs:654
 #: crates/core/src/family.rs:3858
 #: crates/core/src/model.rs:4994
-#: crates/core/src/view3d.rs:2676
+#: crates/core/src/view3d.rs:2679
 msgid "Glass"
 msgstr "Glas"
 
@@ -584,9 +584,9 @@ msgid "Gross Floor Area"
 msgstr "Bruttoarea"
 
 #: crates/core/src/model.rs:6603
-#: crates/core/src/model.rs:6722
 #: crates/core/src/model.rs:6724
-#: crates/core/src/model.rs:6735
+#: crates/core/src/model.rs:6726
+#: crates/core/src/model.rs:6739
 msgid "Gypsum board"
 msgstr "Gipsskiva"
 
@@ -602,7 +602,7 @@ msgstr "Huvudgavelshöjd"
 msgid "Hedge"
 msgstr ""
 
-#: crates/core/src/commands/outdoor.rs:271
+#: crates/core/src/commands/outdoor.rs:276
 #: crates/core/src/family.rs:347
 msgid "Height"
 msgstr "Höjd"
@@ -634,7 +634,7 @@ msgstr ""
 msgid "Host Type"
 msgstr ""
 
-#: crates/core/src/commands/shaping.rs:191
+#: crates/core/src/commands/shaping.rs:196
 msgid "In-Place Form"
 msgstr ""
 
@@ -654,7 +654,7 @@ msgstr "Isolering"
 msgid "Internal"
 msgstr "Intern"
 
-#: crates/core/src/commands/outdoor.rs:108
+#: crates/core/src/commands/outdoor.rs:113
 msgid "Kerb"
 msgstr ""
 
@@ -684,7 +684,7 @@ msgid "Length"
 msgstr "Längd"
 
 #: crates/core/src/commands.rs:12463
-#: crates/core/src/model.rs:6853
+#: crates/core/src/model.rs:6858
 #: crates/core/src/takeoff.rs:314
 msgid "Level"
 msgstr "Nivå"
@@ -746,7 +746,7 @@ msgstr "Volymmodell"
 msgid "Mass (kg)"
 msgstr ""
 
-#: crates/core/src/commands/outdoor.rs:271
+#: crates/core/src/commands/outdoor.rs:276
 #: crates/core/src/schedule.rs:287
 #: crates/core/src/takeoff.rs:319
 msgid "Material"
@@ -769,17 +769,17 @@ msgid "Membrane"
 msgstr "Membran"
 
 #: crates/core/src/commands.rs:6382
-#: crates/core/src/commands.rs:26557
-#: crates/core/src/curtain.rs:228
-#: crates/core/src/curtain.rs:650
+#: crates/core/src/commands.rs:26559
+#: crates/core/src/curtain.rs:232
+#: crates/core/src/curtain.rs:654
 #: crates/core/src/family.rs:3858
-#: crates/core/src/model.rs:6798
-#: crates/core/src/model.rs:8869
+#: crates/core/src/model.rs:6803
+#: crates/core/src/model.rs:8874
 #: crates/core/src/quantities.rs:112
 msgid "Metal"
 msgstr "Metall"
 
-#: crates/core/src/commands/shaping.rs:768
+#: crates/core/src/commands/shaping.rs:780
 msgid "Model Line"
 msgstr ""
 
@@ -822,7 +822,7 @@ msgid "Number"
 msgstr "Nummer"
 
 #: crates/core/src/model.rs:6656
-#: crates/core/src/model.rs:6733
+#: crates/core/src/model.rs:6737
 msgid "OSB"
 msgstr ""
 
@@ -830,8 +830,8 @@ msgstr ""
 msgid "Offset"
 msgstr "Förskjutning"
 
-#: crates/core/src/commands/editing.rs:707
-#: crates/core/src/commands/editing.rs:1051
+#: crates/core/src/commands/editing.rs:710
+#: crates/core/src/commands/editing.rs:1067
 msgid "Opening"
 msgstr ""
 
@@ -870,7 +870,7 @@ msgstr "PVC"
 msgid "Page"
 msgstr ""
 
-#: crates/core/src/commands/outdoor.rs:244
+#: crates/core/src/commands/outdoor.rs:249
 #: crates/core/src/outdoor.rs:13
 msgid "Painted Steel"
 msgstr ""
@@ -883,7 +883,7 @@ msgstr ""
 msgid "Panel"
 msgstr ""
 
-#: crates/core/src/commands/editing.rs:678
+#: crates/core/src/commands/editing.rs:679
 msgid "Part"
 msgstr ""
 
@@ -895,7 +895,7 @@ msgstr ""
 msgid "Patch Panel"
 msgstr "Patchpanel"
 
-#: crates/core/src/commands/outdoor.rs:108
+#: crates/core/src/commands/outdoor.rs:113
 msgid "Path"
 msgstr ""
 
@@ -918,9 +918,9 @@ msgstr ""
 
 #: crates/core/src/framing.rs:1488
 #: crates/core/src/model.rs:6655
-#: crates/core/src/model.rs:6716
-#: crates/core/src/model.rs:6723
-#: crates/core/src/model.rs:6734
+#: crates/core/src/model.rs:6718
+#: crates/core/src/model.rs:6725
+#: crates/core/src/model.rs:6738
 msgid "Pine"
 msgstr ""
 
@@ -1115,7 +1115,7 @@ msgid "Seat Height"
 msgstr "Sitthöjd"
 
 #: crates/core/src/commands.rs:22248
-#: crates/core/src/commands.rs:28394
+#: crates/core/src/commands.rs:28396
 #: crates/core/src/schedule.rs:728
 #: crates/core/src/schedule.rs:747
 msgid "Section"
@@ -1191,8 +1191,8 @@ msgid "Shrub"
 msgstr ""
 
 #: crates/core/src/model.rs:6660
-#: crates/core/src/model.rs:6721
-#: crates/core/src/model.rs:6731
+#: crates/core/src/model.rs:6723
+#: crates/core/src/model.rs:6735
 msgid "Siding"
 msgstr ""
 
@@ -1204,7 +1204,7 @@ msgstr "Bröstningshöjd"
 msgid "Single Door"
 msgstr "Enkeldörr"
 
-#: crates/core/src/commands/shaping.rs:703
+#: crates/core/src/commands/shaping.rs:715
 msgid "Slanted Column"
 msgstr ""
 
@@ -1253,7 +1253,7 @@ msgstr ""
 msgid "Spare"
 msgstr ""
 
-#: crates/core/src/commands/shaping.rs:588
+#: crates/core/src/commands/shaping.rs:600
 msgid "Split Face"
 msgstr ""
 
@@ -1273,7 +1273,7 @@ msgstr ""
 msgid "Stock Length"
 msgstr ""
 
-#: crates/core/src/commands/shaping.rs:618
+#: crates/core/src/commands/shaping.rs:630
 msgid "Sub-Division"
 msgstr ""
 
@@ -1389,7 +1389,7 @@ msgstr ""
 msgid "Voice Outlet"
 msgstr "Teleuttag"
 
-#: crates/core/src/commands/shaping.rs:190
+#: crates/core/src/commands/shaping.rs:195
 msgid "Void"
 msgstr ""
 
@@ -1456,7 +1456,7 @@ msgstr "Väster"
 msgid "Wide Lines"
 msgstr "Breda linjer"
 
-#: crates/core/src/commands/outdoor.rs:271
+#: crates/core/src/commands/outdoor.rs:276
 #: crates/core/src/family.rs:346
 msgid "Width"
 msgstr "Bredd"

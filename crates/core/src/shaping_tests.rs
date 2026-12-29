@@ -903,3 +903,32 @@ fn a_beam_is_coped_round_the_one_it_runs_into() {
     assert!(refused(&mut s, "cope", json!({"ids": [far], "by": main})).contains("don't meet"));
     assert!(refused(&mut s, "cope", json!({"ids": [cut], "by": cut})).contains("itself"));
 }
+
+#[test]
+fn a_slab_divided_through_its_openings_keeps_them_as_notches() {
+    let mut s = Session::new();
+    let slab = json!({"boundary": [[0, 0], [6000, 0], [6000, 4000], [0, 4000]],
+        "openings": [[[2500, 1000], [3500, 1000], [3500, 2000], [2500, 2000]], [[4000, 500], [5000, 500], [5000, 1500], [4000, 1500]]]});
+    let area = |s: &Session, id: Id| match s.model.elements.get(id) {
+        Some(Element::Floor(f)) => {
+            crate::geom::area(&f.boundary).abs() - f.openings.iter().map(|h| crate::geom::area(h).abs()).sum::<f64>()
+        }
+        _ => panic!(),
+    };
+    // Through the middle of the one, and along the side of the other.
+    for (count, most) in [(2, 11_500_000.0), (3, 8_000_000.0)] {
+        let id = one(&run(&mut s, "floor", slab.clone()));
+        let parts = ids(&run(&mut s, "divide", json!({"ids": [id], "count": count})));
+        assert_eq!(parts.len(), count);
+        let areas: Vec<f64> = parts.iter().map(|p| area(&s, *p)).collect();
+        close(areas.iter().sum::<f64>(), 22_000_000.0, 1.0);
+        assert!(areas.iter().all(|a| *a <= most + 1.0), "{areas:?}");
+        close(parts.iter().map(|p| volume(&s, *p)).sum::<f64>(), 22.0 * 0.2, 1e-6);
+        run(&mut s, "delete", json!({"ids": parts}));
+    }
+    // An opening whose legs cross the line twice is refused, with the reason.
+    let u = json!({"boundary": [[0, 0], [6000, 0], [6000, 4000], [0, 4000]], "openings":
+        [[[1000, 1000], [5000, 1000], [5000, 3000], [4000, 3000], [4000, 1500], [2000, 1500], [2000, 3000], [1000, 3000]]]});
+    let id = one(&run(&mut s, "floor", u));
+    assert!(refused(&mut s, "split", json!({"id": id, "at": [0, 2000], "to": [6000, 2000]})).contains("more than once"));
+}

@@ -80,6 +80,9 @@ fn press_in_panel(h: &mut Harness<BimApp>, panel: &str, label: &str) {
     // A narrow ribbon folds a panel under its name.
     if h.query_by_label(label).is_none() {
         press(h, &format!("{panel} ▾"));
+        // A long list scrolls.
+        h.get_by_label(label).scroll_to_me();
+        h.run();
     }
     press(h, label);
 }
@@ -6820,6 +6823,7 @@ fn a_panels_name_lists_its_tools() {
     // The list under the name, with the ribbon's own button above it.
     assert_eq!(h.get_all_by_label("Wall").count(), 2);
     let row = lowest(&h, "Wall");
+    assert!(row.y > h.get_by_label("Build ▾").rect().bottom(), "the list starts under its name, however long it is: {row:?}");
     click_at(&mut h, row);
     assert!(matches!(h.state().tool, Tool::Wall(_)));
     // Its contextual tab has the ribbon now, and the list has closed.

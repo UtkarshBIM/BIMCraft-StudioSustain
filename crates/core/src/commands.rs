@@ -29906,18 +29906,23 @@ fn split_floor(s: &mut Session, id: Id, f: Floor, at: P2, to: P2) -> R {
         }
         ring
     };
-    let (left, right) = (piece(1.0), piece(-1.0));
+    let (mut left, mut right) = (piece(1.0), piece(-1.0));
     if left.len() < 3 || right.len() < 3 || geom::area(&left).abs() < 1.0 || geom::area(&right).abs() < 1.0 {
         return Err(bad(c, format!("the line from [{}, {}] to [{}, {}] doesn't cross floor {id}", at.0, at.1, to.0, to.1)));
     }
     let (mut lo, mut ro) = (Vec::new(), Vec::new());
     for (i, hole) in f.openings.iter().enumerate() {
-        if hole.iter().all(|q| side(*q) >= -1e-6) {
+        // Clear of the line by more than an outline's own tolerance, it stays an opening; across it or against it, it is a notch.
+        let clear = d.length();
+        if hole.iter().all(|q| side(*q) > clear) {
             lo.push(hole.clone());
-        } else if hole.iter().all(|q| side(*q) <= 1e-6) {
+        } else if hole.iter().all(|q| side(*q) < -clear) {
             ro.push(hole.clone());
         } else {
-            return Err(bad(c, format!("opening {} of floor {id} is across the line; split elsewhere", i + 1)));
+            for (ring, sign) in [(&mut left, 1.0), (&mut right, -1.0)] {
+                *ring = notched(ring, hole, |q| sign * side(q) / clear)
+                    .ok_or_else(|| bad(c, format!("opening {} of floor {id} crosses the line more than once; split elsewhere", i + 1)))?;
+            }
         }
     }
     let first = Floor { boundary: left, openings: lo, sketch: Vec::new(), imported: None, ..f.clone() };
@@ -29926,6 +29931,47 @@ fn split_floor(s: &mut Session, id: Id, f: Floor, at: P2, to: P2) -> R {
     m.elements.insert(id, Element::Floor(first));
     let new = m.insert(Element::Floor(second));
     Ok(json!({"ids": [id, new]}))
+}
+
+/// `ring`, cut along the line `off` is 0 on (mm to its side), less the part of `hole` on its side, which opens on the cut: the ring
+/// with a notch there. As it was where the hole has no part there; none where it meets the line in more than one stretch.
+fn notched(ring: &[P2], hole: &[P2], off: impl Fn(P2) -> f64) -> Option<Vec<P2>> {
+    const NEAR: f64 = 1.0;
+    let ccw = |mut r: Vec<P2>| {
+        if geom::area(&r) < 0.0 {
+            r.reverse();
+        }
+        r
+    };
+    let mut part = ccw(geom::clip(hole, &off));
+    part.dedup_by(|a, b| a.dist(*b) <= 1e-3);
+    if part.len() > 1 && part[0].dist(part[part.len() - 1]) <= 1e-3 {
+        part.pop();
+    }
+    if part.len() < 3 || part.iter().all(|q| off(*q) <= NEAR) {
+        return Some(ring.to_vec());
+    }
+    let on = |r: &[P2], k: usize| off(r[k]) <= NEAR && off(r[(k + 1) % r.len()]) <= NEAR;
+    let mut cuts = (0..part.len()).filter(|&k| on(&part, k));
+    let (Some(k), None) = (cuts.next(), cuts.next()) else { return None };
+    part.rotate_left(k);
+    let (p, q) = (part[0], part[1]);
+    // Its edge on the line runs the way the ring's does there; the notch goes round it the other way.
+    let mut ring = ccw(ring.to_vec());
+    let at = (0..ring.len()).find(|&k| {
+        let (a, b) = (ring[k], ring[(k + 1) % ring.len()]);
+        let (l, u) = (a.dist(b), (b - a).unit());
+        let along = |x: P2| (x - a).dot(u);
+        on(&ring, k) && along(p) > 0.0 && along(q) < l && along(p) < along(q)
+    })?;
+    // Out to the line, for a hole that only came near it.
+    let (a, u) = (ring[at], (ring[(at + 1) % ring.len()] - ring[at]).unit());
+    let foot = |x: P2| micron(a + u * (x - a).dot(u));
+    let mut notch = vec![foot(p)];
+    notch.extend(part[2..].iter().rev().copied());
+    notch.push(foot(q));
+    ring.splice(at + 1..at + 1, notch);
+    Some(ring)
 }
 
 /// Detail line `id` split where it passes nearest `at`, or a closed one opened there.

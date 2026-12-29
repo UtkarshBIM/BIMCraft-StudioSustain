@@ -693,13 +693,24 @@ pub(crate) fn choices(ui: &Ui, r: &Response, open: bool, content: impl FnOnce(&m
     asked
 }
 
-/// The list of a panel's tools, under `r` while it's open: `add` draws them as rows.
+/// The list of a panel's tools, under `r` while it's open: `add` draws them as rows, scrolling where the window has no room for all.
 fn list(r: &Response, add: &mut impl FnMut(&mut Ui)) {
     Popup::menu(r).width(220.0).show(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        LISTING.with(|l| l.set(true));
-        ui.vertical(|ui| add(ui));
-        LISTING.with(|l| l.set(false));
+        let mut rows = |ui: &mut Ui| {
+            LISTING.with(|l| l.set(true));
+            let high = ui.vertical(|ui| add(ui)).response.rect.height();
+            LISTING.with(|l| l.set(false));
+            high
+        };
+        // As high as its rows were when last drawn; one that fits is laid out as it is, with no scroll area round it.
+        let (id, room) = (r.id.with("list height"), (ui.ctx().content_rect().bottom() - r.rect.bottom() - 24.0).max(160.0));
+        let tall = ui.ctx().data(|d| d.get_temp::<f32>(id)).is_some_and(|h| h > room);
+        let high = if tall { egui::ScrollArea::vertical().max_height(room).show(ui, rows).inner } else { rows(ui) };
+        if ui.ctx().data(|d| d.get_temp::<f32>(id)) != Some(high) {
+            ui.ctx().data_mut(|d| d.insert_temp(id, high));
+            ui.ctx().request_repaint();
+        }
     });
 }
 

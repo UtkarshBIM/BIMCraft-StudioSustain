@@ -1,0 +1,18 @@
+# What 1.5.0 makes: forms in place, curtain systems, cladding, steel connections, copes and reinforcement mesh. Built on Windows
+# by studio-sustain.yml before the installer is made, and saved as a project and as IFC.
+@w = wall {"points":[[0,0],[9000,0],[9000,6000]],"height":6000}
+window {"wall":"@w.ids.0","offset":4500,"sill":900}
+cladding {"ids":"@w.ids","across":1200,"up":600,"stagger":0.5}
+@g = model_in_place {"boundary":[[13000,0],[19000,0],[19000,5000],[13000,5000]],"height":6000}
+curtain_system {"ids":"@g.ids","across":2000,"up":3000,"pattern":"diagrid"}
+@t = model_in_place {"shape":"blend","boundary":[[33000,0],[39000,0],[39000,5000],[33000,5000]],"height":12000,"scale":0.7,"twist":35}
+curtain_system {"ids":"@t.ids","across":1500,"up":3000}
+structural_column {"at":[0,-10000],"height":4000}
+@b = beam {"points":[[0,-10000],[5000,-10000]],"offset":3600}
+steel_connection {"ids":"@b.ids","kind":"haunch"}
+type {"category":"beam","name":"I","width":200,"depth":400,"shape":"i","web":10,"flange":16}
+@i = beam {"points":[[-2000,-20000],[2000,-20000]],"offset":3000,"type":"I"}
+@j = beam {"points":[[0,-20000],[0,-17000]],"offset":3000,"type":"I"}
+cope {"ids":"@j.ids","by":"@i.ids.0","gap":15}
+@s = floor {"boundary":[[7000,-13000],[12000,-13000],[12000,-7000],[7000,-7000]]}
+reinforcement_mesh {"id":"@s.id","face":"both"}
