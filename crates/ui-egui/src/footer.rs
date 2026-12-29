@@ -75,8 +75,13 @@ pub(crate) struct Shadow {
 pub(crate) fn menu_button(ui: &mut Ui, label: &str, shown: &str, tip: &str, set_by: Option<&str>) -> Response {
     let (label, tip, shown) = (t(label), t(tip), t(shown));
     let galley = ui.painter().layout_no_wrap(shown.to_string(), FontId::proportional(12.0), pal().text);
+    let size = vec2(galley.size().x + 28.0, 25.0);
+    // What is in a ui of its own doesn't go onto the next row by itself.
+    if ui.layout().main_wrap() && ui.available_size_before_wrap().x < size.x {
+        ui.end_row();
+    }
     ui.add_enabled_ui(set_by.is_none(), |ui| {
-        let (rect, r) = ui.allocate_exact_size(vec2(galley.size().x + 28.0, 25.0), Sense::click());
+        let (rect, r) = ui.allocate_exact_size(size, Sense::click());
         let enabled = ui.is_enabled();
         r.widget_info(|| WidgetInfo {
             current_text_value: Some(shown.to_string()),
@@ -485,9 +490,7 @@ impl BimApp {
             }
             let shown = card
                 .show(ui, |ui| {
-                    // Onto a second row where the view is narrower than the bar, never under the palettes beside it: a row may run
-                    // a few points past where it wraps.
-                    ui.set_max_width((ui.available_width() - 8.0).max(0.0));
+                    // Onto a second row where the view is narrower than the bar, never under the palettes beside it.
                     ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     match (self.graphic_view(), self.sheet == Sheet::View3D) {
