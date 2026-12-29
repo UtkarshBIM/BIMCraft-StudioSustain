@@ -74,5 +74,13 @@ jobs:
           $files = "bimcraft-$env:VERSION-windows-x64.msi", "bimcraft-$env:VERSION-windows-x64-portable.zip"
           $sums = $files | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $_`n" }
           [IO.File]::WriteAllText("$PWD\SHA256SUMS", -join $sums)
-          gh release create $env:GITHUB_REF_NAME @files SHA256SUMS --verify-tag --latest --title "BIMCraft Studio Sustain Build $env:VERSION" --notes-file "docs/releases/$env:VERSION.md"
+          # The release the tag was made with, on GitHub's page or by its API; none yet, one is made.
+          gh release view $env:GITHUB_REF_NAME *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $env:GITHUB_REF_NAME --verify-tag --prerelease --title "BIMCraft Studio Sustain Build $env:VERSION" --notes-file "docs/releases/$env:VERSION.md"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          gh release upload $env:GITHUB_REF_NAME @files SHA256SUMS --clobber
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release edit $env:GITHUB_REF_NAME --prerelease=false --latest --notes-file "docs/releases/$env:VERSION.md"
+          exit $LASTEXITCODE
