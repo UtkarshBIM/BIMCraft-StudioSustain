@@ -447,7 +447,7 @@ turns the view. Esc, FY or the wing again end it, and so do leaving the 3D view,
 (`keys_taken`) or the window losing focus (`BimApp::fly_frame`). A camera view writes where it flew to back to its camera once, as fly
 mode ends however it ends, so a flight is one step to undo. It is the 3D view's only: elsewhere FY says so.
 
-A wall or column selected alone in Modify has handles in the 3D view (core `handles.rs`, drawn by `orbit::draw_handle`): a wall's two
+The other elements' handles are listed in [shaping](shaping.md#points-to-drag-in-3d). A wall or column selected alone in Modify has handles in the 3D view (core `handles.rs`, drawn by `orbit::draw_handle`): a wall's two
 ends at its base on its location line, which is drawn dashed along its base (`handles::location_line`), a column's place, and an arrow on the top and under the base of each, as a section box's faces have. A drag previews the element
 and runs its command when it ends: an end or the place over its level's plane, snapped as a plan snaps; an arrow up or down, landing on
 a level within a few pixels, changing the top offset or unconnected height and the base offset. A base dragged keeps the top where it

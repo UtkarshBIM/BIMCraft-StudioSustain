@@ -241,8 +241,6 @@ mod mesh_in_tests;
 pub mod model;
 #[cfg(test)]
 mod modelling_tests;
-#[cfg(test)]
-mod shaping_tests;
 pub mod monitor;
 pub mod morph;
 #[cfg(test)]
@@ -354,6 +352,8 @@ mod section_dimension_tests;
 pub mod selection;
 #[cfg(test)]
 mod shape_tests;
+#[cfg(test)]
+mod shaping_tests;
 pub mod shared;
 #[cfg(test)]
 mod shared_parameter_tests;

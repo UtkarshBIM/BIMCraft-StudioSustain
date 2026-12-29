@@ -259,7 +259,11 @@ fn drawn_command(m: &Model, id: Id, e: &Element, handle: Handle, to: P2, z: f64)
         Handle::Rise(k) => Some(("form_edit", json!({"id": id, "vertex": k, "z": path(m, e)?.get(k)?[2] + up}))),
         Handle::Vertex(_) | Handle::Face(_) => {
             let ring = moved_outline(m, e, handle, to)?;
-            Some(if made { ("form_edit", json!({"id": id, "ring": ring})) } else { ("modify", json!({"id": id, "boundary": as_stored(e, ring)})) })
+            Some(if made {
+                ("form_edit", json!({"id": id, "ring": ring}))
+            } else {
+                ("modify", json!({"id": id, "boundary": as_stored(e, ring)}))
+            })
         }
         Handle::Head => {
             let (foot, was) = lean(e)?;

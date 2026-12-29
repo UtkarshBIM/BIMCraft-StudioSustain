@@ -725,7 +725,10 @@ impl BimApp {
             }
             Shape::PickLines | Shape::PickFaces => {
                 if self.plan_level().is_none() {
-                    self.status = Status { text: t("Pick Lines picks in a floor plan: open one, or draw here with another shape.").into(), error: true };
+                    self.status = Status {
+                        text: t("Pick Lines picks in a floor plan: open one, or draw here with another shape.").into(),
+                        error: true,
+                    };
                 }
             }
             Shape::Fillet => self.round_path(p),
@@ -762,9 +765,9 @@ impl BimApp {
         let radius = self.session.model.units.parse(&self.drawing.radius).filter(|r| r.is_finite() && *r > TOL);
         let drawn = &self.drawing.drawn;
         let corner = (1..drawn.len().saturating_sub(1)).min_by(|a, b| drawn[*a].dist(p).total_cmp(&drawn[*b].dist(p)));
-        let made = corner
-            .zip(radius)
-            .and_then(|(k, r)| draw::fillet_lines(&Curve::line(drawn[k - 1], drawn[k]), &Curve::line(drawn[k], drawn[k + 1]), r).map(|f| (k, f.1.points())));
+        let made = corner.zip(radius).and_then(|(k, r)| {
+            draw::fillet_lines(&Curve::line(drawn[k - 1], drawn[k]), &Curve::line(drawn[k], drawn[k + 1]), r).map(|f| (k, f.1.points()))
+        });
         match made {
             Some((k, mut arc)) => {
                 // Drawn the way the path runs.
@@ -775,7 +778,10 @@ impl BimApp {
             }
             None => {
                 self.status = Status {
-                    text: t(msg!("Fillet Arc rounds a corner of the path drawn so far, by the Radius: draw two lines first, or make it smaller.")).into(),
+                    text: t(msg!(
+                        "Fillet Arc rounds a corner of the path drawn so far, by the Radius: draw two lines first, or make it smaller."
+                    ))
+                    .into(),
                     error: true,
                 }
             }
@@ -1225,6 +1231,8 @@ impl BimApp {
     fn pick_reach(&self) -> f64 {
         let scale = match self.sheet {
             crate::Sheet::Plan(k) | crate::Sheet::Ceiling(k) => self.canvas.view(k).map_or(1.0, |v| v.scale),
+            // In the 3D view, half a metre.
+            crate::Sheet::View3D => 0.002 * 2.0 * f64::from(crate::canvas::PICK),
             _ => 1.0,
         };
         2.0 * f64::from(crate::canvas::PICK) / scale.max(1e-9)

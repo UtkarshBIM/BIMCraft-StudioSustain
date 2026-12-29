@@ -79,7 +79,10 @@ impl Section {
     pub fn ring(&self, w: f64, d: f64) -> Vec<[f64; 2]> {
         let (x, y) = (w / 2.0, d / 2.0);
         let arc = |from: f64, to: f64, n: u32, ry: f64, up: f64| -> Vec<[f64; 2]> {
-            (0..n).map(|i| (from + (to - from) * f64::from(i) / f64::from(n)).to_radians()).map(|a| [x * a.cos(), up + ry * a.sin()]).collect()
+            (0..n)
+                .map(|i| (from + (to - from) * f64::from(i) / f64::from(n)).to_radians())
+                .map(|a| [x * a.cos(), up + ry * a.sin()])
+                .collect()
         };
         match self {
             Section::Round => arc(0.0, 360.0, 24, y, 0.0),
@@ -113,9 +116,8 @@ impl Section {
             }
             Section::Trapezoid => vec![[-x, -y], [x, -y], [x * 0.5, y], [-x * 0.5, y]],
             Section::Drawn(ring) => {
-                let span = |f: fn(&P2) -> f64| {
-                    ring.iter().map(f).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)))
-                };
+                let span =
+                    |f: fn(&P2) -> f64| ring.iter().map(f).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
                 let ((x0, x1), (y0, y1)) = (span(|q| q.0), span(|q| q.1));
                 let fit = |v: f64, lo: f64, hi: f64, to: f64| ((v - lo) / (hi - lo).max(1e-9) - 0.5) * to;
                 let mut out: Vec<[f64; 2]> = ring.iter().map(|q| [fit(q.0, x0, x1, w), fit(q.1, y0, y1, d)]).collect();
@@ -216,7 +218,9 @@ pub(crate) fn starter_types(m: &mut Model) {
         );
         let l = CurtainLayout { corner: m.default_type("cornermullion").map(String::from), ..l };
         let thickness = thickness(m, &l);
-        m.types.wall.insert(CURTAIN_WALL.into(), WallType { thickness, layers: Vec::new(), curtain: Some(l), framing: None });
+        m.types
+            .wall
+            .insert(CURTAIN_WALL.into(), WallType { thickness, layers: Vec::new(), curtain: Some(l), framing: None, sweeps: Vec::new() });
     }
 }
 
@@ -1845,7 +1849,17 @@ impl Shapes {
             return s;
         }
         let s = self.shapes.len() as u32;
-        self.shapes.push(Shape { kind, type_name: name.to_string(), size, face, holes, plan, corner: false, section: None, upright: false });
+        self.shapes.push(Shape {
+            kind,
+            type_name: name.to_string(),
+            size,
+            face,
+            holes,
+            plan,
+            corner: false,
+            section: None,
+            upright: false,
+        });
         self.known.insert(key, s);
         s
     }

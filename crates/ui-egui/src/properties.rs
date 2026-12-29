@@ -2180,8 +2180,7 @@ const TRAYS: [bimcraft_core::trays::Kind; 2] = [bimcraft_core::trays::Kind::Ladd
 
 /// What a cable tray that is a plain box is called.
 /// A mullion's sections, as [`bimcraft_core::curtain::SECTIONS`] lists them.
-const SECTION_NAMES: [&str; 6] =
-    [msg!("Rectangle"), msg!("Round"), msg!("Bullnose"), msg!("Tee"), msg!("I-Section"), msg!("Trapezoid")];
+const SECTION_NAMES: [&str; 6] = [msg!("Rectangle"), msg!("Round"), msg!("Bullnose"), msg!("Tee"), msg!("I-Section"), msg!("Trapezoid")];
 
 fn section_place(s: Option<&bimcraft_core::curtain::Section>) -> usize {
     use bimcraft_core::curtain::Section;

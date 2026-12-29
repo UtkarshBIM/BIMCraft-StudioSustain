@@ -3442,10 +3442,16 @@ macro_rules! visit_refs {
                 if let Some(made) = & $($m)? c.made {
                     match & $($m)? **made {
                         crate::made::Made::Sweep { hosts, .. } | crate::made::Made::Mullions { hosts, .. }
-                        | crate::made::Made::Form { hosts, .. } | crate::made::Made::Skin { hosts, .. } => for g in hosts { f(g) },
+                        | crate::made::Made::Form { hosts, .. } | crate::made::Made::Skin { hosts, .. }
+                        | crate::made::Made::Cladding { hosts, .. } => for g in hosts { f(g) },
                         crate::made::Made::Embed { host, wall } => { f(host); f(wall) }
+                        crate::made::Made::Cope { beam, by, .. } => { f(beam); f(by) }
                         crate::made::Made::Patch { host: g, .. } | crate::made::Made::Capital { column: g, .. }
-                        | crate::made::Made::Plates { beam: g, .. } => f(g),
+                        | crate::made::Made::Plates { beam: g, .. } | crate::made::Made::Mesh { host: g, .. } => f(g),
+                        crate::made::Made::Joint { beam, support, .. } => {
+                            f(beam);
+                            if let Some(g) = support { f(g) }
+                        }
                         crate::made::Made::Hanger { run, .. } | crate::made::Made::Cap { run, .. } => f(run),
                         crate::made::Made::Flex { ends, .. } => for j in ends {
                             if let Some(j) = j { f(& $($m)? j.element) }
@@ -4240,6 +4246,9 @@ pub struct WallType {
     /// ([`crate::framing`]) in the layer marked `framed`, which is kept as thick as the framing type's `depth`. None, not framed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub framing: Option<String>,
+    /// The sweeps and reveals every wall of it has: [`crate::made`] runs one along the walls of it on each level.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sweeps: Vec<crate::made::TypeSweep>,
 }
 
 /// A floor type: how thick its floors are and, a compound one, its layers from the top down.
@@ -6686,7 +6695,7 @@ impl Model {
         }
         m.families = crate::family::library(language).into();
         for (n, t) in [("Generic - 200mm", 200.0), ("Interior - 100mm", 100.0)] {
-            m.types.wall.insert(n.into(), WallType { thickness: t, layers: Vec::new(), curtain: None, framing: None });
+            m.types.wall.insert(n.into(), WallType { thickness: t, layers: Vec::new(), curtain: None, framing: None, sweeps: Vec::new() });
         }
         // An exterior wall's layers, outside in: brick, insulation, a block core, plaster.
         let layer = |function, material: &str, thickness| Layer {
@@ -6701,7 +6710,9 @@ impl Model {
             layer(Function::Structure, "Concrete block", 140.0),
             layer(Function::Finish, "Plaster", 10.0),
         ];
-        m.types.wall.insert("Exterior - 300mm".into(), WallType { thickness: 300.0, layers, curtain: None, framing: None });
+        m.types
+            .wall
+            .insert("Exterior - 300mm".into(), WallType { thickness: 300.0, layers, curtain: None, framing: None, sweeps: Vec::new() });
         // Timber frame walls, siding outside, gypsum board each side of a stud layer of pine, framed: 89 mm of 2x4s, 160 of
         // KVH 60x160.
         let pine = language.word(msg!("Pine")).to_string();
@@ -6715,7 +6726,9 @@ impl Model {
                 layer(Function::Finish, msg!("Gypsum board"), 12.5),
             ];
             let thickness = SIDING + studs + 25.0;
-            m.types.wall.insert(name.into(), WallType { thickness, layers, curtain: None, framing: Some(framing.into()) });
+            m.types
+                .wall
+                .insert(name.into(), WallType { thickness, layers, curtain: None, framing: Some(framing.into()), sweeps: Vec::new() });
         }
         // A framed exterior wall, outside in: siding on rigid insulation over OSB sheathing on 2x6 studs, gypsum board inside.
         let exterior = vec![
@@ -6726,9 +6739,10 @@ impl Model {
             layer(Function::Finish, msg!("Gypsum board"), 13.0),
         ];
         let framing = Some(crate::framing::EXTERIOR_TYPE.into());
-        m.types
-            .wall
-            .insert("Timber Frame Exterior - 235mm".into(), WallType { thickness: 235.0, layers: exterior, curtain: None, framing });
+        m.types.wall.insert(
+            "Timber Frame Exterior - 235mm".into(),
+            WallType { thickness: 235.0, layers: exterior, curtain: None, framing, sweeps: Vec::new() },
+        );
         // The framing types a new project starts with: North American 2x4s and 2x6s 16" on centre, and German KVH 60x160 at 625.
         m.types.framing.insert(crate::framing::DEFAULT_TYPE.into(), crate::framing::FramingType::american(Some(pine.clone())));
         m.types.framing.insert(crate::framing::EXTERIOR_TYPE.into(), crate::framing::FramingType::exterior(Some(pine.clone())));
@@ -12516,6 +12530,13 @@ impl Model {
         }
         for (n, t) in self.types.wall.iter() {
             crate::framing::check_wall_type(self, n, t)?;
+            if t.sweeps.len() > crate::made::MOST_TYPE_SWEEPS || (t.curtain.is_some() && !t.sweeps.is_empty()) {
+                return Err(format!("wall type `{n}` has at most {} sweeps, a curtain wall's none", crate::made::MOST_TYPE_SWEEPS));
+            }
+            for sweep in &t.sweeps {
+                // Any wall will do for the sizes of the profile.
+                sweep.along(vec![Guid::default()], n, 0).check().map_err(|e| format!("wall type `{n}`: {e}"))?;
+            }
         }
         for (n, t) in &self.types.room {
             let who = format!("room type `{n}`");

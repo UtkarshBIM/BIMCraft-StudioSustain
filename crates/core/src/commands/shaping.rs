@@ -2,9 +2,9 @@
 //! others, curtain systems, regions of a face, columns' heads, beams' plates, slanted columns, downpipes and model lines. The shapes
 //! are [`crate::made::forms`]'; what follows its host is kept by [`crate::made`].
 
-use super::modelling::{P3, count, ids_in, made_material, within};
+use super::modelling::{P3, count, made_material, within};
 use super::*;
-use crate::made::{self, CLASSES, Faces, Head, Made, Side, Solid};
+use crate::made::{self, CLASSES, Faces, Head, Lay, Made, Side, Solid};
 
 /// The points of `key`, each [x, y] or [x, y, z]; a z left out is 0.
 fn path3(c: &str, p: &Value, key: &str) -> Result<Vec<P3>, String> {
@@ -78,7 +78,10 @@ fn cut_hosts(c: &str, m: &Model, p: &Value) -> Result<Vec<Guid>, String> {
         let takes = e.run().is_some()
             || matches!(e.category(), "wall" | "floor" | "ceiling" | "roof" | "toposolid" | "column" | "structuralcolumn" | "footing");
         if !takes {
-            return Err(bad(c, format!("{id} is a {}: a void cuts walls, slabs, roofs, columns, footings, the ground and runs", e.category())));
+            return Err(bad(
+                c,
+                format!("{id} is a {}: a void cuts walls, slabs, roofs, columns, footings, the ground and runs", e.category()),
+            ));
         }
     }
     Ok(ids.iter().map(|id| m.guid(*id)).collect())
@@ -90,8 +93,8 @@ pub(super) fn model_in_place(s: &mut Session, p: &Value) -> R {
         c,
         p,
         &[
-            "shape", "boundary", "holes", "height", "scale", "twist", "lean", "at", "profile", "angle", "points", "closed", "width", "depth", "void",
-            "ids", "name", "class", "material", "level", "offset",
+            "shape", "boundary", "holes", "height", "scale", "twist", "lean", "at", "profile", "angle", "points", "closed", "width",
+            "depth", "void", "ids", "name", "class", "material", "level", "offset",
         ],
     )?;
     let m = &s.model;
@@ -125,7 +128,9 @@ pub(super) fn model_in_place(s: &mut Session, p: &Value) -> R {
                             .chain(arc(0.0, -90.0).map(|a| P2((inner * a.cos()).max(0.0), height + deep * a.sin())))
                             .collect()
                     }
-                    _ => std::iter::once(P2(0.0, 0.0)).chain(arc(0.0, 90.0).map(|a| P2((r * a.cos()).max(0.0), height * a.sin()))).collect(),
+                    _ => {
+                        std::iter::once(P2(0.0, 0.0)).chain(arc(0.0, 90.0).map(|a| P2((r * a.cos()).max(0.0), height * a.sin()))).collect()
+                    }
                 }
             };
             (Solid::Revolve { ring: about(&ring, P2(0.0, 0.0)), angle }, [at.0, at.1, base])
@@ -196,6 +201,7 @@ pub(super) fn model_in_place(s: &mut Session, p: &Value) -> R {
 }
 
 /// Puts a void through `hosts`.
+#[allow(clippy::too_many_arguments)]
 fn cut(s: &mut Session, c: &str, name: &str, solid: Solid, hosts: Vec<Guid>, level: Guid, at: P3, angle: f64) -> Result<Id, String> {
     let name = s.model.language.word(name).to_string();
     let made = Made::Form { name, solid, void: true, hosts, class: String::new(), material: String::new() };
@@ -316,6 +322,26 @@ pub(super) fn beam_opening(s: &mut Session, p: &Value) -> R {
     Ok(json!({"ids": made}))
 }
 
+pub(super) fn cope(s: &mut Session, p: &Value) -> R {
+    let c = "cope";
+    only(c, p, &["ids", "id", "by", "gap"])?;
+    let ids = ids_param(c, &s.model, p)?;
+    let by = element_id(c, &s.model, p.get("by").unwrap_or(&Value::Null))?;
+    let gap = within(c, p, "gap", 12.0, 0.0, 500.0)?;
+    let mut out = Vec::new();
+    for id in ids {
+        let m = &s.model;
+        let level = |i: Id| m.elements.get(i).filter(|e| e.category() == "beam").and_then(|e| e.run()).map(|r| r.level);
+        let (Some(level), Some(_)) = (level(id), level(by)) else { return Err(bad(c, format!("{id} and {by} aren't both beams"))) };
+        let (beam, by) = (m.guid(id), m.guid(by));
+        if m.elements.values().any(|e| matches!(e, Element::Component(k) if matches!(k.made.as_deref(), Some(Made::Cope { beam: a, by: b, .. }) if *a == beam && *b == by))) {
+            return Err(bad(c, format!("beam {id} is coped to it already: `edit_made` changes its gap")));
+        }
+        out.push(made::put(s, Made::Cope { beam, by, gap }, level, [0.0; 3], 0.0).map_err(|e| bad(c, format!("beam {id}: {e}")))?);
+    }
+    if out.is_empty() { Err(bad(c, "give the beams to cut: `ids`")) } else { Ok(json!({"ids": out})) }
+}
+
 fn sub3(a: P3, b: P3) -> P3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
@@ -330,7 +356,10 @@ pub(super) fn embed_wall(s: &mut Session, p: &Value) -> R {
         let m = &s.model;
         let Some(w) = m.wall(id).cloned() else { continue };
         let me = m.guid(id);
-        if m.elements.values().any(|e| matches!(e, Element::Component(k) if matches!(k.made.as_deref(), Some(Made::Embed { wall, .. }) if *wall == me))) {
+        if m.elements
+            .values()
+            .any(|e| matches!(e, Element::Component(k) if matches!(k.made.as_deref(), Some(Made::Embed { wall, .. }) if *wall == me)))
+        {
             return Err(bad(c, format!("wall {id} is embedded already")));
         }
         let (lo, hi) = (m.own_base(&w), m.own_top(&w));
@@ -368,21 +397,24 @@ pub(super) fn embed_wall(s: &mut Session, p: &Value) -> R {
 
 pub(super) fn curtain_system(s: &mut Session, p: &Value) -> R {
     let c = "curtain_system";
-    only(c, p, &["ids", "id", "faces", "across", "up", "width", "depth", "glass", "out", "material", "pane"])?;
+    only(c, p, &["ids", "id", "faces", "across", "up", "width", "depth", "glass", "out", "material", "pane", "pattern", "angle"])?;
     let ids = ids_param(c, &s.model, p)?;
     if ids.is_empty() {
         return Err(bad(c, "give what it stands on: `ids`"));
     }
-    let faces = match choice(c, p, "faces", &["sides", "top", "all"], "sides")? {
+    let faces = match choice(c, p, "faces", &["sides", "top", "all", "exterior"], "sides")? {
         "top" => Faces::Top,
         "all" => Faces::All,
+        "exterior" => Faces::Exterior,
         _ => Faces::Sides,
     };
     let m = &s.model;
     let pane = match string(c, p, "pane")? {
         Some(n) if n.is_empty() || m.materials.contains_key(&n) => n,
         Some(n) => return Err(bad(c, format!("there's no material `{n}`"))),
-        None => ["Glass", "Clear Glass"].iter().map(|n| m.language.word(n)).find(|n| m.materials.contains_key(*n)).unwrap_or("").to_string(),
+        None => {
+            ["Glass", "Clear Glass"].iter().map(|n| m.language.word(n)).find(|n| m.materials.contains_key(*n)).unwrap_or("").to_string()
+        }
     };
     let depth = within(c, p, "depth", 150.0, 5.0, 2000.0)?;
     let made = Made::Skin {
@@ -396,6 +428,10 @@ pub(super) fn curtain_system(s: &mut Session, p: &Value) -> R {
         out: within(c, p, "out", hundredth(depth / 2.0), -5000.0, 5000.0)?,
         material: made_material(c, m, p)?,
         pane,
+        lay: Lay {
+            angle: within(c, p, "angle", 0.0, -360.0, 360.0)?,
+            diagrid: choice(c, p, "pattern", &["grid", "diagrid"], "grid")? == "diagrid",
+        },
     };
     let id = ids.first().copied().unwrap_or_default();
     let level = m.elements.get(id).and_then(|e| m.level_of(e)).map_or_else(|| level_param(c, m, &json!({}), "level"), Ok)?;
@@ -403,8 +439,145 @@ pub(super) fn curtain_system(s: &mut Session, p: &Value) -> R {
     Ok(json!({"ids": [id]}))
 }
 
+/// The material `name` names, or the first of `usual` the project has; an empty one is none.
+fn or_material(c: &str, m: &Model, p: &Value, name: &str, usual: &[&str]) -> Result<String, String> {
+    match string(c, p, name)? {
+        Some(n) if n.is_empty() || m.materials.contains_key(&n) => Ok(n),
+        Some(n) => Err(bad(c, format!("there's no material `{n}`"))),
+        None => Ok(usual.iter().map(|n| m.language.word(n)).find(|n| m.materials.contains_key(*n)).unwrap_or("").to_string()),
+    }
+}
+
+pub(super) fn cladding(s: &mut Session, p: &Value) -> R {
+    let c = "cladding";
+    only(c, p, &["ids", "id", "faces", "across", "up", "joint", "thickness", "out", "stagger", "spiders", "material", "metal", "angle"])?;
+    let ids = ids_param(c, &s.model, p)?;
+    let Some(first) = ids.first().copied() else { return Err(bad(c, "give what it stands on: `ids`")) };
+    let faces = match choice(c, p, "faces", &["exterior", "sides", "top", "all"], "exterior")? {
+        "sides" => Faces::Sides,
+        "top" => Faces::Top,
+        "all" => Faces::All,
+        _ => Faces::Exterior,
+    };
+    let m = &s.model;
+    let spiders = flag(c, p, "spiders")?;
+    let made = Made::Cladding {
+        hosts: ids.iter().map(|id| m.guid(*id)).collect(),
+        faces,
+        across: within(c, p, "across", if spiders { 1500.0 } else { 1200.0 }, 0.0, 100_000.0)?,
+        up: within(c, p, "up", if spiders { 2000.0 } else { 600.0 }, 0.0, 100_000.0)?,
+        joint: within(c, p, "joint", 10.0, 0.0, 90.0)?,
+        thickness: within(c, p, "thickness", 20.0, 0.5, 500.0)?,
+        out: within(c, p, "out", if spiders { 200.0 } else { 60.0 }, -5000.0, 5000.0)?,
+        stagger: within(c, p, "stagger", 0.0, 0.0, 0.999)?,
+        spiders,
+        material: if spiders { or_material(c, m, p, "material", &["Glass", "Clear Glass"])? } else { made_material(c, m, p)? },
+        metal: or_material(c, m, p, "metal", &["Steel", "Painted Steel"])?,
+        lay: Lay { angle: within(c, p, "angle", 0.0, -360.0, 360.0)?, diagrid: false },
+    };
+    let level = m.elements.get(first).and_then(|e| m.level_of(e)).map_or_else(|| level_param(c, m, &json!({}), "level"), Ok)?;
+    let id = made::put(s, made, level, [0.0; 3], 0.0).map_err(|e| bad(c, e))?;
+    Ok(json!({"ids": [id]}))
+}
+
+/// `key`: one number, or one each way.
+fn pair(c: &str, p: &Value, key: &str, default: f64, lo: f64, hi: f64) -> Result<[f64; 2], String> {
+    let Some(a) = p.get(key).and_then(Value::as_array) else { return within(c, p, key, default, lo, hi).map(|v| [v, v]) };
+    let [x, y] = a.as_slice() else { return Err(bad(c, format!("`{key}` is a number, or one each way: [x, y]"))) };
+    let one = |v: &Value| within(c, &json!({key: v}), key, default, lo, hi);
+    Ok([one(x)?, one(y)?])
+}
+
+pub(super) fn mesh(s: &mut Session, p: &Value) -> R {
+    let c = "reinforcement_mesh";
+    only(c, p, &["ids", "id", "face", "wires", "spacing", "cover", "angle", "material"])?;
+    let ids = ids_param(c, &s.model, p)?;
+    if ids.is_empty() {
+        return Err(bad(c, "give the slabs or the walls: `ids`"));
+    }
+    let mesh = made::Mesh {
+        wires: pair(c, p, "wires", 8.0, 2.0, 60.0)?,
+        spacing: pair(c, p, "spacing", 200.0, 20.0, 2000.0)?,
+        cover: within(c, p, "cover", 25.0, 0.0, 1000.0)?,
+        angle: angle_param(c, p, "angle")?.unwrap_or(0.0),
+    };
+    let face = choice(c, p, "face", &["", "top", "bottom", "both", "exterior", "interior"], "")?;
+    let material = or_material(c, &s.model, p, "material", &["Steel"])?;
+    let mut out = Vec::new();
+    for id in ids {
+        let m = &s.model;
+        let e = m.elements.get(id).ok_or_else(|| bad(c, format!("no element {id}")))?;
+        let wall = m.wall(id).is_some();
+        if !wall && !matches!(e, Element::Floor(_) | Element::Roof(_)) && !matches!(e.category(), "footing") {
+            return Err(bad(c, format!("{id} is a {}: a mesh goes in a floor, a roof, a footing or a wall", e.category())));
+        }
+        let (host, level) = (m.guid(id), m.level_of(e).ok_or_else(|| bad(c, format!("{id} has no level")))?);
+        let all: &[(Side, bool)] = match (wall, face) {
+            (true, "exterior") => &[(Side::Exterior, false)],
+            (true, "interior") => &[(Side::Interior, false)],
+            (true, "" | "both") => &[(Side::Exterior, false), (Side::Interior, false)],
+            (false, "" | "bottom") => &[(Side::Top, true)],
+            (false, "top") => &[(Side::Top, false)],
+            (false, "both") => &[(Side::Top, true), (Side::Top, false)],
+            (true, _) => return Err(bad(c, "a wall's `face` is exterior, interior or both")),
+            (false, _) => return Err(bad(c, "a slab's `face` is top, bottom or both")),
+        };
+        for (side, bottom) in all {
+            let of = Made::Mesh { host, side: *side, bottom: *bottom, mesh, material: material.clone() };
+            out.push(made::put(s, of, level, [0.0; 3], 0.0).map_err(|e| bad(c, format!("{id}: {e}")))?);
+        }
+    }
+    Ok(json!({"ids": out}))
+}
+
+pub(super) fn steel_connection(s: &mut Session, p: &Value) -> R {
+    let c = "steel_connection";
+    only(c, p, &["ids", "id", "kind", "end", "support", "thickness", "length", "width", "height", "rows", "bolt", "material"])?;
+    let ids = ids_param(c, &s.model, p)?;
+    if ids.is_empty() {
+        return Err(bad(c, "give the beams: `ids`"));
+    }
+    let names: Vec<&str> = made::JOININGS.iter().map(|(n, _)| *n).collect();
+    let kind = choice(c, p, "kind", &names, "end_plate")?;
+    let joining = made::JOININGS.iter().find(|(n, _)| *n == kind).map_or(made::Joining::EndPlate, |(_, j)| *j);
+    let sizes = made::Sizes {
+        thickness: within(c, p, "thickness", 12.0, 1.0, 200.0)?,
+        length: within(c, p, "length", 0.0, 0.0, 10_000.0)?,
+        width: within(c, p, "width", 0.0, 0.0, 10_000.0)?,
+        height: within(c, p, "height", 0.0, 0.0, 10_000.0)?,
+        rows: super::modelling::count(c, p, "rows", 0, 0, 50)?,
+        bolt: within(c, p, "bolt", 20.0, 0.0, 100.0)?,
+    };
+    let ends: &[bool] = match choice(c, p, "end", &["both", "start", "end"], "both")? {
+        "start" => &[false],
+        "end" => &[true],
+        _ => &[false, true],
+    };
+    let given = if absent(p.get("support")) { None } else { Some(element_id(c, &s.model, &p["support"])?) };
+    let material = or_material(c, &s.model, p, "material", &["Steel"])?;
+    let mut out = Vec::new();
+    for id in ids {
+        for end in ends {
+            let m = &s.model;
+            let e = m.elements.get(id).ok_or_else(|| bad(c, format!("no element {id}")))?;
+            let (Some(level), Some(g)) = (e.run().filter(|_| e.category() == "beam").map(|r| r.level), m.run_geom(e)) else {
+                return Err(bad(c, format!("{id} isn't a beam or a brace")));
+            };
+            let (a, b) = if *end { (g.b, g.a) } else { (g.a, g.b) };
+            let long = g.length().max(1e-6);
+            let way = std::array::from_fn(|i| (b[i] - a[i]) / long);
+            // A splice is on the beam's own end; anything else on the face of what it runs into.
+            let found = if joining == made::Joining::Splice { None } else { given.or_else(|| made::fixings::support(m, id, a, way)) };
+            let of =
+                Made::Joint { beam: m.guid(id), end: *end, support: found.map(|i| m.guid(i)), joining, sizes, material: material.clone() };
+            out.push(made::put(s, of, level, [0.0; 3], 0.0).map_err(|e| bad(c, format!("beam {id}: {e}")))?);
+        }
+    }
+    Ok(json!({"ids": out}))
+}
+
 /// A region on the top of slab or ground `id`.
-fn on_top(s: &mut Session, c: &str, id: Id, ring: &[P2], name: String, thickness: f64, material: String) -> Result<Id, String> {
+pub(super) fn on_top(s: &mut Session, c: &str, id: Id, ring: &[P2], name: String, thickness: f64, material: String) -> Result<Id, String> {
     let m = &s.model;
     let e = m.elements.get(id).ok_or_else(|| bad(c, format!("no element {id}")))?;
     let level = m.level_of(e).ok_or_else(|| bad(c, format!("{id} has no level")))?;
@@ -643,7 +816,8 @@ pub(super) fn form_edit(s: &mut Session, p: &Value) -> R {
     if z.is_some_and(|z| z.abs() > MAX_COORD) {
         return Err(bad(c, format!("`z` is a height in mm, within {MAX_COORD}")));
     }
-    let whole = if absent(p.get("ring")) { None } else { Some(outline(c, p, "ring")?.into_iter().map(place.backward()).collect::<Vec<P2>>()) };
+    let whole =
+        if absent(p.get("ring")) { None } else { Some(outline(c, p, "ring")?.into_iter().map(place.backward()).collect::<Vec<P2>>()) };
     let edit = |ring: &mut Vec<P2>, least: usize| -> Result<(), String> {
         if let Some(whole) = &whole {
             ring.clone_from(whole);
@@ -705,7 +879,44 @@ pub(super) fn form_edit(s: &mut Session, p: &Value) -> R {
     Ok(json!({"id": id}))
 }
 
-/// The elements `v` lists as `ids`, for a command built of others.
-pub(super) fn listed(v: &Value) -> Vec<Id> {
-    ids_in(v)
+/// A mullion type whose section is drawn: the loop detail lines make.
+pub(super) fn mullion_profile(s: &mut Session, p: &Value) -> R {
+    let c = "mullion_profile";
+    only(c, p, &["ids", "id", "name", "corner", "material"])?;
+    let m = &s.model;
+    let mut curves = Vec::new();
+    for id in ids_param(c, m, p)? {
+        match m.elements.get(id) {
+            Some(Element::DetailLine(l)) => curves.push(l.curve.clone()),
+            Some(e) => return Err(bad(c, format!("{id} is a {}: draw the section with detail lines", e.category()))),
+            None => return Err(bad(c, format!("no element {id}"))),
+        }
+    }
+    let open = || bad(c, "the lines don't close: draw one loop round the section, each line from the end of another");
+    let loop_ = match curves.as_slice() {
+        [one] if one.is_closed() => one.clone(),
+        _ => crate::curves::join(&curves).filter(|k| k.is_closed()).ok_or_else(open)?,
+    };
+    let mut ring = loop_.points();
+    if ring.len() > 1 && ring.first().zip(ring.last()).is_some_and(|(a, b)| a.dist(*b) < 0.01) {
+        ring.pop();
+    }
+    if ring.len() < 3 {
+        return Err(open());
+    }
+    if geom::area(&ring) < 0.0 {
+        ring.reverse();
+    }
+    let (lo, hi) = ring.iter().fold((ring[0], ring[0]), |(l, h), q| (P2(l.0.min(q.0), l.1.min(q.1)), P2(h.0.max(q.0), h.1.max(q.1))));
+    let (w, d) = (hundredth(hi.0 - lo.0), hundredth(hi.1 - lo.1));
+    let name = string(c, p, "name")?.unwrap_or_else(|| format!("{} {w} x {d}", m.language.word("Drawn Mullion")));
+    let category = if flag(c, p, "corner")? { "cornermullion" } else { "mullion" };
+    // Up the drawing is out of the wall.
+    let ring: Vec<[f64; 2]> = about(&ring, (lo + hi) * 0.5).iter().map(|q| [q.0, q.1]).collect();
+    let mut q = json!({"category": category, "name": name, "width": w, "depth": d, "profile": ring});
+    if let Some(v) = p.get("material").filter(|v| !v.is_null()) {
+        q["material"] = v.clone();
+    }
+    super::edit_type(s, &q).map_err(|e| e.replacen("type:", "mullion_profile:", 1))?;
+    Ok(json!({"name": name, "category": category, "width": w, "depth": d}))
 }

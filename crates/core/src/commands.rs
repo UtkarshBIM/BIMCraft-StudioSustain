@@ -49,9 +49,9 @@ mod coordination;
 mod editing;
 mod modelling;
 mod outdoor;
-mod shaping;
 mod quantities;
 mod rebar_detail;
+mod shaping;
 mod work_plane;
 mod writer;
 
@@ -3833,9 +3833,10 @@ pub static ALL: &[Command] = &[
         "wall_sweep",
         ui_msg!("Wall Sweep"),
         &[],
-        "{ids, side?: exterior|interior, profile?, width?, depth?, height?, from_top?, out?, material?} a profile run along the faces of walls \
+        "{ids, side?: exterior|interior, profile?, width?, depth?, height?, from_top?, out?, material?, in_type?} a profile run along the faces of walls \
          `ids` (a skirting, a cornice, a band), mitred round the corners of walls that join and broken at the doors and windows it \
          meets; its foot `height` mm up from the walls' base, or, `from_top`, from their top (negative, below it), `out` mm from the face. \
+         `in_type`, it goes into the type of the walls `ids`: every wall of the type has it, drawn since too, and changing or deleting it anywhere does so in the type. \
          `profile`: rectangle, cornice or chair_rail, `width` mm out (20) by `depth` mm high (100), or its points [[out, up], …]. It \
          follows its walls. Returns {ids}",
         modelling::wall_sweep,
@@ -4096,9 +4097,9 @@ pub static ALL: &[Command] = &[
         "path",
         ui_msg!("Path"),
         &[],
-        "{points: [[x,y],…], width?, type?, level?, offset?, kerb_width?, kerb_height?, kerb_material?} a path or a road along `points`: a floor of `type`, \
+        "{points: [[x,y],…], width?, type?, level?, offset?, kerb_width?, kerb_height?, kerb_material?, ground?, thickness?, material?} a path or a road along `points`: a floor of `type`, \
          `width` mm wide (1500), half to each side of the line, its corners mitred; closed when its last point is its first. With `kerb_width`, a kerb that wide along both \
-         sides (round the outside of a closed one), `kerb_height` mm (100) over the path, that follows it. Returns {id, kerb?: [id]}",
+         sides (round the outside of a closed one), `kerb_height` mm (100) over the path, that follows it. On the `ground`, it lies on the toposolid under it, however that slopes, `thickness` mm (80) of `material`, and its kerbs too. Returns {id, kerb?: [id]}, or, on the ground, {ids}",
         outdoor::path,
     )
     .menu("Landscape > Path"),
@@ -4152,7 +4153,7 @@ pub static ALL: &[Command] = &[
         "wall_reveal",
         ui_msg!("Wall Reveal"),
         &[],
-        "{ids, side?: exterior|interior, profile?, width?, depth?, height?, from_top?} a groove cut into walls `ids` along a face, as Revit's Reveal: `width` mm in (20) by `depth` mm high (20), or a `profile` as `wall_sweep`'s, its first numbers how far in; its foot `height` mm up from the walls' base, or, `from_top`, from their top. It follows its walls; `edit_made` changes it, and deleting it closes the wall. Returns {ids}",
+        "{ids, side?: exterior|interior, profile?, width?, depth?, height?, from_top?, in_type?} a groove cut into walls `ids` along a face, as Revit's Reveal: `width` mm in (20) by `depth` mm high (20), or a `profile` as `wall_sweep`'s, its first numbers how far in; its foot `height` mm up from the walls' base, or, `from_top`, from their top. It follows its walls; `edit_made` changes it, and deleting it closes the wall. `in_type`, as `wall_sweep`'s. Returns {ids}",
         modelling::wall_reveal,
     )
     .menu("Architecture > Wall Reveal"),
@@ -4200,10 +4201,50 @@ pub static ALL: &[Command] = &[
         "curtain_system",
         ui_msg!("Curtain System"),
         &[],
-        "{ids: [id,…] | id, faces?: sides|top|all, across?, up?, width?, depth?, glass?, out?, material?, pane?} a curtain system on the faces of elements `ids` (a mass, a form drawn in place, a component, a slab, a roof, a wall), as Revit's: mullions round every face and, on a grid, at most `across` mm apart along it (1500) and `up` mm apart up it (3000), 0 for none; each `width` mm wide (50) and `depth` deep (150), their middle `out` mm from the face (half their depth); panes `glass` mm thick (24; 0, none) of material `pane`. It follows what it is on, and `edit_made` changes it. Returns {ids}",
+        "{ids: [id,…] | id, faces?: sides|top|all|exterior, across?, up?, width?, depth?, glass?, out?, material?, pane?, pattern?: grid|diagrid, angle?} a curtain system on the faces of elements `ids` (a mass, a form drawn in place, a component, a slab, a roof, a wall), as Revit's: mullions round every face and, on a grid, at most `across` mm apart along it (1500) and `up` mm apart up it (3000), 0 for none; each `width` mm wide (50) and `depth` deep (150), their middle `out` mm from the face (half their depth); panes `glass` mm thick (24; 0, none) of material `pane`. On flat faces `pattern` diagrid slants them both ways round diamonds `across` wide and `up` high, and `angle` turns the grid, degrees. It follows what it is on, and `edit_made` changes it. Returns {ids}",
         shaping::curtain_system,
     )
     .menu("Facade > Curtain System"),
+    edit(
+        "cladding",
+        ui_msg!("Cladding"),
+        &[],
+        "{ids: [id,…] | id, faces?: exterior|sides|top|all, across?, up?, joint?, thickness?, out?, stagger?, spiders?, angle?, material?, metal?} panels with open joints on the faces of elements `ids` (walls, masses, forms, slabs): a rainscreen of stone, metal or board. `exterior` is a wall's outer face alone, anything else's sides. Panels at most `across` by `up` mm (1200 by 600; 0, not parted that way), `joint` mm between them (10), `thickness` thick (20), their middle `out` mm from the face (60); each other row's joints moved on by `stagger` of a panel (0; 0.5, running bond); on flat faces `angle` turns the panels, degrees. `spiders`, point-fixed glass: four-armed fittings of material `metal` behind each crossing. It goes round corners, is open where its host is and follows it; `edit_made` changes it. Returns {ids}",
+        shaping::cladding,
+    )
+    .menu("Facade > Cladding"),
+    edit(
+        "reinforcement_mesh",
+        ui_msg!("Reinforcement Mesh"),
+        &[],
+        "{ids: [id,…] | id, face?, wires?, spacing?, cover?, angle?, material?} welded mesh, Revit's Fabric Sheets, in floors, roofs, footings (`face` bottom, the default, top or both) and walls (`face` exterior, interior or both, the default): wires `wires` mm across (8) every `spacing` mm (200), each a number or one each way [x, y], `cover` mm in from the face and the edges (25), turned `angle` degrees. It keeps out of openings and follows its host; its weight is a parameter of it. Returns {ids}",
+        shaping::mesh,
+    )
+    .menu("Structure > Reinforcement Mesh"),
+    edit(
+        "steel_connection",
+        ui_msg!("Steel Connection"),
+        &[],
+        "{ids: [id,…] | id, kind?: end_plate|fin_plate|cleats|haunch|splice|gusset, end?: both|start|end, support?: id, thickness?, length?, width?, height?, rows?, bolt?, material?} a bolted joint at the ends of beams and braces `ids`, as Revit's Steel Connections: it stands on the face of the column or the beam the end runs into (`support`; found by itself), a `splice` on the end itself. Plates `thickness` mm thick (12), `rows` rows of bolts `bolt` mm across (20; 0, none); the other sizes from the beam's section unless given. Drawn, not designed: its strength isn't checked. It follows its beam and its support. Returns {ids}",
+        shaping::steel_connection,
+    )
+    .menu("Structure > Steel Connection"),
+    edit(
+        "cope",
+        ui_msg!("Cope"),
+        &[],
+        "{ids: [beam,…] | id, by: beam, gap?} cuts beams `ids` round beam `by`, as Revit's Cope: clear of its flanges and its web, or of its box where its section has none, by `gap` mm (12). The cut follows both; delete it to close it. Returns {ids: [the cuts]}",
+        shaping::cope,
+    )
+    .menu("Structure > Cope"),
+    edit(
+        "mullion_profile",
+        ui_msg!("Mullion Profile"),
+        &[],
+        "{ids: [id,…], name?, corner?, material?} a mullion type (`corner`, a corner mullion's) whose section is the closed loop detail lines `ids` make, as wide and as deep as it is drawn, up the drawing being out of the wall. Returns {name, category, width, depth}",
+        shaping::mullion_profile,
+    )
+    .menu("Facade > Mullion Profile"),
     edit(
         "split_face",
         ui_msg!("Split Face"),
@@ -25938,13 +25979,18 @@ fn edit_type(s: &mut Session, p: &Value) -> R {
     if p.get("clear_section").is_some() && !matches!(cat.as_str(), "conduit" | "cabletray") {
         return Err(bad(c, "`clear_section` is for a conduit or cable tray type"));
     }
+    if p.get("sweeps").is_some() && cat != "wall" {
+        return Err(bad(c, "`sweeps` are a wall type's"));
+    }
     if p.get("tray").is_some() && cat != "cabletray" {
         return Err(bad(c, "`tray` is for a cable tray type"));
     }
     let (thickness, width, height, sill) = (num(c, p, "thickness")?, num(c, p, "width")?, num(c, p, "height")?, num(c, p, "sill")?);
     // A stair type's `profile` is its risers' (straight or slanted), not a steel section.
     if !matches!(cat.as_str(), "structuralcolumn" | "beam")
-        && ["profile", "shape", "web", "flange", "radius"].iter().any(|key| !absent(p.get(key)) && !(matches!(cat.as_str(), "stair" | "mullion" | "cornermullion") && *key == "profile"))
+        && ["profile", "shape", "web", "flange", "radius"]
+            .iter()
+            .any(|key| !absent(p.get(key)) && !(matches!(cat.as_str(), "stair" | "mullion" | "cornermullion") && *key == "profile"))
     {
         return Err(bad(c, "a steel section is for a structural column's or a beam's type"));
     }
@@ -25966,7 +26012,7 @@ fn edit_type(s: &mut Session, p: &Value) -> R {
                     None => was.unwrap_or_default(),
                 };
                 let thickness = crate::curtain::envelope(m, &curtain).map_or(0.0, |(front, back)| front + back);
-                WallType { thickness, layers: Vec::new(), curtain: Some(curtain), framing: None }
+                WallType { thickness, layers: Vec::new(), curtain: Some(curtain), framing: None, sweeps: Vec::new() }
             } else {
                 let (thickness, layers) =
                     layered(c, p, m.types.wall.get(&name).map(|t| (t.thickness, t.layers.as_slice())), thickness, &need)?;
@@ -25984,7 +26030,13 @@ fn edit_type(s: &mut Session, p: &Value) -> R {
                     }
                     Some(_) => return Err(bad(c, "`framing` is a framing type's name, or null for none")),
                 };
-                WallType { thickness, layers, curtain: None, framing }
+                // Its sweeps: given, or as they were.
+                let sweeps = match p.get("sweeps") {
+                    None => m.types.wall.get(&name).map(|t| t.sweeps.clone()).unwrap_or_default(),
+                    Some(Value::Null) => Vec::new(),
+                    Some(v) => serde_json::from_value(v.clone()).map_err(|e| bad(c, format!("`sweeps`: {e}")))?,
+                };
+                WallType { thickness, layers, curtain: None, framing, sweeps }
             };
             m.types.wall.insert(name.clone(), t.clone());
             if t.framing.is_some() {

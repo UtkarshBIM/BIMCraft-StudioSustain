@@ -1881,6 +1881,8 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
     let mut curtains: BTreeMap<Id, (u64, u64)> = BTreeMap::new();
     // Floors, ceilings and roofs as (entity, placement, its height), for the shafts through them.
     let mut hosts: BTreeMap<Id, (u64, u64, f64)> = BTreeMap::new();
+    // And of the columns, the footings and the runs, for the voids that cut them.
+    let mut members: BTreeMap<Id, (u64, u64)> = BTreeMap::new();
     // Stairs and ramps as (entity, placement, its height, its parts), for the railings along them.
     let mut wholes: BTreeMap<Id, (u64, u64, f64, Vec<u64>)> = BTreeMap::new();
     // Reinforcing bars as (level, host, entity): aggregated to their host, else in their level.
@@ -2197,6 +2199,7 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                 ));
                 contained.entry(col.level).or_default().push(ent);
                 products.insert(id, ent);
+                members.insert(id, (ent, at));
                 match e {
                     Element::StructuralColumn(_) => w.load_bearing(ent, "Pset_ColumnCommon", id),
                     Element::Footing(_) => w.load_bearing(ent, "Pset_FootingCommon", id),
@@ -2320,6 +2323,7 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                 ));
                 contained.entry(r.level).or_default().push(ent);
                 products.insert(id, ent);
+                members.insert(id, (ent, at));
                 match e {
                     Element::Beam(_) => {
                         w.load_bearing(ent, "Pset_BeamCommon", id);
@@ -2880,8 +2884,8 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
             w.add(format!("IFCRELVOIDSELEMENT({},$,$,$,#{ent},#{opening})", w.guid(SHAFT_VOIDS, key)));
         }
     }
-    // What is on a face of a floor, a ceiling, a roof or a wall cuts it with its own voids where they reach it (T16b): an
-    // opening for each such component, its body those voids as closed face sets, in its host's frame.
+    // What is on a face of a floor, a ceiling, a roof or a wall cuts it with its own voids where they reach it (T16b), and
+    // the voids drawn in the project and the copes cut a column or a run: an opening for each such component, its body those voids as closed face sets, in its host's frame.
     for (&host, e) in &m.elements {
         let frame: Box<dyn Fn(P3) -> P3> = match e {
             Element::Floor(_) | Element::Ceiling(_) | Element::Roof(_) if hosts.contains_key(&host) => {
@@ -2895,9 +2899,23 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                     [d.dot(u), d.dot(u.perp()), p[2] - base]
                 })
             }
+            Element::Column(c) | Element::StructuralColumn(c) | Element::Footing(c) if members.contains_key(&host) => {
+                let (at, u, base) = (c.at, heading(c.angle), m.elevation(c.level) + c.base_offset);
+                Box::new(move |p: P3| {
+                    let d = P2(p[0], p[1]) - at;
+                    [d.dot(u), d.dot(u.perp()), p[2] - base]
+                })
+            }
+            _ if members.contains_key(&host) => {
+                let Some(g) = m.run_geom(e) else { continue };
+                Box::new(move |p: P3| crate::view3d::sub(p, g.a))
+            }
             _ => continue,
         };
-        let Some((ent, at)) = hosts.get(&host).map(|h| (h.0, h.1)).or_else(|| placed.get(&host).copied()) else { continue };
+        let Some((ent, at)) = hosts.get(&host).map(|h| (h.0, h.1)).or_else(|| placed.get(&host).or_else(|| members.get(&host)).copied())
+        else {
+            continue;
+        };
         for (by, voids) in crate::view3d::reaching_voids(m, host) {
             let items: Vec<u64> = voids.iter().map(|v| w.faceset(&v.iter().map(|t| t.map(&frame)).collect::<Vec<_>>())).collect();
             let rep = w.add(format!("IFCSHAPEREPRESENTATION(#{},'Body','Tessellation',({}))", w.body, refs(&items)));

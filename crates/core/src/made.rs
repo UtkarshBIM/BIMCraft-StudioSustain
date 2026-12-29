@@ -17,8 +17,10 @@ use crate::ids::{Changed, Guid};
 use crate::model::{Component, Element, Id, MAX_COORD, Model};
 use crate::walls;
 
+pub mod fixings;
 pub mod forms;
 
+pub use fixings::{JOININGS, Joining, Mesh, Sizes};
 pub use forms::{Faces, Head, Side, Solid};
 
 type P3 = [f64; 3];
@@ -104,6 +106,62 @@ impl Array {
     }
 }
 
+/// A sweep or a reveal of a wall type, which every wall of it has: as [`Made::Sweep`] says it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TypeSweep {
+    pub profile: Vec<P2>,
+    #[serde(default)]
+    pub height: f64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_top: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub interior: bool,
+    #[serde(default)]
+    pub out: f64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub material: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
+}
+
+/// The most sweeps a wall type has.
+pub const MOST_TYPE_SWEEPS: usize = 50;
+
+impl TypeSweep {
+    /// Itself along `hosts`, as the sweep `at` of type `name`.
+    pub fn along(&self, hosts: Vec<Guid>, name: &str, at: usize) -> Made {
+        let t = self.clone();
+        Made::Sweep {
+            name: if t.cut { "Wall Reveal" } else { "Wall Sweep" }.into(),
+            hosts,
+            along: if t.interior { Along::Interior } else { Along::Exterior },
+            edges: Vec::new(),
+            profile: t.profile,
+            height: t.height,
+            from_top: t.from_top,
+            out: t.out,
+            material: t.material,
+            cut: t.cut,
+            of: Some((name.into(), at)),
+        }
+    }
+
+    /// The sweep `made` is, for a type to have.
+    pub fn from(made: &Made) -> Option<TypeSweep> {
+        let Made::Sweep { along, profile, height, from_top, out, material, cut, .. } = made else { return None };
+        Some(TypeSweep {
+            profile: profile.clone(),
+            height: *height,
+            from_top: *from_top,
+            interior: *along == Along::Interior,
+            out: *out,
+            material: material.clone(),
+            cut: *cut,
+        })
+    }
+}
+
 /// What a component is made of, for it to be made again.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -130,6 +188,9 @@ pub enum Made {
         /// A reveal: a groove cut into the walls it runs along, its profile's x how far in.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         cut: bool,
+        /// The wall type whose sweep it is, and which of its sweeps: one along all the walls of the type on a level.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        of: Option<(String, usize)>,
     },
     Hanger {
         run: Guid,
@@ -206,6 +267,12 @@ pub enum Made {
         host: Guid,
         wall: Guid,
     },
+    /// What beam `by` takes out of beam `beam`, `gap` mm clear of it: Revit's Cope.
+    Cope {
+        beam: Guid,
+        by: Guid,
+        gap: f64,
+    },
     /// A curtain system on the faces of `hosts`: mullions as a glazed roof's, and glass between them.
     Skin {
         hosts: Vec<Guid>,
@@ -224,6 +291,8 @@ pub enum Made {
         material: String,
         #[serde(default)]
         pane: String,
+        #[serde(default, skip_serializing_if = "Lay::plain")]
+        lay: Lay,
     },
     /// A region of a face of `host` with a finish of its own, `thickness` mm out from it: Revit's Split Face, and a sub-division of
     /// the ground.
@@ -256,6 +325,51 @@ pub enum Made {
         thickness: f64,
         #[serde(default)]
         past: f64,
+        #[serde(default)]
+        material: String,
+    },
+    /// Panels with open joints on the faces of `hosts`: a rainscreen cladding, or, on `spiders`, point-fixed glass.
+    Cladding {
+        hosts: Vec<Guid>,
+        #[serde(default)]
+        faces: Faces,
+        across: f64,
+        up: f64,
+        joint: f64,
+        thickness: f64,
+        /// How far out from the faces its middle is, mm.
+        out: f64,
+        /// How far each other row's joints are moved on, a share of a panel.
+        #[serde(default)]
+        stagger: f64,
+        #[serde(default)]
+        spiders: bool,
+        #[serde(default)]
+        material: String,
+        /// The spiders'.
+        #[serde(default)]
+        metal: String,
+        #[serde(default, skip_serializing_if = "Lay::plain")]
+        lay: Lay,
+    },
+    /// A welded mesh in a slab or a wall, behind its face `side`, or, `bottom`, over a slab's underside.
+    Mesh {
+        host: Guid,
+        side: Side,
+        #[serde(default)]
+        bottom: bool,
+        mesh: Mesh,
+        #[serde(default)]
+        material: String,
+    },
+    /// A bolted joint at a beam's end, on the face of `support`.
+    Joint {
+        beam: Guid,
+        end: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        support: Option<Guid>,
+        joining: Joining,
+        sizes: Sizes,
         #[serde(default)]
         material: String,
     },
@@ -820,6 +934,40 @@ pub fn joint_at(m: &Model, run: &str, p: P2, z: Option<f64>, reach: f64) -> Opti
 /// The most mullions one component is made of.
 const MOST_BARS: usize = 3000;
 
+/// How the grid over a flat face lies on it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Lay {
+    /// Turned by, degrees.
+    #[serde(default, skip_serializing_if = "nought")]
+    pub angle: f64,
+    /// Slanting both ways, round diamonds as wide and as high as the spacings, rather than along and up.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub diagrid: bool,
+}
+
+fn nought(v: &f64) -> bool {
+    *v == 0.0
+}
+
+impl Lay {
+    pub fn plain(&self) -> bool {
+        self.angle == 0.0 && !self.diagrid
+    }
+
+    /// `x` and `y` turned by it.
+    pub fn turn(&self, x: P3, y: P3) -> (P3, P3) {
+        if self.angle == 0.0 {
+            return (x, y);
+        }
+        let (sin, cos) = self.angle.to_radians().sin_cos();
+        (add(mul(x, cos), mul(y, sin)), add(mul(y, cos), mul(x, -sin)))
+    }
+}
+
+const CURVED: &str =
+    "a turned or a slanting grid lies on flat faces, and this is curved: leave `angle` and `pattern` out, or pick another face";
+
 /// A mullion: its middle line, on the middle of the glass, and the way out of the face.
 struct Bar {
     a: P3,
@@ -857,12 +1005,12 @@ fn mullions(m: &Model, hosts: &[Guid], across: f64, up: f64, width: f64) -> Resu
             faces.push((vec![ring], if n[2] < 0.0 { mul(n, -1.0) } else { n }));
         }
     }
-    bars(&faces, across, up, width, None)
+    bars(&faces, [across, up], width, None, Lay::default())
 }
 
 /// The mullions of `faces`, each the loops round it and the way out of it, as [`mullions`] lays them; `off` mm out of the faces
-/// where they are a surface's, whose curves and twists are then one: the facets' own edges carry none but at the spacing.
-fn bars(faces: &[(Vec<Vec<P3>>, P3)], across: f64, up: f64, width: f64, off: Option<f64>) -> Result<Vec<Bar>, String> {
+/// where they are a surface's, as `lay` says, whose curves and twists are then one: the facets' own edges carry none but at the spacing.
+fn bars(faces: &[(Vec<Vec<P3>>, P3)], [across, up]: [f64; 2], width: f64, off: Option<f64>, lay: Lay) -> Result<Vec<Bar>, String> {
     let key = |p: P3| p.map(|v| (v / 2.0).round() as i64);
     let mut edges: BTreeMap<[[i64; 3]; 2], (P3, P3, Vec<P3>)> = BTreeMap::new();
     let smooth = if off.is_some() { forms::Smooth::of(faces, across) } else { forms::Smooth::default() };
@@ -909,12 +1057,22 @@ fn bars(faces: &[(Vec<Vec<P3>>, P3)], across: f64, up: f64, width: f64, off: Opt
                 (lo.min(v), hi.max(v))
             })
         };
-        // Its points along the two, and where they are.
-        let flat: Vec<Vec<(P2, P3)>> = rings.iter().map(|r| r.iter().map(|q| (P2(dot(*q, x), dot(*q, y)), *q)).collect()).collect();
         // A curved surface's level bars go at the same heights all round it.
         let foot = smooth.foot.get(i).copied().flatten().filter(|_| y[2] > 0.1);
         let foot = foot.map(|z| z.map(|z| (z - ring[0][2]) / y[2] + dot(ring[0], y)));
-        for (upright, step) in [(true, across), (false, up)] {
+        if !lay.plain() && smooth.foot.get(i).copied().flatten().is_some() {
+            return Err(CURVED.into());
+        }
+        // The ways the lines are spaced along, and how far apart.
+        let (tx, ty) = lay.turn(x, y);
+        let ways = match unit([up, -across, 0.0]) {
+            Some(w) if lay.diagrid && across > 0.0 && up > 0.0 => {
+                let step = across * up / across.hypot(up);
+                [(add(mul(tx, w[0]), mul(ty, w[1])), step), (add(mul(tx, w[0]), mul(ty, -w[1])), step)]
+            }
+            _ => [(tx, across), (ty, up)],
+        };
+        for (upright, (way, step)) in [true, false].into_iter().zip(ways) {
             if step <= 0.0 {
                 continue;
             }
@@ -926,10 +1084,11 @@ fn bars(faces: &[(Vec<Vec<P3>>, P3)], across: f64, up: f64, width: f64, off: Opt
                 }
                 continue;
             }
-            let (lo, hi) = span(if upright { x } else { y });
+            let (lo, hi) = span(way);
+            let along = cross(*n, way);
             let step = if foot.is_some() { step / y[2] } else { step };
             let first = match foot {
-                None if upright => (lo + hi) / 2.0 - ((hi - lo) / 2.0 / step).floor() * step,
+                None if upright || lay.diagrid => (lo + hi) / 2.0 - ((hi - lo) / 2.0 / step).floor() * step,
                 Some([foot, _]) => foot + ((lo - foot) / step).ceil() * step,
                 None => lo + step,
             };
@@ -948,11 +1107,11 @@ fn bars(faces: &[(Vec<Vec<P3>>, P3)], across: f64, up: f64, width: f64, off: Opt
                     Some(_) => v.min(hi - 0.01),
                 };
                 // Where the line crosses the outline, in pairs.
-                let mut cuts: Vec<(f64, P3)> = flat
+                let mut cuts: Vec<(f64, P3)> = rings
                     .iter()
                     .flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()])))
-                    .filter_map(|((a, at), (b, bt))| {
-                        let (p, q, s, t) = if upright { (a.0, b.0, a.1, b.1) } else { (a.1, b.1, a.0, b.0) };
+                    .filter_map(|(at, bt)| {
+                        let (p, q, s, t) = (dot(at, way), dot(bt, way), dot(at, along), dot(bt, along));
                         let k = (v - p) / (q - p);
                         ((p > v) != (q > v)).then_some((s + (t - s) * k, add(at, mul(sub(bt, at), k))))
                     })
@@ -979,25 +1138,31 @@ impl Made {
     pub fn cuts(&self, host: &Guid) -> bool {
         match self {
             Made::Sweep { cut: true, hosts, .. } | Made::Form { void: true, hosts, .. } => hosts.contains(host),
-            Made::Embed { host: h, .. } => h == host,
+            Made::Embed { host: h, .. } | Made::Cope { beam: h, .. } => h == host,
             _ => false,
         }
     }
 
     /// Whether it is a void: nothing of its own, only what it takes out of what it cuts.
     pub fn void(&self) -> bool {
-        matches!(self, Made::Sweep { cut: true, .. } | Made::Form { void: true, .. } | Made::Embed { .. })
+        matches!(self, Made::Sweep { cut: true, .. } | Made::Form { void: true, .. } | Made::Embed { .. } | Made::Cope { .. })
     }
 
     /// The elements it is made for, which it goes with.
     pub fn hosts(&self) -> Vec<Guid> {
         match self {
-            Made::Sweep { hosts, .. } | Made::Mullions { hosts, .. } | Made::Form { hosts, .. } | Made::Skin { hosts, .. } => hosts.clone(),
+            Made::Sweep { hosts, .. }
+            | Made::Mullions { hosts, .. }
+            | Made::Form { hosts, .. }
+            | Made::Skin { hosts, .. }
+            | Made::Cladding { hosts, .. } => hosts.clone(),
             Made::Hanger { run, .. } | Made::Cap { run, .. } => vec![*run],
             Made::Embed { host, wall } => vec![*host, *wall],
-            Made::Patch { host, .. } => vec![*host],
+            Made::Cope { beam, by, .. } => vec![*beam, *by],
+            Made::Patch { host, .. } | Made::Mesh { host, .. } => vec![*host],
             Made::Capital { column, .. } => vec![*column],
             Made::Plates { beam, .. } => vec![*beam],
+            Made::Joint { beam, support, .. } => std::iter::once(*beam).chain(*support).collect(),
             Made::Flex { ends, .. } => ends.iter().flatten().map(|j| j.element).collect(),
             Made::Text { .. } => Vec::new(),
         }
@@ -1007,16 +1172,25 @@ impl Made {
     pub fn on_copies(&self, to: &dyn Fn(Guid) -> Option<Guid>) -> Option<Made> {
         let mut out = self.clone();
         match &mut out {
-            Made::Sweep { hosts, .. } | Made::Mullions { hosts, .. } | Made::Form { hosts, .. } | Made::Skin { hosts, .. } => {
+            Made::Sweep { hosts, .. }
+            | Made::Mullions { hosts, .. }
+            | Made::Form { hosts, .. }
+            | Made::Skin { hosts, .. }
+            | Made::Cladding { hosts, .. } => {
                 for h in hosts {
                     *h = to(*h)?;
                 }
             }
             Made::Hanger { run, .. } | Made::Cap { run, .. } => *run = to(*run)?,
             Made::Embed { host, wall } => (*host, *wall) = (to(*host)?, to(*wall)?),
-            Made::Patch { host, .. } => *host = to(*host)?,
+            Made::Cope { beam, by, .. } => (*beam, *by) = (to(*beam)?, to(*by)?),
+            Made::Patch { host, .. } | Made::Mesh { host, .. } => *host = to(*host)?,
             Made::Capital { column, .. } => *column = to(*column)?,
             Made::Plates { beam, .. } => *beam = to(*beam)?,
+            Made::Joint { beam, support, .. } => {
+                *beam = to(*beam)?;
+                *support = support.and_then(to);
+            }
             Made::Flex { ends, .. } => {
                 for e in ends {
                     *e = e.and_then(|j| to(j.element).map(|element| Joint { element, ..j }));
@@ -1055,8 +1229,11 @@ impl Made {
             | Made::Patch { material, .. }
             | Made::Capital { material, .. }
             | Made::Plates { material, .. }
+            | Made::Cladding { material, .. }
+            | Made::Mesh { material, .. }
+            | Made::Joint { material, .. }
             | Made::Text { material, .. } => Some(material),
-            Made::Cap { .. } | Made::Embed { .. } => None,
+            Made::Cap { .. } | Made::Embed { .. } | Made::Cope { .. } => None,
         }
     }
 
@@ -1077,10 +1254,15 @@ impl Made {
             Made::Text { .. } => "Model Text",
             Made::Form { name, .. } | Made::Patch { name, .. } => name,
             Made::Embed { .. } => "Embedded Wall Opening",
+            Made::Cope { .. } => "Cope",
             Made::Skin { .. } => "Curtain System",
             Made::Capital { shape: Head::Drop, .. } => "Drop Panel",
             Made::Capital { .. } => "Column Capital",
             Made::Plates { .. } => "Beam Plates",
+            Made::Cladding { spiders: true, .. } => "Spider Glazing",
+            Made::Cladding { .. } => "Cladding",
+            Made::Mesh { .. } => "Reinforcement Mesh",
+            Made::Joint { .. } => "Steel Connection",
         }
     }
 
@@ -1161,7 +1343,13 @@ impl Made {
                 }
                 Ok(())
             }
-            Made::Skin { hosts, across, up, width, depth, glass, out, .. } => {
+            Made::Cope { beam, by, gap } => {
+                if beam == by {
+                    return Err("a beam isn't coped to itself".into());
+                }
+                size("a cope's `gap`", *gap, 0.0, 500.0)
+            }
+            Made::Skin { hosts, across, up, width, depth, glass, out, lay, .. } => {
                 if hosts.is_empty() || hosts.len() > 1000 {
                     return Err("a curtain system stands on 1 to 1000 elements".into());
                 }
@@ -1169,6 +1357,10 @@ impl Made {
                     if v != 0.0 {
                         size(&format!("a curtain system's `{what}`"), v, 100.0, 100_000.0)?;
                     }
+                }
+                size("a grid's `angle`", lay.angle, -360.0, 360.0)?;
+                if lay.diagrid && (*across == 0.0 || *up == 0.0) {
+                    return Err("a diagrid's diamonds have a width and a height: give `across` and `up`".into());
                 }
                 size("a mullion's `width`", *width, 5.0, 1000.0)?;
                 size("a mullion's `depth`", *depth, 5.0, 2000.0)?;
@@ -1204,6 +1396,55 @@ impl Made {
                 size("a plate's `thickness`", *thickness, 1.0, 500.0)?;
                 size("how far a plate goes `past` the beam", *past, 0.0, 1000.0)
             }
+            Made::Cladding { hosts, across, up, joint, thickness, out, stagger, lay, .. } => {
+                if hosts.is_empty() || hosts.len() > 1000 {
+                    return Err("a cladding stands on 1 to 1000 elements".into());
+                }
+                size("a cladding's `angle`", lay.angle, -360.0, 360.0)?;
+                if lay.diagrid {
+                    return Err("a cladding's panels are turned by `angle`".into());
+                }
+                for (what, v) in [("across", *across), ("up", *up)] {
+                    if v != 0.0 {
+                        size(&format!("a cladding's `{what}`"), v, 100.0, 100_000.0)?;
+                    }
+                }
+                size("a cladding's `joint`", *joint, 0.0, 90.0)?;
+                size("a cladding's `thickness`", *thickness, 0.5, 500.0)?;
+                size("a cladding's `out`", *out, -5000.0, 5000.0)?;
+                if stagger.is_finite() && (0.0..1.0).contains(stagger) {
+                    Ok(())
+                } else {
+                    Err(format!("a cladding's `stagger` is a share of a panel, from 0 up to 1, not {stagger}"))
+                }
+            }
+            Made::Mesh { mesh, .. } => {
+                for i in 0..2 {
+                    size("a mesh's wire", mesh.wires[i], 2.0, 60.0)?;
+                    size("a mesh's `spacing`", mesh.spacing[i], 20.0, 2000.0)?;
+                }
+                size("a mesh's `cover`", mesh.cover, 0.0, 1000.0)?;
+                if mesh.angle.is_finite() && mesh.angle.abs() <= 360.0 {
+                    Ok(())
+                } else {
+                    Err("a mesh's `angle` is -360 to 360 degrees".into())
+                }
+            }
+            Made::Joint { sizes, support, beam, .. } => {
+                if *support == Some(*beam) {
+                    return Err("a beam doesn't meet itself".into());
+                }
+                size("a connection's `thickness`", sizes.thickness, 1.0, 200.0)?;
+                for (what, v) in [("length", sizes.length), ("width", sizes.width), ("height", sizes.height)] {
+                    if v != 0.0 {
+                        size(&format!("a connection's `{what}`"), v, 20.0, 10_000.0)?;
+                    }
+                }
+                if sizes.bolt != 0.0 {
+                    size("a connection's `bolt`", sizes.bolt, 5.0, 100.0)?;
+                }
+                if sizes.rows > 50 { Err("a connection takes at most 50 `rows` of bolts".into()) } else { Ok(()) }
+            }
         }
     }
 
@@ -1212,7 +1453,7 @@ impl Made {
     fn build(&self, m: &Model, c: &Component) -> Result<Built, String> {
         let here = [c.at.0, c.at.1, m.elevation(c.level) + c.offset];
         match self {
-            Made::Sweep { name, hosts, along, edges, profile, height, from_top, out, material, cut } => {
+            Made::Sweep { name, hosts, along, edges, profile, height, from_top, out, material, cut, .. } => {
                 // A groove goes in, from a little outside the face so nothing of the face is left over it.
                 let moved: Vec<P2> = profile
                     .iter()
@@ -1410,7 +1651,23 @@ impl Made {
                 family.forms.iter_mut().for_each(|f| f.void = true);
                 Ok(Built { name: None, family, at: o, angle: 0.0, tilt: None })
             }
-            Made::Skin { hosts, faces, across, up, width, depth, glass, out, material, pane } => {
+            Made::Cope { beam, by, gap } => {
+                let boxes = fixings::cope(m, *beam, *by, *gap)?;
+                let o = boxes.first().and_then(|b| b.first()).map(|t| t[0]).ok_or("it has no shape")?;
+                let mut out: Option<Family> = None;
+                for tris in boxes {
+                    let tris = tris.into_iter().map(|t| t.map(|p| sub(p, o))).collect();
+                    let part = family("generic", None, ("IFCBUILDINGELEMENTPROXY", "NOTDEFINED"), tris, "", &[])?;
+                    match &mut out {
+                        Some(f) => f.forms.extend(part.forms),
+                        None => out = Some(part),
+                    }
+                }
+                let mut family = out.ok_or("it has no shape")?;
+                family.forms.iter_mut().for_each(|f| f.void = true);
+                Ok(Built { name: None, family, at: o, angle: 0.0, tilt: None })
+            }
+            Made::Skin { hosts, faces, across, up, width, depth, glass, out, material, pane, lay } => {
                 let mut found = Vec::new();
                 for h in hosts {
                     let id = m.elements.id(*h).ok_or("what it stands on is gone")?;
@@ -1418,7 +1675,7 @@ impl Made {
                 }
                 let found = forms::unfolded(found);
                 let laid: Vec<(Vec<Vec<P3>>, P3)> = found.iter().map(|f| (f.loops.clone(), f.out)).collect();
-                let bars = bars(&laid, *across, *up, *width, Some(*out))?;
+                let bars = bars(&laid, [*across, *up], *width, Some(*out), *lay)?;
                 let o = bars.first().map(|b| b.a).ok_or("there is no face there for a curtain system")?;
                 let length = bars.iter().map(|b| len(sub(b.b, b.a))).sum::<f64>();
                 let area: f64 = found.iter().flat_map(|f| &f.tris).map(|t| len(cross(sub(t[1], t[0]), sub(t[2], t[0]))) / 2e6).sum();
@@ -1438,7 +1695,8 @@ impl Made {
                 let on: Vec<P2> = if *side == Side::Top { ring.iter().map(|q| place.forward()(*q)).collect() } else { ring.clone() };
                 let tris = forms::patch(m, id, *side, &on, *thickness)?;
                 let area: f64 = geom::area(ring).abs() / 1e6;
-                let ifc = if ground { ("IFCSLAB", "PAVING") } else { ("IFCCOVERING", if *side == Side::Top { "FLOORING" } else { "CLADDING" }) };
+                let ifc =
+                    if ground { ("IFCSLAB", "PAVING") } else { ("IFCCOVERING", if *side == Side::Top { "FLOORING" } else { "CLADDING" }) };
                 let (o, tris): (P3, Vec<Tri>) = if *side == Side::Top {
                     let z = tris.iter().flatten().map(|p| p[2]).fold(f64::INFINITY, f64::min);
                     let own = |p: P3| {
@@ -1473,6 +1731,59 @@ impl Made {
                 let family = family("generic", None, ifc, tris, material, &sizes)?;
                 Ok(Built { name: None, family, at: [k.at.0, k.at.1, hi], angle: k.angle, tilt: None })
             }
+            Made::Cladding { hosts, faces, across, up, joint, thickness, out, stagger, spiders, material, metal, lay } => {
+                let mut found = Vec::new();
+                for h in hosts {
+                    let id = m.elements.id(*h).ok_or("what it stands on is gone")?;
+                    found.extend(forms::faces(m, id, *faces)?);
+                }
+                let found = forms::unfolded(found);
+                let o = found
+                    .first()
+                    .and_then(|f| f.loops.first())
+                    .and_then(|r| r.first())
+                    .copied()
+                    .ok_or("there is no face there for a cladding")?;
+                let clad =
+                    fixings::Clad { across: *across, up: *up, joint: *joint, thick: *thickness, off: *out, stagger: *stagger, lay: *lay };
+                let clothed = fixings::cladding(&found, &clad, *spiders, o)?;
+                let ifc = if *spiders { ("IFCCURTAINWALL", "NOTDEFINED") } else { ("IFCCOVERING", "CLADDING") };
+                let mut made = family("generic", None, ifc, clothed.panels, material, &[("Panels", clothed.count as f64)])?;
+                if !clothed.spiders.is_empty() {
+                    made.forms.extend(family("generic", None, ifc, clothed.spiders, metal, &[])?.forms);
+                }
+                made.parameters.extend(numbers(&[("Area m2", clothed.area)]));
+                Ok(Built { name: None, family: made, at: o, angle: 0.0, tilt: None })
+            }
+            Made::Mesh { host, side, bottom, mesh, material } => {
+                let id = m.elements.id(*host).ok_or("what it reinforces is gone")?;
+                let wires = fixings::mesh(&fixings::mesh_faces(m, id, *side, *bottom)?, mesh)?;
+                let o = wires.first().map(|w| w.0).ok_or("there is no room there for a mesh")?;
+                let tris = wires.iter().flat_map(|(a, b, d)| tube(&[sub(*a, o), sub(*b, o)], &[d / 2.0, d / 2.0], 6)).collect();
+                let length: f64 = wires.iter().map(|(a, b, _)| len(sub(*b, *a))).sum();
+                let weight: f64 = wires.iter().map(|(a, b, d)| crate::rebar::weight_kg(*d, len(sub(*b, *a)))).sum();
+                let mut made = family("generic", None, ("IFCREINFORCINGMESH", "NOTDEFINED"), tris, material, &[("Length", length)])?;
+                made.parameters.extend(numbers(&[("Weight kg", weight)]));
+                Ok(Built { name: None, family: made, at: o, angle: 0.0, tilt: None })
+            }
+            Made::Joint { beam, end, support, joining, sizes, material } => {
+                let e = m.elements.get(*beam).ok_or("the beam it is on is gone")?;
+                let g = m.run_geom(e).ok_or("the beam it is on is gone")?;
+                let (p, q) = if *end { (g.b, g.a) } else { (g.a, g.b) };
+                let x = unit(sub(q, p)).ok_or("the beam it is on has no length")?;
+                let by = support.and_then(|s| m.elements.id(s)).and_then(|s| fixings::past(m, s, p, x, 1000.0)).unwrap_or(0.0);
+                if g.length() < by + sizes.thickness + 10.0 {
+                    return Err("the beam is too short for its connection".into());
+                }
+                let h = if g.round { g.width } else { g.depth };
+                let tris = fixings::joint(*joining, sizes, m.run_type(e), g.width, h);
+                let family = family("generic", None, ("IFCPLATE", "NOTDEFINED"), tris, material, &[("Thickness", sizes.thickness)])?;
+                let z = unit(cross(x, g.across())).unwrap_or([0.0, 0.0, 1.0]);
+                let z = if z[2] < 0.0 { mul(z, -1.0) } else { z };
+                let level = x[2].abs() < 1e-9 && (z[2] - 1.0).abs() < 1e-9;
+                let (angle, tilt) = if level { (x[1].atan2(x[0]).to_degrees(), None) } else { (0.0, Some([x, z])) };
+                Ok(Built { name: None, family, at: add(p, mul(x, by)), angle, tilt })
+            }
             Made::Plates { beam, ends, spacing, thickness, past, material } => {
                 let g = m.elements.get(*beam).and_then(|e| m.run_geom(e)).ok_or("the beam it is on is gone")?;
                 let (l, x) = (g.length(), unit(sub(g.b, g.a)).ok_or("the beam it is on has no length")?);
@@ -1503,7 +1814,8 @@ impl Made {
 
 /// Parameters that hold numbers, not lengths, for a schedule to list.
 fn numbers(of: &[(&str, f64)]) -> Vec<crate::family::Parameter> {
-    let v: Vec<Value> = of.iter().map(|(n, v)| json!({"name": n, "value": (v * 1000.0).round() / 1000.0 + 0.0, "kind": "number"})).collect();
+    let v: Vec<Value> =
+        of.iter().map(|(n, v)| json!({"name": n, "value": (v * 1000.0).round() / 1000.0 + 0.0, "kind": "number"})).collect();
     serde_json::from_value(json!(v)).unwrap_or_default()
 }
 
@@ -1808,9 +2120,109 @@ fn follow_opened(s: &mut Session, before: &Arc<Model>) {
     }
 }
 
+/// The sweeps of the wall types run along the walls of each on every level: made, taken off and given their walls as the command left
+/// them. One the user changed or deleted is changed or deleted in its type.
+fn sync_types(s: &mut Session, before: &Arc<Model>) -> Result<(), String> {
+    let has = |m: &Model| m.types.wall.values().any(|t| !t.sweeps.is_empty());
+    if !has(&s.model) && !has(before) {
+        return Ok(());
+    }
+    type Key = (String, usize, Guid);
+    // Each type's walls on each level, the first thousand of them.
+    let walls_of = |m: &Model| {
+        let mut by: BTreeMap<(String, Guid), Vec<Guid>> = BTreeMap::new();
+        for (id, e) in &m.elements {
+            let Element::Wall(w) = e else { continue };
+            if m.types.wall.get(&w.type_name).is_some_and(|t| !t.sweeps.is_empty() && t.curtain.is_none()) {
+                by.entry((w.type_name.clone(), w.level)).or_default().push(m.guid(*id));
+            }
+        }
+        by.values_mut().for_each(|v| v.truncate(1000));
+        by
+    };
+    let placed = |m: &Model| -> Vec<(Key, Id, Made)> {
+        let of = |(id, e): (&Id, &Element)| match e {
+            Element::Component(c) => match c.made.as_deref() {
+                Some(made @ Made::Sweep { of: Some((t, i)), .. }) => Some(((t.clone(), *i, c.level), *id, made.clone())),
+                _ => None,
+            },
+            _ => None,
+        };
+        m.elements.iter().filter_map(of).collect()
+    };
+    let (was, mut now) = (placed(before), placed(&s.model));
+    // What the user did to one of them is done to its type, if the command left the type alone.
+    let mut dropped: BTreeSet<(String, usize)> = BTreeSet::new();
+    let mut changed: BTreeMap<(String, usize), TypeSweep> = BTreeMap::new();
+    for ((t, i, _), id, old) in &was {
+        let same = s.model.types.wall.get(t).zip(before.types.wall.get(t)).is_some_and(|(a, b)| a.sweeps == b.sweeps);
+        if !same {
+            continue;
+        }
+        match now.iter().find(|(_, n, _)| n == id) {
+            Some((_, _, new)) => {
+                if let (Some(a), Some(b)) = (TypeSweep::from(old), TypeSweep::from(new))
+                    && a != b
+                {
+                    changed.insert((t.clone(), *i), b);
+                }
+            }
+            None => {
+                let stands = |g: &Guid| matches!(s.model.elements.get(*g), Some(Element::Wall(w)) if w.type_name == *t);
+                if old.hosts().iter().any(stands) {
+                    dropped.insert((t.clone(), *i));
+                }
+            }
+        }
+    }
+    if !dropped.is_empty() || !changed.is_empty() {
+        let types = &mut s.model_mut().types.wall;
+        for ((t, i), new) in changed {
+            if let Some(slot) = types.get_mut(&t).and_then(|t| t.sweeps.get_mut(i)) {
+                *slot = new;
+            }
+        }
+        for (t, i) in dropped.iter().rev() {
+            if let Some(t) = types.get_mut(t).filter(|t| *i < t.sweeps.len()) {
+                t.sweeps.remove(*i);
+            }
+        }
+        now = placed(&s.model);
+    }
+    let mut want: BTreeMap<Key, Made> = BTreeMap::new();
+    for ((t, level), hosts) in walls_of(&s.model) {
+        let sweeps = s.model.types.wall.get(&t).map(|t| t.sweeps.as_slice()).unwrap_or_default();
+        for (i, sweep) in sweeps.iter().enumerate() {
+            want.insert((t.clone(), i, level), sweep.along(hosts.clone(), &t, i));
+        }
+    }
+    let mut spare = Vec::new();
+    for (key, id, made) in now {
+        match want.remove(&key) {
+            Some(w) if w == made => {}
+            Some(w) => {
+                if let Some(Element::Component(c)) = s.model_mut().elements.get_mut(id) {
+                    c.made = Some(Box::new(w));
+                }
+            }
+            None => spare.push(id),
+        }
+    }
+    if !spare.is_empty() {
+        crate::commands::delete_ids(s, &spare)?;
+    }
+    for ((_, _, level), made) in want {
+        // One the walls leave no room for, doors all along say, is made once they do.
+        made.check()?;
+        let _ = put(s, made, level, [0.0; 3], 0.0);
+    }
+    Ok(())
+}
+
 /// After a command: what it changed takes what is made for it along. One whose host is gone, or that is left no shape, goes, and
 /// so does a family of a made component nothing is of any more.
 pub(crate) fn keep(s: &mut Session, before: &Arc<Model>) -> Result<(), String> {
+    sync_types(s, before)?;
     let made = |e: &Element| matches!(e, Element::Component(c) if c.made.is_some());
     if !s.model.elements.values().any(made) && !before.elements.values().any(made) {
         return Ok(());
@@ -1838,7 +2250,7 @@ pub(crate) fn keep(s: &mut Session, before: &Arc<Model>) -> Result<(), String> {
             Made::Sweep { along: Along::Exterior | Along::Interior, .. } => walls,
             Made::Hanger { .. } => slabs,
             // What lies on a face changes with what cuts the face, and a capital with the slab its column goes up to.
-            Made::Patch { .. } | Made::Skin { .. } => walls,
+            Made::Patch { .. } | Made::Skin { .. } | Made::Cladding { .. } | Made::Mesh { .. } => walls,
             Made::Capital { .. } => slabs,
             _ => false,
         };
@@ -1864,13 +2276,15 @@ pub(crate) fn keep(s: &mut Session, before: &Arc<Model>) -> Result<(), String> {
         let missing = hosts.iter().filter(|g| s.model.elements.get(**g).is_none()).count();
         match c.made.as_deref_mut() {
             // Along what is left of its walls, or free at the end it lost.
-            Some(Made::Sweep { hosts, .. } | Made::Mullions { hosts, .. } | Made::Skin { hosts, .. })
+            Some(Made::Sweep { hosts, .. } | Made::Mullions { hosts, .. } | Made::Skin { hosts, .. } | Made::Cladding { hosts, .. })
                 if missing > 0 && missing < hosts.len() =>
             {
                 hosts.retain(|g| s.model.elements.get(*g).is_some())
             }
             // A form is what it was drawn, whatever it cut is gone.
             Some(Made::Form { hosts, .. }) => hosts.retain(|g| s.model.elements.get(*g).is_some()),
+            // A beam whose support went keeps its connection, at its own end.
+            Some(Made::Joint { beam, support, .. }) if missing > 0 && s.model.elements.get(*beam).is_some() => *support = None,
             Some(Made::Flex { ends, .. }) => ends.iter_mut().for_each(|e| *e = e.filter(|j| s.model.elements.get(j.element).is_some())),
             _ if missing > 0 => {
                 gone.push(id);

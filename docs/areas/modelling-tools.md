@@ -3,7 +3,8 @@
 What places many elements from a few, or what goes with others: Revit's Array, Parallel Pipes, Cap Open Ends, Connect Into,
 Insulation, Flex Duct, Wall Sweep, Slab Edge, Fascia, Gutter, Beam System, Brace, Truss, Join Geometry, Split with Gap,
 Stacked Wall and Model Text, columns and beams on grids, and hangers, openings for runs and layouts in a room, which Revit
-leaves to add-ins. The commands are in
+leaves to add-ins. In-place forms, curtain systems, cladding, splitting, steel connections and the 3D view's points are in
+[shaping](shaping.md). The commands are in
 `crates/core/src/commands/modelling.rs`, their tests in `modelling_tests.rs`, their buttons and windows in one table,
 `crates/ui-egui/src/modelling.rs`. The list they were built from is [revit-modelling-plan.md](../revit-modelling-plan.md).
 

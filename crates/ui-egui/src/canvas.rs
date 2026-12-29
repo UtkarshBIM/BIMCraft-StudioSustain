@@ -2620,7 +2620,9 @@ impl BimApp {
         let mods = click_modifiers(ui);
         let shape = self.shape();
         let origins = self.link_origins();
-        let picks_lines = shape == draw::Shape::PickLines && (matches!(self.tool, Tool::Wall(_) | Tool::DetailLine(_) | Tool::SketchLine(_)) || self.target() == Some(draw::Target::Path));
+        let picks_lines = shape == draw::Shape::PickLines
+            && (matches!(self.tool, Tool::Wall(_) | Tool::DetailLine(_) | Tool::SketchLine(_))
+                || self.target() == Some(draw::Target::Path));
         let pipeline = self.card.canvas();
         // The window drawn on the processor moves the last drawing too, while a worker makes the next: making one each frame cost
         // a pan most of its frame.
@@ -2963,10 +2965,9 @@ impl BimApp {
                 Tool::DetailLine(_) | Tool::Wall(_) | Tool::SketchLine(_) | Tool::Make(..) | Tool::Mass(_) | Tool::Railing(_)
                     if shape == draw::Shape::PickLines =>
                 {
-                    d
-                    .pick_all(q, PICK)
-                    .into_iter()
-                    .find(|id| draw::element_curve(&model, *id).is_some() || matches!(model.elements.get(id), Some(Element::CadImport(_))))
+                    d.pick_all(q, PICK).into_iter().find(|id| {
+                        draw::element_curve(&model, *id).is_some() || matches!(model.elements.get(id), Some(Element::CadImport(_)))
+                    })
                 }
                 Tool::Wall(_) if shape == draw::Shape::Fillet => {
                     d.pick_all(q, PICK).into_iter().find(|id| model.wall(*id).is_some_and(|w| w.arc == 0.0))

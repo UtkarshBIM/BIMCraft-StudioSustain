@@ -20,7 +20,7 @@ its stem's cross, not its solid. The names are empty: a species is a type of the
 | Command | What it makes |
 | --- | --- |
 | `survey_terrain` | a toposolid through a survey's points, from a text file (metres) or `points` (mm); its boundary is the hull round them |
-| `path` | a floor along a line, mitred, closed or not; with `kerb_width`, a kerb that follows it (a slab edge) |
+| `path` | a floor along a line, mitred, closed or not; with `kerb_width`, a kerb that follows it (a slab edge); on the `ground`, regions of the toposolid that lie on it however it slopes |
 | `place_along` | components evenly along a line, turned with it; `ground` stands them on the terrain |
 | `drop_to_ground` | components stood on the toposolid under each; run again after the ground changes |
 | `sunshade` | upright fins (components of `Vertical Fin`) or level louvres (wall sweeps) on walls' exterior faces |
@@ -35,5 +35,5 @@ round a mesh goes over an L's corner.
 
 ## Not there yet
 
-Paths draped over sloping ground, cut and fill between two grounds, irrigation and water, curtain systems on any face, and a library of
-species.
+Irrigation and water, and a library of species. Curtain systems, cladding, spider glazing, mullion types, regions of the ground and cut and
+fill, which are on the tabs too, are in [shaping](shaping.md).

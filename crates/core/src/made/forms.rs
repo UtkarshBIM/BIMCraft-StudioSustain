@@ -76,6 +76,8 @@ pub enum Faces {
     Top,
     /// All but those that look down.
     All,
+    /// A wall's exterior face alone; anything else's sides.
+    Exterior,
 }
 
 /// Whether ring `r` is one a solid is made of: `least` points or more, near its origin, that go round an area.
@@ -141,9 +143,7 @@ impl Solid {
             }
             Solid::Sweep { path, ring, .. } => {
                 ring_check("a sweep's `ring`", ring)?;
-                if !(2..=MAX_PROFILE * 5).contains(&path.len())
-                    || path.iter().flatten().any(|v| !v.is_finite() || v.abs() > MAX_COORD)
-                {
+                if !(2..=MAX_PROFILE * 5).contains(&path.len()) || path.iter().flatten().any(|v| !v.is_finite() || v.abs() > MAX_COORD) {
                     return Err(format!("a sweep's `path` is 2 to {} points", MAX_PROFILE * 5));
                 }
                 let ways: Vec<P3> = path.windows(2).filter_map(|w| unit(sub(w[1], w[0]))).collect();
@@ -253,7 +253,8 @@ impl Solid {
             Solid::Revolve { ring, angle } => {
                 let (lo, hi) = ring.iter().fold((f64::INFINITY, 0.0_f64), |(a, b), q| (a.min(q.0), b.max(q.0)));
                 let n = ((angle / STEP).ceil() as usize).max(3);
-                let arc = |r: f64| (0..=n).map(move |i| (angle * i as f64 / n as f64).to_radians()).map(move |a| P2(r * a.cos(), r * a.sin()));
+                let arc =
+                    |r: f64| (0..=n).map(move |i| (angle * i as f64 / n as f64).to_radians()).map(move |a| P2(r * a.cos(), r * a.sin()));
                 if *angle > 359.99 {
                     let mut out = vec![arc(hi).collect()];
                     if lo > 1.0 {
@@ -343,8 +344,7 @@ fn along(path: &[P3], closed: bool, ring: &[P2]) -> Result<Rings, String> {
     }
     let n = pts.len();
     let closed = closed && n > 2;
-    let ways: Vec<P3> =
-        (0..if closed { n } else { n.saturating_sub(1) }).filter_map(|i| unit(sub(pts[(i + 1) % n], pts[i]))).collect();
+    let ways: Vec<P3> = (0..if closed { n } else { n.saturating_sub(1) }).filter_map(|i| unit(sub(pts[(i + 1) % n], pts[i]))).collect();
     let first = ways.first().copied().ok_or("the path has no length")?;
     let right = unit(cross(first, [0.0, 0.0, 1.0])).unwrap_or([1.0, 0.0, 0.0]);
     let mut frames = vec![(right, cross(right, first))];
@@ -356,7 +356,7 @@ fn along(path: &[P3], closed: bool, ring: &[P2]) -> Result<Rings, String> {
         frames.push((turn(u), turn(v)));
     }
     let mut rings = Vec::with_capacity(n);
-    for i in 0..n {
+    for (i, at) in pts.iter().enumerate() {
         let after = ways.get(i).copied();
         let before = if i > 0 { ways.get(i - 1).copied() } else { closed.then(|| ways.last().copied()).flatten() };
         let way = before.or(after).unwrap_or(first);
@@ -369,7 +369,7 @@ fn along(path: &[P3], closed: bool, ring: &[P2]) -> Result<Rings, String> {
                 .map(|q| {
                     let off = add(mul(u, q.0), mul(v, q.1));
                     let t = -dot(off, square) / dot(way, square).max(0.1);
-                    add(pts[i], add(off, mul(way, t)))
+                    add(*at, add(off, mul(way, t)))
                 })
                 .collect(),
         );
@@ -378,7 +378,7 @@ fn along(path: &[P3], closed: bool, ring: &[P2]) -> Result<Rings, String> {
 }
 
 /// Element `id`'s triangles, or why it has none to lay anything on.
-fn triangles(m: &Model, id: Id) -> Result<Vec<Tri>, String> {
+pub(super) fn triangles(m: &Model, id: Id) -> Result<Vec<Tri>, String> {
     let tris: Vec<Tri> = view3d::element_triangles(m, id).into_iter().map(|(t, _)| t).collect();
     if tris.is_empty() {
         return Err(format!("{id} has no faces in 3D"));
@@ -403,17 +403,23 @@ pub struct Face {
 
 /// The flat faces of element `id` that `which` takes.
 pub fn faces(m: &Model, id: Id, which: Faces) -> Result<Vec<Face>, String> {
+    let wall = which == Faces::Exterior && m.wall(id).is_some();
+    flat_faces(m, id, |t, n| match which {
+        Faces::Exterior if wall => super::fixings::on_wall(m, id, t, n, true),
+        Faces::Sides | Faces::Exterior => n[2].abs() < 0.7072,
+        Faces::Top => n[2] >= 0.707,
+        Faces::All => n[2] > -0.707,
+    })
+}
+
+/// The flat faces of element `id` of the triangles `takes` takes, by each and the way it looks.
+pub fn flat_faces(m: &Model, id: Id, takes: impl Fn(&Tri, P3) -> bool) -> Result<Vec<Face>, String> {
     let mut groups: Vec<(P3, f64, Vec<Tri>)> = Vec::new();
     // By a coarse cell of its normal, so each is measured against few others.
     let mut cells: HashMap<[i64; 3], Vec<usize>> = HashMap::new();
     for t in triangles(m, id)? {
         let Some(n) = normal(&t) else { continue };
-        let takes = match which {
-            Faces::Sides => n[2].abs() < 0.7072,
-            Faces::Top => n[2] >= 0.7071,
-            Faces::All => n[2] > -0.7071,
-        };
-        if !takes {
+        if !takes(&t, n) {
             continue;
         }
         let d = dot(n, t[0]);
@@ -435,7 +441,7 @@ pub fn faces(m: &Model, id: Id, which: Faces) -> Result<Vec<Face>, String> {
     Ok(groups.into_iter().map(|(out, _, tris)| Face { loops: border(&tris), out, tris }).filter(|f| !f.loops.is_empty()).collect())
 }
 
-fn key(p: P3) -> [i64; 3] {
+pub(super) fn key(p: P3) -> [i64; 3] {
     p.map(|v| (v * 10.0).round() as i64)
 }
 
@@ -477,10 +483,10 @@ fn border(tris: &[Tri]) -> Vec<Vec<P3>> {
     out
 }
 
-type EdgeKey = [[i64; 3]; 2];
+pub(super) type EdgeKey = [[i64; 3]; 2];
 
 /// The edge from `a` to `b`, either way along it, as [`super::bars`] tells edges apart.
-fn edge_key(a: P3, b: P3) -> EdgeKey {
+pub(super) fn edge_key(a: P3, b: P3) -> EdgeKey {
     let of = |p: P3| p.map(|v| (v / 2.0).round() as i64);
     let (a, b) = (of(a), of(b));
     if a <= b { [a, b] } else { [b, a] }

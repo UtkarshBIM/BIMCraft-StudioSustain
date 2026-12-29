@@ -426,6 +426,10 @@ fn arms(m: &Model, id: Id, at_end: bool, g: &Geom, index: Option<&walls::Index>)
             continue;
         }
         let (oa, ob) = (P2(og.a[0], og.a[1]), P2(og.b[0], og.b[1]));
+        // A beam coped round another runs on into it, and the cope clears its flanges and web: no joint trims either.
+        if category == "beam" && (oa.dist(node) <= TOL || ob.dist(node) <= TOL || lying_on(&og, node).is_some()) && coped(m, id, other) {
+            continue;
+        }
         if oa.dist(node) <= TOL {
             arms.push(run_arm(&og, false, false));
         } else if ob.dist(node) <= TOL {
@@ -502,6 +506,15 @@ fn arms(m: &Model, id: Id, at_end: bool, g: &Geom, index: Option<&walls::Index>)
     }
     arms.sort_by(|a, b| a.way.1.atan2(a.way.0).total_cmp(&b.way.1.atan2(b.way.0)));
     (arms, through)
+}
+
+/// Whether one of beams `a` and `b` is coped round the other ([`crate::made::Made::Cope`]).
+fn coped(m: &Model, a: Id, b: Id) -> bool {
+    let (Some(a), Some(b)) = (m.elements.guid(a), m.elements.guid(b)) else { return false };
+    m.lookup().referrers(&a).any(|id| {
+        matches!(m.elements.get(id), Some(Element::Component(c))
+            if matches!(c.made.as_deref(), Some(crate::made::Made::Cope { beam, by, .. }) if [*beam, *by] == [a, b] || [*beam, *by] == [b, a]))
+    })
 }
 
 /// Run `id`'s cap at its start (or with `at_end`, at its end): the corners closing it from its face on the

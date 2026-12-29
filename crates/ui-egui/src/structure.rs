@@ -148,7 +148,21 @@ impl BimApp {
             );
         });
         ribbon::yielding(ui, msg!("Members & Joints"), |ui| {
-            self.modelling_buttons(ui, &["slanted_column", "column_head", "beam_plates", "beam_opening", "divide", "merge", "split_at_levels"]);
+            self.modelling_buttons(
+                ui,
+                &[
+                    "slanted_column",
+                    "column_head",
+                    "beam_plates",
+                    "steel_connection",
+                    "cope",
+                    "reinforcement_mesh",
+                    "beam_opening",
+                    "divide",
+                    "merge",
+                    "split_at_levels",
+                ],
+            );
         });
         panel(ui, msg!("Reinforcement"), |ui| {
             let tip = msg!("Reinforce (RF): bars by rules for the selected beam, column, footing or floor");

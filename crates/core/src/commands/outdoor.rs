@@ -44,10 +44,21 @@ pub(super) fn path_of(c: &str, p: &Value) -> Result<(Vec<P2>, bool), String> {
 
 pub(super) fn path(s: &mut Session, p: &Value) -> R {
     let c = "path";
-    only(c, p, &["points", "width", "type", "level", "offset", "kerb_width", "kerb_height", "kerb_material"])?;
+    only(
+        c,
+        p,
+        &["points", "width", "type", "level", "offset", "kerb_width", "kerb_height", "kerb_material", "ground", "thickness", "material"],
+    )?;
     let (pts, closed) = path_of(c, p)?;
     let width = within(c, p, "width", 1500.0, 100.0, 50_000.0)?;
     let (kerb, up) = (within(c, p, "kerb_width", 0.0, 0.0, 1000.0)?, within(c, p, "kerb_height", 100.0, 0.0, 1000.0)?);
+    let ground = flag(c, p, "ground")?;
+    if !ground && (!absent(p.get("thickness")) || !absent(p.get("material"))) {
+        return Err(bad(c, "`thickness` and `material` are those of a path over the `ground`: another's are its floor `type`'s"));
+    }
+    if ground {
+        return over_ground(s, c, p, &pts, closed, [width, kerb, up]);
+    }
     let (right, left) = (beside(&pts, closed, width / 2.0), beside(&pts, closed, -width / 2.0));
     let mut q = json!({});
     if closed {
@@ -78,6 +89,37 @@ pub(super) fn path(s: &mut Session, p: &Value) -> R {
         made["kerb"] = json!(ids_in(&modelling::slab_edge(s, &k)?));
     }
     Ok(made)
+}
+
+/// A path that lies on the ground and follows it, and its kerbs: a region of the toposolid for each.
+fn over_ground(s: &mut Session, c: &str, p: &Value, pts: &[P2], closed: bool, [width, kerb, up]: [f64; 3]) -> R {
+    if closed {
+        return Err(bad(c, "a path over the ground doesn't close: draw it in two"));
+    }
+    if ["type", "level", "offset"].iter().any(|k| !absent(p.get(*k))) {
+        return Err(bad(c, "a path over the ground lies on it: it has `thickness` and `material`, not a type, a level or an offset"));
+    }
+    let t = within(c, p, "thickness", 80.0, 0.5, 5000.0)?;
+    let m = &s.model;
+    let (material, edging) =
+        (modelling::made_material(c, m, p)?, modelling::made_material(c, m, &json!({"material": p.get("kerb_material")}))?);
+    let first = pts.first().copied().unwrap_or_default();
+    let solids = crate::view3d::solids(m);
+    let id = solids
+        .iter()
+        .find(|x| matches!(m.elements.get(x.owner()), Some(Element::Toposolid(_))) && x.over(first))
+        .map(|x| x.owner())
+        .ok_or_else(|| bad(c, "there is no toposolid under its first point"))?;
+    let (path, edge) = (m.language.word("Path").to_string(), m.language.word("Kerb").to_string());
+    let strip = |a: f64, b: f64| -> Vec<P2> { beside(pts, false, a).into_iter().chain(beside(pts, false, b).into_iter().rev()).collect() };
+    let half = width / 2.0;
+    let mut made = vec![super::shaping::on_top(s, c, id, &strip(half, -half), path, t, material)?];
+    if kerb > 0.0 {
+        for ring in [strip(half + kerb, half), strip(-half, -half - kerb)] {
+            made.push(super::shaping::on_top(s, c, id, &ring, edge.clone(), hundredth(t + up).max(0.5), edging.clone())?);
+        }
+    }
+    Ok(json!({"ids": made}))
 }
 
 /// Components `ids` stood on the toposolid under each, `offset` mm over it: those moved, and those with none under them.

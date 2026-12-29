@@ -203,7 +203,8 @@ fn divide_floor(s: &mut Session, p: &Value, id: Id, f: &Floor) -> Result<Vec<Id>
         for x in at {
             for id in pieces.clone() {
                 let Some(Element::Floor(f)) = s.model.elements.get(id) else { continue };
-                let (lo, hi) = f.boundary.iter().map(|q| q.dot(u)).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
+                let (lo, hi) =
+                    f.boundary.iter().map(|q| q.dot(u)).fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(v), b.max(v)));
                 if x <= lo + 1.0 || x >= hi - 1.0 {
                     continue;
                 }
@@ -339,7 +340,8 @@ fn merge_walls(s: &mut Session, ids: &[Id]) -> R {
 
 /// What is made for elements now merged into another is made for that.
 fn rehost_made(m: &mut Model, to: &[(Guid, Guid)]) {
-    let ids: Vec<Id> = m.elements.iter().filter(|(_, e)| matches!(e, Element::Component(k) if k.made.is_some())).map(|(id, _)| *id).collect();
+    let ids: Vec<Id> =
+        m.elements.iter().filter(|(_, e)| matches!(e, Element::Component(k) if k.made.is_some())).map(|(id, _)| *id).collect();
     for id in ids {
         let Some(Element::Component(k)) = m.elements.get_mut(id) else { continue };
         let Some(made) = k.made.as_deref_mut() else { continue };
@@ -350,6 +352,7 @@ fn rehost_made(m: &mut Model, to: &[(Guid, Guid)]) {
         if let crate::made::Made::Sweep { hosts, .. }
         | crate::made::Made::Form { hosts, .. }
         | crate::made::Made::Skin { hosts, .. }
+        | crate::made::Made::Cladding { hosts, .. }
         | crate::made::Made::Mullions { hosts, .. } = made
         {
             let mut seen = BTreeSet::new();
@@ -402,8 +405,7 @@ fn merge_runs(s: &mut Session, ids: &[Id]) -> R {
         .filter(|(_, e)| {
             let Element::Component(k) = e else { return false };
             let ports: Vec<P2> = m.component_connectors(k).into_iter().filter_map(|(_, at, _)| at).map(|p| P2(p[0], p[1])).collect();
-            ports.len() == 2
-                && ports.iter().all(|q| (*q - a).dot(u.perp()).abs() < 2.0 && spots.iter().any(|x| x.dist(*q) < 2.0))
+            ports.len() == 2 && ports.iter().all(|q| (*q - a).dot(u.perp()).abs() < 2.0 && spots.iter().any(|x| x.dist(*q) < 2.0))
         })
         .map(|(id, _)| *id)
         .collect();
@@ -556,7 +558,10 @@ pub(super) fn distribute(s: &mut Session, p: &Value) -> R {
             continue;
         }
         let by = axis.map(|a| hundredth(a * d));
-        move_elements(s, &if by[2] == 0.0 { json!({"ids": [at[i].0], "by": [by[0], by[1]]}) } else { json!({"ids": [at[i].0], "by": by}) })?;
+        move_elements(
+            s,
+            &if by[2] == 0.0 { json!({"ids": [at[i].0], "by": [by[0], by[1]]}) } else { json!({"ids": [at[i].0], "by": by}) },
+        )?;
         moved.push(at[i].0);
     }
     Ok(json!({"ids": moved, "spacing": hundredth(if gaps { clear } else { step })}))
@@ -604,11 +609,7 @@ pub(super) fn array_path(s: &mut Session, p: &Value) -> R {
         if here && angle.abs() < 0.001 {
             continue;
         }
-        let new = if here {
-            Vec::new()
-        } else {
-            ids_in(&copy(s, &json!({"ids": ids, "by": [hundredth(by.0), hundredth(by.1)]}))?)
-        };
+        let new = if here { Vec::new() } else { ids_in(&copy(s, &json!({"ids": ids, "by": [hundredth(by.0), hundredth(by.1)]}))?) };
         let new = if angle.abs() < 0.001 {
             new
         } else if here {
@@ -674,14 +675,16 @@ pub(super) fn create_parts(s: &mut Session, p: &Value) -> R {
             if l.thickness <= 0.0 {
                 continue;
             }
-            let name = format!("{} {} {}", m.language.word("Part"), if l.material.is_empty() { "-" } else { &l.material }, hundredth(l.thickness));
+            let name =
+                format!("{} {} {}", m.language.word("Part"), if l.material.is_empty() { "-" } else { &l.material }, hundredth(l.thickness));
             layers.push((i, name, mid, l.clone()));
         }
         for (i, name, mid, l) in layers {
             if !s.model.types.wall.contains_key(&name) {
                 let mut one = l.clone();
                 (one.id, one.guid, one.variable, one.framed) = (Default::default(), Default::default(), false, false);
-                let of = crate::model::WallType { thickness: l.thickness, layers: vec![one], curtain: None, framing: None };
+                let of =
+                    crate::model::WallType { thickness: l.thickness, layers: vec![one], curtain: None, framing: None, sweeps: Vec::new() };
                 s.model_mut().types.wall.insert(name.clone(), of);
             }
             let mut part = w.clone();
@@ -700,7 +703,8 @@ pub(super) fn create_parts(s: &mut Session, p: &Value) -> R {
                 let foot = w.start + (w.end - w.start).unit() * *x + left * mid;
                 let u = (w.end - w.start).unit() * (*width / 2.0);
                 let n = left * (l.thickness / 2.0 + 5.0);
-                let ring = [foot - u - n, foot + u - n, foot + u + n, foot - u + n].map(|q| P2(hundredth(q.0 - foot.0), hundredth(q.1 - foot.1)));
+                let ring =
+                    [foot - u - n, foot + u - n, foot + u + n, foot - u + n].map(|q| P2(hundredth(q.0 - foot.0), hundredth(q.1 - foot.1)));
                 let solid = crate::made::Solid::Extrusion { ring: ring.to_vec(), holes: Vec::new(), height: *height };
                 let of = crate::made::Made::Form {
                     name: s.model.language.word("Opening").to_string(),
@@ -792,7 +796,10 @@ pub(super) fn grid_system(s: &mut Session, p: &Value) -> R {
     only(c, p, &["at", "across", "up", "angle", "past", "columns", "column_type", "level", "numbers_up"])?;
     let (xs, ys) = (spacings(c, p, "across")?, spacings(c, p, "up")?);
     if xs.is_empty() && ys.is_empty() {
-        return Err(bad(c, "give `across`, the distances between the grids that run up the page, `up`, those between the ones across it, or both"));
+        return Err(bad(
+            c,
+            "give `across`, the distances between the grids that run up the page, `up`, those between the ones across it, or both",
+        ));
     }
     let o = point_opt(c, p, "at")?.unwrap_or_default();
     let past = within(c, p, "past", 2000.0, 0.0, 100_000.0)?;
@@ -810,7 +817,8 @@ pub(super) fn grid_system(s: &mut Session, p: &Value) -> R {
     let (w, h) = (gx.last().copied().unwrap_or(10_000.0), gy.last().copied().unwrap_or(10_000.0));
     // Numbers across the page and letters up it, or the other way about, going on from those there are.
     let swap = flag(c, p, "numbers_up")?;
-    let taken: BTreeSet<String> = s.model.elements.values().filter_map(|e| if let Element::Grid(g) = e { Some(g.name.clone()) } else { None }).collect();
+    let taken: BTreeSet<String> =
+        s.model.elements.values().filter_map(|e| if let Element::Grid(g) = e { Some(g.name.clone()) } else { None }).collect();
     let mut numbers = (1..).map(|n: usize| n.to_string()).filter(|n| !taken.contains(n)).collect_first();
     let mut letters = (0..).map(letter).filter(|n| !taken.contains(n)).collect_first();
     let mut made = Vec::new();
@@ -872,7 +880,8 @@ pub(super) fn level_system(s: &mut Session, p: &Value) -> R {
         return Err(bad(c, "`heights` is each storey's height in mm, from the lowest up: \"3600, 5*3000\""));
     }
     let top = s.model.levels().into_iter().map(|(_, l)| l.elevation).fold(f64::NEG_INFINITY, f64::max);
-    let mut z = if absent(p.get("from")) { if top.is_finite() { top } else { 0.0 } } else { within(c, p, "from", 0.0, -MAX_COORD, MAX_COORD)? };
+    let mut z =
+        if absent(p.get("from")) { if top.is_finite() { top } else { 0.0 } } else { within(c, p, "from", 0.0, -MAX_COORD, MAX_COORD)? };
     let there = |s: &Session, z: f64| s.model.levels().into_iter().any(|(_, l)| (l.elevation - z).abs() < 1.0);
     let names: Vec<String> = match p.get("names") {
         v if absent(v) => Vec::new(),
@@ -896,8 +905,11 @@ pub(super) fn level_system(s: &mut Session, p: &Value) -> R {
     Ok(json!({"ids": made, "kept": kept}))
 }
 
-/// The outline of slab `id`, its level and the height of its top over it.
-fn slab(c: &str, m: &Model, id: Id) -> Result<(Vec<P2>, Vec<Vec<P2>>, Guid, f64), String> {
+/// A slab's outline, its openings, its level and the height of its top over it.
+type Slab = (Vec<P2>, Vec<Vec<P2>>, Guid, f64);
+
+/// Slab `id`, level.
+fn slab(c: &str, m: &Model, id: Id) -> Result<Slab, String> {
     match m.elements.get(id) {
         Some(Element::Floor(f)) if f.slope == 0.0 && f.shape.is_empty() => Ok((f.boundary.clone(), f.openings.clone(), f.level, f.offset)),
         Some(Element::Floor(_)) => Err(bad(c, format!("floor {id} slopes: its edge is drawn by hand"))),
@@ -1005,9 +1017,8 @@ pub(super) fn finish_walls(s: &mut Session, p: &Value) -> R {
     for id in ids {
         let m = &s.model;
         let Some(Element::Room(r)) = m.elements.get(id) else { return Err(bad(c, format!("{id} isn't a room"))) };
-        let region = m
-            .room_region_at(r, crate::model::RoomArea::Finish)
-            .ok_or_else(|| bad(c, format!("room {id} is not enclosed by walls")))?;
+        let region =
+            m.room_region_at(r, crate::model::RoomArea::Finish).ok_or_else(|| bad(c, format!("room {id} is not enclosed by walls")))?;
         let level = r.level;
         let height = within(c, p, "height", hundredth(m.room_height(r).max(100.0)), 10.0, 100_000.0)?;
         let rings: Vec<Vec<P2>> = std::iter::once(region.outer.clone()).chain(region.holes.iter().cloned()).collect();
@@ -1038,7 +1049,13 @@ pub(super) fn finish_walls(s: &mut Session, p: &Value) -> R {
                 let l = w.start.dist(w.end);
                 for (at, width, sill, high, behind) in &openings {
                     let (x, d) = ((*at - w.start).dot(u), (*at - w.start).dot(u.perp()));
-                    if x + width / 2.0 < 1.0 || x - width / 2.0 > l - 1.0 || d < -1.0 || d > behind + thick + 5.0 || sill + high < foot || *sill > foot + height {
+                    if x + width / 2.0 < 1.0
+                        || x - width / 2.0 > l - 1.0
+                        || d < -1.0
+                        || d > behind + thick + 5.0
+                        || sill + high < foot
+                        || *sill > foot + height
+                    {
                         continue;
                     }
                     let on = w.start + u * x;

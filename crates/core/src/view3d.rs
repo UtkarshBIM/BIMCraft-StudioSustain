@@ -1979,7 +1979,7 @@ fn host_slab_solids(m: &Model, id: Id, e: &Element) -> Vec<Solid> {
 }
 
 /// The voids of what is on host `id`'s faces that reach it, as [`Model::hosted_voids`] gives them: those whose boxes reach
-/// into one of its solids' before anything cuts it (a wall's prisms, a floor's, a ceiling's or a roof's slabs), so an IFC
+/// into one of its solids' before anything cuts it (a wall's prisms, a floor's, a ceiling's or a roof's slabs, a column's or a run's own), so an IFC
 /// opening is written for a hole there is.
 pub(crate) fn reaching_voids(m: &Model, id: Id) -> Vec<(Id, Vec<Vec<[P3; 3]>>)> {
     let found = m.hosted_voids(id);
@@ -2001,6 +2001,9 @@ pub(crate) fn reaching_voids(m: &Model, id: Id) -> Vec<(Id, Vec<Vec<[P3; 3]>>)> 
                 vis: 0,
             })
             .collect(),
+        Some(e) if e.run().is_some() || e.column().is_some() => {
+            solids_uncut(m, &[(id, e)], None, &mut crate::component_geometry::Components::new(m))
+        }
         Some(e) => slab_solids(m, id, e),
         None => Vec::new(),
     };
@@ -2196,8 +2199,7 @@ fn solids_in_with(
 ) -> Vec<Solid> {
     let mut out = solids_uncut(m, elements, index, components);
     // What voids drawn in the project take out of a run or a column: a wall's and a slab's are taken out as it is made.
-    if m.elements.values().any(|e| matches!(e, Element::Component(c) if matches!(c.made.as_deref(), Some(crate::made::Made::Form { void: true, .. }))))
-    {
+    if m.elements.values().any(|e| matches!(e, Element::Component(c) if c.made.as_deref().is_some_and(crate::made::Made::void))) {
         for &(id, e) in elements {
             if e.run().is_none() && !matches!(e, Element::Column(_) | Element::StructuralColumn(_) | Element::Footing(_)) {
                 continue;

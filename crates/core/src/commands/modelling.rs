@@ -3,7 +3,7 @@
 //! split with a gap, stacked walls and model text ([`crate::made`] holds the shapes that follow what they are made for).
 
 use super::*;
-use crate::made::{self, Along, Array, Hanging, Joint, MAX_PROFILE, Made, Step, beside};
+use crate::made::{self, Along, Array, Hanging, Joint, MAX_PROFILE, Made, Step, TypeSweep, beside};
 use crate::model::{Component, Insulation};
 use crate::view3d::sub;
 
@@ -743,21 +743,39 @@ fn sweep(s: &mut Session, p: &Value, c: &str, name: &str, category: &str, profil
         out: within(c, p, "out", 0.0, -5000.0, 5000.0)?,
         material: made_material(c, m, p)?,
         cut,
+        of: None,
     };
+    if matches!(c, "wall_sweep" | "wall_reveal") && flag(c, p, "in_type")? {
+        let sweep = TypeSweep::from(&made).ok_or_else(|| bad(c, "nothing to run along"))?;
+        made.check().map_err(|e| bad(c, e))?;
+        let names: BTreeSet<String> = ids.iter().filter_map(|id| m.wall(*id)).map(|w| w.type_name.clone()).collect();
+        if let Some(n) = names.iter().find(|n| m.types.wall.get(*n).is_none_or(|t| t.curtain.is_some())) {
+            return Err(bad(c, format!("`{n}` is a curtain wall's type: it has no sweeps")));
+        }
+        for n in &names {
+            if let Some(t) = s.model_mut().types.wall.get_mut(n) {
+                if t.sweeps.len() >= made::MOST_TYPE_SWEEPS {
+                    return Err(bad(c, format!("`{n}` has {} sweeps, the most a type has", t.sweeps.len())));
+                }
+                t.sweeps.push(sweep.clone());
+            }
+        }
+        return Ok(json!({"ids": ids, "types": names}));
+    }
     let id = made::put(s, made, level, [0.0; 3], 0.0).map_err(|e| bad(c, e))?;
     Ok(json!({"ids": [id]}))
 }
 
 pub(super) fn wall_sweep(s: &mut Session, p: &Value) -> R {
     let c = "wall_sweep";
-    only(c, p, &["ids", "id", "side", "profile", "width", "depth", "height", "from_top", "out", "material"])?;
+    only(c, p, &["ids", "id", "side", "profile", "width", "depth", "height", "from_top", "out", "material", "in_type"])?;
     let along = if choice(c, p, "side", &["exterior", "interior"], "exterior")? == "exterior" { Along::Exterior } else { Along::Interior };
     sweep(s, p, c, "Wall Sweep", "wall", "rectangle", (20.0, 100.0), along)
 }
 
 pub(super) fn wall_reveal(s: &mut Session, p: &Value) -> R {
     let c = "wall_reveal";
-    only(c, p, &["ids", "id", "side", "profile", "width", "depth", "height", "from_top"])?;
+    only(c, p, &["ids", "id", "side", "profile", "width", "depth", "height", "from_top", "in_type"])?;
     let along = if choice(c, p, "side", &["exterior", "interior"], "exterior")? == "exterior" { Along::Exterior } else { Along::Interior };
     let deep = within(c, p, "width", 20.0, 1.0, 5000.0)?;
     for id in ids_param(c, &s.model, p)? {
@@ -876,9 +894,45 @@ pub(super) fn edit_made(s: &mut Session, p: &Value) -> R {
                 o.insert(k.clone(), val.clone());
                 continue;
             }
+            // How a grid lies is its own too.
+            if matches!(**made, Made::Skin { .. } | Made::Cladding { .. }) && matches!(k.as_str(), "angle" | "pattern") {
+                let was = v.get("lay").cloned().unwrap_or_else(|| json!({}));
+                v["lay"] = if was.is_object() { was } else { json!({}) };
+                match k.as_str() {
+                    "angle" => v["lay"]["angle"] = val.clone(),
+                    _ => v["lay"]["diagrid"] = json!(choice(c, p, "pattern", &["grid", "diagrid"], "grid")? == "diagrid"),
+                }
+                continue;
+            }
             let ends = k == "ends" && !matches!(**made, Made::Plates { .. });
             let shape = k == "shape" && matches!(**made, Made::Form { .. });
-            if ends || shape || matches!(k.as_str(), "kind" | "run" | "hosts" | "host" | "wall" | "column" | "beam" | "side" | "solid") {
+            // A mesh's and a connection's sizes are their own.
+            let sizes = match &**made {
+                Made::Mesh { .. } => "mesh",
+                Made::Joint { .. } => "sizes",
+                _ => "",
+            };
+            if let Some(o) = v.get_mut(sizes).and_then(Value::as_object_mut)
+                && matches!(
+                    k.as_str(),
+                    "wires" | "spacing" | "cover" | "angle" | "thickness" | "length" | "width" | "height" | "rows" | "bolt"
+                )
+            {
+                let new = match k.as_str() {
+                    "wires" | "spacing" if val.is_number() => json!([val, val]),
+                    "rows" => json!(count(c, p, "rows", 0, 0, 50)?),
+                    _ => val.clone(),
+                };
+                o.insert(k.clone(), new);
+                continue;
+            }
+            if ends
+                || shape
+                || matches!(
+                    k.as_str(),
+                    "kind" | "run" | "hosts" | "host" | "wall" | "column" | "beam" | "by" | "side" | "solid" | "support" | "end"
+                )
+            {
                 return Err(bad(c, format!("`{k}` doesn't change: delete it and place another")));
             }
             v[k.as_str()] = val.clone();
@@ -908,6 +962,12 @@ pub(super) fn edit_made(s: &mut Session, p: &Value) -> R {
             && !m.materials.contains_key(pane)
         {
             return Err(bad(c, format!("there's no material `{pane}`")));
+        }
+        if let Made::Cladding { metal, .. } = &new
+            && !metal.is_empty()
+            && !m.materials.contains_key(metal)
+        {
+            return Err(bad(c, format!("there's no material `{metal}`")));
         }
         if !material.is_empty() && !m.materials.contains_key(&material) {
             return Err(bad(c, format!("there's no material `{material}`")));

@@ -8,7 +8,6 @@ use bimcraft_core::geom::P2;
 use bimcraft_core::model::{Element, Id, Model, Stair};
 use bimcraft_core::stairs::{self, Grip};
 use egui::{Align2, FontId, PointerButton, Pos2, Rect, Response, Shape, Stroke, StrokeKind, Ui, vec2};
-use serde_json::json;
 
 use crate::lang::{t, tf};
 use crate::style::pal;

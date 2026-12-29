@@ -168,7 +168,8 @@ fn an_opening_a_split_face_and_a_region_are_drawn_on_what_is_selected() {
 #[test]
 fn the_facade_tab_makes_curtain_systems_and_mullion_types() {
     let mut h = wide("");
-    let form = made(&mut h, "model_in_place", json!({"boundary": [[-2000, -1000], [2000, -1000], [2000, 1000], [-2000, 1000]], "height": 6000}));
+    let form =
+        made(&mut h, "model_in_place", json!({"boundary": [[-2000, -1000], [2000, -1000], [2000, 1000], [-2000, 1000]], "height": 6000}));
     select(&mut h, &form);
     on_tab(&mut h, Tab::Facade, "Curtain & Mullions", "Curtain System");
     type_into(&mut h, "Spacing Across", "1000");
@@ -236,7 +237,8 @@ fn a_slab_and_a_form_are_shaped_by_their_points_in_3d() {
     use bimcraft_core::handles::Handle;
     let mut h = wide("");
     let floor = made(&mut h, "floor", json!({"boundary": [[-3000, -2000], [3000, -2000], [3000, 2000], [-3000, 2000]]}));
-    let form = made(&mut h, "model_in_place", json!({"boundary": [[-1000, -1000], [1000, -1000], [1000, 1000], [-1000, 1000]], "height": 1500}));
+    let form =
+        made(&mut h, "model_in_place", json!({"boundary": [[-1000, -1000], [1000, -1000], [1000, 1000], [-1000, 1000]], "height": 1500}));
     h.state_mut().open_sheet(Sheet::View3D);
     h.run();
     h.run();
@@ -248,6 +250,55 @@ fn a_slab_and_a_form_are_shaped_by_their_points_in_3d() {
     let was = volume(&h, form[0]);
     drag_handle(&mut h, form[0], Handle::Top, vec2(0.0, -50.0));
     assert!(volume(&h, form[0]) > was + 0.01, "{}", said(&h));
+}
+
+#[test]
+fn what_has_no_points_of_its_own_and_several_together_move_and_turn_by_a_gizmo_in_3d() {
+    let mut h = wide("");
+    let walls = made(&mut h, "wall", json!({"points": [[-2000, 0], [0, 0]], "height": 1500}));
+    let floor = made(&mut h, "floor", json!({"boundary": [[-2000, 500], [0, 500], [0, 1500], [-2000, 1500]]}));
+    h.state_mut().open_sheet(Sheet::View3D);
+    h.run();
+    h.run();
+    let both = [walls[0], floor[0]];
+    let boxed = |h: &Harness<BimApp>, id: u64| {
+        let t = bimcraft_core::view3d::element_triangles(&h.state().session.model, id);
+        let p: Vec<[f64; 3]> = t.iter().flat_map(|(t, _)| *t).collect();
+        let of = |f: fn(f64, f64) -> f64, from: f64| [0, 1, 2].map(|i| p.iter().map(|q| q[i]).fold(from, f));
+        [of(f64::min, f64::INFINITY), of(f64::max, f64::NEG_INFINITY)]
+    };
+    // Up, by the arrow: both rise as much.
+    select(&mut h, &both);
+    let was = both.map(|id| boxed(&h, id));
+    let middle = |h: &Harness<BimApp>| {
+        let [a, b] = both.map(|id| boxed(h, id));
+        let lo: [f64; 3] = std::array::from_fn(|i| a[0][i].min(b[0][i]));
+        let hi: [f64; 3] = std::array::from_fn(|i| a[1][i].max(b[1][i]));
+        h.state().screen3(std::array::from_fn(|i| f64::midpoint(lo[i], hi[i])))
+    };
+    let c = middle(&h);
+    drag_screen(&mut h, c - vec2(0.0, 40.0), c - vec2(0.0, 90.0), PointerButton::Primary);
+    let now = both.map(|id| boxed(&h, id));
+    let rise = now[0][0][2] - was[0][0][2];
+    assert!(rise > 50.0 && (now[1][0][2] - was[1][0][2] - rise).abs() < 0.01, "{} {was:?} {now:?}", said(&h));
+    assert_eq!(h.state().selection, both, "they stay selected");
+    // Over the level, by the middle.
+    let c = middle(&h);
+    drag_screen(&mut h, c, c + vec2(50.0, 0.0), PointerButton::Primary);
+    let then = both.map(|id| boxed(&h, id));
+    let by = |k: usize| P2(then[k][0][0] - now[k][0][0], then[k][0][1] - now[k][0][1]);
+    assert!(by(0).0.hypot(by(0).1) > 50.0 && (by(0) - by(1)).0.abs() < 0.01 && then[0][0][2] == now[0][0][2], "{}", said(&h));
+    // Round, by the point under it.
+    let c = middle(&h);
+    let knob = c + vec2(-0.55, 0.85) * 58.0;
+    drag_screen(&mut h, knob, knob + vec2(40.0, 10.0), PointerButton::Primary);
+    let Some(Element::Wall(w)) = h.state().session.model.elements.get(walls[0]) else { panic!() };
+    let angle = (w.end - w.start).1.atan2((w.end - w.start).0).to_degrees();
+    assert!(angle.abs() > 1.0 && (angle / 5.0 - (angle / 5.0).round()).abs() < 1e-3, "{angle} {}", said(&h));
+    // One alone with points of its own has those.
+    let undone = h.state().session.model.elements.len();
+    select(&mut h, &walls);
+    assert!(h.state().orbit.hot_gizmo.is_none() && undone == h.state().session.model.elements.len());
 }
 
 #[test]
@@ -267,6 +318,7 @@ fn the_draw_panel_works_in_the_3d_view_on_the_face_drawn_on() {
     };
     on_tab(&mut h, Tab::Massing, "In-Place", "Model In-Place");
     assert!(matches!(h.state().tool, Tool::Make("model_in_place", _)), "{}", said(&h));
+    assert!(!h.state().prompt().contains("plan views"), "{}", h.state().prompt());
     press(&mut h, "Rectangle");
     at(&mut h, -2000.0, -1000.0);
     at(&mut h, 0.0, 1000.0);
@@ -291,4 +343,114 @@ fn the_draw_panel_works_in_the_3d_view_on_the_face_drawn_on() {
     let Some(Element::Railing(r)) = h.state().session.model.elements.get(r[0]) else { panic!() };
     assert!(r.path.len() > 5 && (r.base_offset - 500.0).abs() < 1.0, "{} {:?}", r.base_offset, r.path);
     assert_eq!(floor.len(), 1);
+}
+
+#[test]
+fn pick_lines_takes_a_slab_s_edge_in_3d() {
+    let mut h = wide("");
+    made(&mut h, "floor", json!({"boundary": [[-3000, -2000], [3000, -2000], [3000, 2000], [-3000, 2000]], "offset": 500}));
+    h.state_mut().open_sheet(Sheet::View3D);
+    h.run();
+    h.run();
+    h.state_mut().set_tool(Tool::Railing(Vec::new()));
+    h.run();
+    press(&mut h, "Pick Lines");
+    let q = h.state().screen3([0.0, -1800.0, 500.0]);
+    h.hover_at(q);
+    h.run();
+    h.drag_at(q);
+    h.drop_at(q);
+    h.run();
+    enter(&mut h);
+    let r = ids(&h, "railing");
+    assert_eq!(r.len(), 1, "{}", said(&h));
+    let Some(Element::Railing(r)) = h.state().session.model.elements.get(r[0]) else { panic!() };
+    assert_eq!(r.path.len(), 2);
+    assert!(r.path.iter().all(|p| (p.1 + 2000.0).abs() < 1.0), "{:?}", r.path);
+}
+
+#[test]
+fn cladding_mesh_and_steel_connections_are_made_from_their_buttons_and_edited() {
+    let mut h = wide("");
+    let wall = made(&mut h, "wall", json!({"points": [[-3000, 0], [3000, 0]], "height": 3000}));
+    select(&mut h, &wall);
+    on_tab(&mut h, Tab::Facade, "Curtain & Mullions", "Cladding");
+    type_into(&mut h, "Panel Width", "1000");
+    press(&mut h, "OK");
+    let clad = ids(&h, "component");
+    assert_eq!(clad.len(), 1, "{}", said(&h));
+    select(&mut h, &clad);
+    on_tab(&mut h, Tab::Modify, "Edit", "Edit Made");
+    type_into(&mut h, "Stagger (0 to 1)", "0.5");
+    press(&mut h, "OK");
+    let made_now = |h: &Harness<BimApp>, id: u64| match h.state().session.model.elements.get(id) {
+        Some(Element::Component(c)) => serde_json::to_value(c.made.as_deref().unwrap()).unwrap(),
+        _ => panic!("{id} isn't a component"),
+    };
+    let v = made_now(&h, clad[0]);
+    assert_eq!((v["stagger"].as_f64(), v["across"].as_f64()), (Some(0.5), Some(1000.0)), "{}", said(&h));
+    select(&mut h, &wall);
+    on_tab(&mut h, Tab::Structure, "Members & Joints", "Reinforcement Mesh");
+    press(&mut h, "OK");
+    let all = ids(&h, "component");
+    assert_eq!(all.len(), 3, "{}", said(&h));
+    select(&mut h, &all[2..]);
+    on_tab(&mut h, Tab::Modify, "Edit", "Edit Made");
+    type_into(&mut h, "Spacing", "100");
+    press(&mut h, "OK");
+    assert_eq!(made_now(&h, all[2])["mesh"]["spacing"], json!([100.0, 100.0]), "{}", said(&h));
+    let beam = made(&mut h, "beam", json!({"points": [[-2000, 3000], [2000, 3000]], "offset": 3000}));
+    select(&mut h, &beam);
+    on_tab(&mut h, Tab::Structure, "Members & Joints", "Steel Connection");
+    choose(&mut h, "Kind", "Haunch");
+    press(&mut h, "OK");
+    let all = ids(&h, "component");
+    assert_eq!(all.len(), 5, "{}", said(&h));
+    select(&mut h, &all[4..]);
+    on_tab(&mut h, Tab::Modify, "Edit", "Edit Made");
+    type_into(&mut h, "Bolt Rows", "4");
+    press(&mut h, "OK");
+    let v = made_now(&h, all[4]);
+    assert_eq!((v["joining"].as_str(), v["sizes"]["rows"].as_u64()), (Some("haunch"), Some(4)), "{}", said(&h));
+    let side = made(&mut h, "beam", json!({"points": [[0, 3000], [0, 6000]], "offset": 3000}));
+    let was = volume(&h, side[0]);
+    select(&mut h, &[side[0], beam[0]]);
+    on_tab(&mut h, Tab::Structure, "Members & Joints", "Cope");
+    type_into(&mut h, "Clearance", "20");
+    press(&mut h, "OK");
+    assert!(volume(&h, side[0]) < was, "{}", said(&h));
+}
+
+/// Pictures of the window for a look by eye: `BIMCRAFT_SHAPING_DUMP=<folder>`.
+#[test]
+fn shaping_screenshots() {
+    let Ok(folder) = std::env::var("BIMCRAFT_SHAPING_DUMP") else { return };
+    std::fs::create_dir_all(&folder).unwrap();
+    for (look, dark) in [("light", false), ("dark", true)] {
+        let mut h = wide("");
+        h.ctx.set_theme(if dark { egui::ThemePreference::Dark } else { egui::ThemePreference::Light });
+        let wall = made(&mut h, "wall", json!({"points": [[-3000, 0], [3000, 0]], "height": 3000}));
+        let floor = made(&mut h, "floor", json!({"boundary": [[-3000, 500], [3000, 500], [3000, 3500], [-3000, 3500]]}));
+        made(&mut h, "cladding", json!({"ids": wall, "across": 1000, "up": 600, "stagger": 0.5}));
+        let shot = |h: &mut Harness<BimApp>, name: &str| {
+            h.run();
+            h.render().unwrap().save(std::path::Path::new(&folder).join(format!("{name}-{look}.png"))).unwrap();
+        };
+        h.state_mut().open_sheet(Sheet::View3D);
+        h.run();
+        h.run();
+        select(&mut h, &[wall[0], floor[0]]);
+        h.state_mut().tab = Tab::Facade;
+        shot(&mut h, "gizmo");
+        select(&mut h, &floor);
+        h.state_mut().tab = Tab::Structure;
+        shot(&mut h, "points");
+        select(&mut h, &wall);
+        on_tab(&mut h, Tab::Facade, "Curtain & Mullions", "Curtain System");
+        shot(&mut h, "dialog");
+        h.key_press(Key::Escape);
+        h.run();
+        h.state_mut().start_modelling("model_in_place");
+        shot(&mut h, "draw");
+    }
 }

@@ -577,6 +577,9 @@ pub struct Orbit {
     pub(crate) handle: Option<(Id, Handle, P3, Pos2)>,
     /// The handle under the pointer.
     pub(crate) hot_handle: Option<Handle>,
+    /// The part of the selection's move and turn gizmo being dragged, and where the drag began; and the part under the pointer.
+    pub(crate) gizmo: Option<(crate::gizmo::Part, Pos2)>,
+    pub(crate) hot_gizmo: Option<crate::gizmo::Part>,
     /// The Measure tool in the 3D view: the chain of points clicked, and whether it is done (closed back to its start, or ended
     /// with Enter); the next click begins another.
     pub(crate) chain: Vec<P3>,
@@ -659,6 +662,8 @@ impl Default for Orbit {
             modifier: OrbitModifier::default(),
             handle: None,
             hot_handle: None,
+            gizmo: None,
+            hot_gizmo: None,
             chain: Vec::new(),
             chain_done: None,
             cap_source: None,
@@ -1004,7 +1009,7 @@ impl BimApp {
 }
 
 /// Whether `tool` draws in the 3D view on the face under the cursor.
-fn draws_on_faces(tool: &Tool) -> bool {
+pub(crate) fn draws_on_faces(tool: &Tool) -> bool {
     matches!(
         tool,
         Tool::Wall(_)
@@ -1030,19 +1035,18 @@ pub(crate) fn makes_on_faces(tool: &Tool) -> bool {
 
 /// Whether the tool's points after its first go on the plane its first found: a wall chain's, a grid's, a stair's.
 fn holds_plane(tool: &Tool) -> bool {
-    matches!(tool, Tool::Wall(_) | Tool::Grid(_) | Tool::ReferencePlane(_) | Tool::Stair(_) | Tool::Ramp(_) | Tool::Railing(_) | Tool::Mass(_))
-        || makes_on_faces(tool)
+    matches!(
+        tool,
+        Tool::Wall(_) | Tool::Grid(_) | Tool::ReferencePlane(_) | Tool::Stair(_) | Tool::Ramp(_) | Tool::Railing(_) | Tool::Mass(_)
+    ) || makes_on_faces(tool)
 }
 
 /// The point the tool's next goes on from, in plan: a wall chain's last, a run's start.
 fn base_point(tool: &Tool) -> Option<P2> {
     match tool {
-        Tool::Wall(chain)
-        | Tool::Stair(chain)
-        | Tool::Ramp(chain)
-        | Tool::Railing(chain)
-        | Tool::Mass(chain)
-        | Tool::Make(_, chain) => chain.last().copied(),
+        Tool::Wall(chain) | Tool::Stair(chain) | Tool::Ramp(chain) | Tool::Railing(chain) | Tool::Mass(chain) | Tool::Make(_, chain) => {
+            chain.last().copied()
+        }
         Tool::Grid(start) | Tool::ReferencePlane(start) => *start,
         Tool::Run(_, start) => *start,
         _ => None,
@@ -2165,6 +2169,21 @@ impl BimApp {
     fn draw3d(&mut self, q: P3, plane: CursorPlane) {
         let at = P2(q[0], q[1]);
         let m = Arc::clone(&self.session.model);
+        // Pick Lines: along the wall, the run or the slab's edge under the click.
+        if self.target() == Some(crate::draw::Target::Path)
+            && self.shape() == crate::draw::Shape::PickLines
+            && matches!(self.tool, Tool::Make(..) | Tool::Mass(_) | Tool::Railing(_))
+        {
+            let picked = self.picked_curves(plane.on, at);
+            if picked.is_empty() {
+                self.status =
+                    Status { text: t("Pick Lines: click a wall, a run, or near the edge of a floor or a roof.").into(), error: true };
+            } else {
+                self.on_plane(plane, |app| app.add_to_path(plane.level, &picked));
+                self.orbit.plane = Some((at, plane));
+            }
+            return;
+        }
         match self.tool.clone() {
             Tool::Wall(_) => {
                 self.orbit.wall_base = Some(plane.offset);
@@ -2656,6 +2675,33 @@ impl BimApp {
         } else {
             None
         };
+        // What has no handles of its own, or several selected together, has a gizmo: arrows, a middle and a point to turn by.
+        let gizmo = Some(())
+            .filter(|()| modify && !lifting && !picking && sketch_z.is_none() && self.sketch.is_none() && self.roof_edge_edit.is_none())
+            .filter(|()| own_handles.is_empty())
+            .and_then(|()| crate::gizmo::of(scene, &selection));
+        let part_at = |cam: &Camera, at: Pos2| gizmo.as_ref()?.part_at(cam, at, |q| on_screen(cam, rect, ppp, q));
+        if gizmo.is_none() {
+            o.gizmo = None;
+        } else if o.grip.is_none()
+            && o.boxing.is_none()
+            && !held
+            && response.drag_started_by(PointerButton::Primary)
+            && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+            && let Some(part) = part_at(&cam, origin)
+        {
+            o.gizmo = Some((part, origin));
+        }
+        let gizmo_to = match (&gizmo, o.gizmo, latest) {
+            (Some(g), Some((part, from)), Some(now)) => g.change(&cam, part, px(from), px(now), shift),
+            _ => None,
+        };
+        if response.drag_stopped() && o.gizmo.take().is_some() && !self.canvas.quick() {
+            handled = gizmo.as_ref().zip(gizmo_to).and_then(|(g, to)| g.command(to));
+        }
+        o.hot_gizmo = hover
+            .filter(|_| o.grip.is_none() && o.boxing.is_none() && o.drag.is_none() && o.gizmo.is_none())
+            .and_then(|at| part_at(&cam, at));
         // A drag from a grip of the floor being shaped raises or lowers that point or corner, to the millimetre; the command
         // runs when the drag ends.
         if lifting
@@ -2705,7 +2751,7 @@ impl BimApp {
         let still = o.lift.is_some();
         // The hand's drag turns or pans the view (Shift and the middle button, the middle button), unless a grip or the sketch
         // holds it; the primary button boxes, in Modify (the sketch's lines while sketching). A click on the triad's end turns it too.
-        let grabbed = o.grip.is_some() || o.boxing.is_some() || o.handle.is_some() || held || o.lift.is_some();
+        let grabbed = o.grip.is_some() || o.boxing.is_some() || o.handle.is_some() || o.gizmo.is_some() || held || o.lift.is_some();
         if response.drag_started_by(PointerButton::Primary)
             && !grabbed
             && !placement_captured
@@ -3231,6 +3277,9 @@ impl BimApp {
             let arrow = single.and_then(|id| handles::arrow(&model, id, *h));
             draw_handle(&p, &cam, *h, *q, arrow, o.handle.map(|(_, held, ..)| held), o.hot_handle, screen);
         }
+        if let Some(g) = gizmo.as_ref().filter(|_| o.placement_drag.is_none()) {
+            g.draw(&p, &model, &cam, o.hot_gizmo, o.gizmo.map(|(part, _)| (part, gizmo_to)), screen);
+        }
         // The drawing tools take their points on the face under the cursor (`workplane`), snapped as its level's plan snaps:
         // a wall chain under way on the plane its first point found, a run's end on the face it is clicked on (where there is
         // none, the plane of its start). The point is shown as a plan shows a snap, and the wall or run from the point before.
@@ -3413,7 +3462,7 @@ impl BimApp {
         let click = response.clicked().then(|| response.interact_pointer_pos()).flatten().or(self.canvas.quick_press());
         let click = click.filter(|_| !placement_captured);
         let click = click.filter(|at| !boxed.is_some_and(|b| modify && crate::section_box::grip_at(b, *at, screen).is_some()));
-        let click = click.filter(|at| handle_at(&cam, *at).is_none());
+        let click = click.filter(|at| handle_at(&cam, *at).is_none() && part_at(&cam, *at).is_none());
         let patched = click.is_some_and(|at| on_patch(&o.picker, &cam, at));
         let click = click.filter(|_| !patched);
         // Shape Editing's clicks are the floor's, not the picture's; one on a height label is the label's.

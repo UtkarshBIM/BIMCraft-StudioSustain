@@ -1,11 +1,14 @@
 # Studio Sustain's release, Windows only: a tag `studio-sustain-<version>` builds the installer and the portable zip, installs the one
 # and runs the other, and publishes both with their checksums as that tag's release, its notes from docs/releases/<version>.md. It runs
-# no tests: they are run before the tag is pushed (docs/areas/packaging.md).
+# no tests: they are run before the tag is pushed (docs/areas/packaging.md). A push to main-64vulh that changes a release's notes builds
+# and checks the same two files and keeps them with the run, to try before the release; it publishes nothing.
 name: Studio Sustain release
 
 on:
   push:
     tags: ["studio-sustain-*"]
+    branches: ["main-64vulh"]
+    paths: ["docs/releases/*.md"]
 
 permissions:
   contents: write
@@ -27,7 +30,7 @@ jobs:
       - name: Version
         run: |
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-          if ($env:GITHUB_REF_NAME -ne "studio-sustain-$version") { throw "the tag is $env:GITHUB_REF_NAME, and Cargo.toml says $version" }
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "studio-sustain-$version") { throw "the tag is $env:GITHUB_REF_NAME, and Cargo.toml says $version" }
           if (-not (Test-Path "docs/releases/$version.md")) { throw "docs/releases/$version.md is missing" }
           Add-Content -Path $env:GITHUB_ENV -Value "VERSION=$version"
 
@@ -67,13 +70,30 @@ jobs:
       - name: Portable zip
         run: packaging/windows/portable.ps1 -Version $env:VERSION -BinDir target\x86_64-pc-windows-msvc\release
 
-      - name: Publish
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Checksums
         run: |
           $files = "bimcraft-$env:VERSION-windows-x64.msi", "bimcraft-$env:VERSION-windows-x64-portable.zip"
           $sums = $files | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $_`n" }
           [IO.File]::WriteAllText("$PWD\SHA256SUMS", -join $sums)
+
+      - name: Keep the build
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: bimcraft-${{ env.VERSION }}-windows-x64
+          path: |
+            bimcraft-*-windows-x64.msi
+            bimcraft-*-windows-x64-portable.zip
+            SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Publish
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = "bimcraft-$env:VERSION-windows-x64.msi", "bimcraft-$env:VERSION-windows-x64-portable.zip"
           # The release the tag was made with, on GitHub's page or by its API; none yet, one is made.
           gh release view $env:GITHUB_REF_NAME *> $null
           if ($LASTEXITCODE -ne 0) {

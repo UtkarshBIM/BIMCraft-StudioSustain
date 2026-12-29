@@ -2,6 +2,7 @@
 //! Architecture's tab is the same tool; what is theirs is the core's `commands/outdoor.rs`, its buttons rows of `modelling.rs`' and `mep.rs`'
 //! tables.
 
+use bimcraft_core::model::Element;
 use bimcraft_i18n::msg;
 use egui::{Context, Ui};
 use serde_json::{Value, json};
@@ -90,10 +91,15 @@ impl BimApp {
             self.modelling_buttons(ui, &["stacked_wall", "coping", "wall_sweep", "wall_reveal", "fascia", "soffit"])
         });
         crate::ribbon::yielding(ui, msg!("Curtain & Mullions"), |ui| {
-            self.modelling_buttons(ui, &["curtain_system", "embed_wall", "sloped_glazing"]);
+            self.modelling_buttons(ui, &["curtain_system", "cladding", "embed_wall", "sloped_glazing"]);
             let tip = msg!("Mullion Types: the mullions' width, depth, section and material; Duplicate makes another");
             if big_button(ui, Icon::Mullion, msg!("Mullion Types"), false, tip).clicked() {
                 self.part_types("mullion");
+            }
+            let tip =
+                msg!("Mullion Profile: a mullion type with the section the selected detail lines draw, a closed loop, its top the outside");
+            if big_button(ui, Icon::MullionProfile, "Mullion Profile", false, tip).clicked() {
+                self.mullion_profile();
             }
             let tip = msg!("Corner Mullion Types: the posts where two curtain walls meet: their size, section, turn and material");
             if big_button(ui, Icon::CornerMullion, msg!("Corner Mullions"), false, tip).clicked() {
@@ -128,6 +134,25 @@ impl BimApp {
         match name {
             Some(n) => self.type_dialog = Some(crate::properties::TypeDialog::new(m, category, n, Vec::new(), self.show_units)),
             None => self.new_type(category),
+        }
+    }
+
+    /// A mullion type of the section the detail lines selected draw, its properties then open.
+    pub(crate) fn mullion_profile(&mut self) {
+        let m = &self.session.model;
+        let ids: Vec<_> = self.selection.iter().copied().filter(|id| matches!(m.elements.get(*id), Some(Element::DetailLine(_)))).collect();
+        if ids.is_empty() {
+            self.status =
+                Status { text: t("Mullion Profile: select the detail lines that draw the section, a closed loop").into(), error: true };
+            return;
+        }
+        match self.exec("mullion_profile", &json!({"ids": ids})) {
+            Ok(r) => {
+                let name = r["name"].as_str().unwrap_or_default().to_string();
+                self.type_dialog =
+                    Some(crate::properties::TypeDialog::new(&self.session.model, "mullion", name, Vec::new(), self.show_units));
+            }
+            Err(e) => self.status = Status { text: e, error: true },
         }
     }
 

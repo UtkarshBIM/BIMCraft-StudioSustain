@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Cladding</title>
+<g transform="translate(0.8 0.8) scale(0.6)">
+<g fill="none" stroke="#353535" stroke-width="1.91" stroke-linecap="round" stroke-linejoin="round">
+<path d="M2 3L14 3L14 8L2 8Z" fill="none"/>
+<path d="M16 3L22 3L22 8L16 8Z" fill="none"/>
+<path d="M2 10L7 10L7 15L2 15Z" fill="none"/>
+<path d="M9 10L22 10L22 15L9 15Z" fill="none"/>
+</g>
+</g>
+</svg>

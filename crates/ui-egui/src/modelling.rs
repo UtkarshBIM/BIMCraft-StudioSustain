@@ -315,6 +315,7 @@ pub(crate) const ITEMS: &[Item] = &[
             length("depth", msg!("Height"), 100.0),
             length("height", msg!("Offset from Base"), 0.0),
             flag("from_top", msg!("From the walls' top")),
+            flag("in_type", msg!("In the wall type: every wall of it")),
             MATERIAL,
         ],
     },
@@ -330,6 +331,7 @@ pub(crate) const ITEMS: &[Item] = &[
             length("depth", msg!("Height"), 20.0),
             length("height", msg!("Offset from Base"), 0.0),
             flag("from_top", msg!("From the walls' top")),
+            flag("in_type", msg!("In the wall type: every wall of it")),
         ],
     },
     Item {
@@ -416,6 +418,9 @@ pub(crate) const ITEMS: &[Item] = &[
             length("width", msg!("Width"), 1500.0),
             Field { key: "type", label: msg!("Floor Type"), kind: Kind::Type("floor") },
             length("offset", msg!("Offset"), 0.0),
+            flag("ground", msg!("Over the Ground")),
+            length("thickness", msg!("Thickness"), 80.0),
+            MATERIAL,
             length("kerb_width", msg!("Kerb Width"), 0.0),
             length("kerb_height", msg!("Kerb Height"), 100.0),
         ],
@@ -603,12 +608,7 @@ pub(crate) const ITEMS: &[Item] = &[
             choice(
                 "shape",
                 msg!("Form"),
-                &[
-                    ("extrusion", msg!("Extrusion")),
-                    ("blend", msg!("Blend")),
-                    ("revolve", msg!("Revolve")),
-                    ("sweep", msg!("Sweep")),
-                ],
+                &[("extrusion", msg!("Extrusion")), ("blend", msg!("Blend")), ("revolve", msg!("Revolve")), ("sweep", msg!("Sweep"))],
             ),
             flag("void", msg!("Void")),
             choice(
@@ -650,7 +650,9 @@ pub(crate) const ITEMS: &[Item] = &[
     Item {
         command: "cut_openings",
         label: "Cut Opening",
-        tip: msg!("Cut Opening: select walls, slabs, roofs, columns or beams, then draw the outline of the opening that goes through them all"),
+        tip: msg!(
+            "Cut Opening: select walls, slabs, roofs, columns or beams, then draw the outline of the opening that goes through them all"
+        ),
         icon: Icon::CutOpening,
         takes: Takes::Path(3),
         fields: &[open("from", msg!("From Height")), open("to", msg!("To Height"))],
@@ -701,12 +703,97 @@ pub(crate) const ITEMS: &[Item] = &[
             choice("faces", msg!("Faces"), &[("sides", msg!("Sides")), ("top", msg!("Top")), ("all", msg!("All"))]),
             length("across", msg!("Spacing Across"), 1500.0),
             length("up", msg!("Spacing Up"), 3000.0),
+            choice("pattern", msg!("Pattern"), &[("grid", msg!("Grid")), ("diagrid", msg!("Diagrid"))]),
+            number("angle", msg!("Angle"), "0"),
             length("width", msg!("Mullion Width"), 50.0),
             length("depth", msg!("Mullion Depth"), 150.0),
             length("glass", msg!("Glass Thickness"), 24.0),
             open("out", msg!("Offset from Face")),
             Field { key: "material", label: msg!("Mullion Material"), kind: Kind::Material },
             Field { key: "pane", label: msg!("Panel Material"), kind: Kind::Material },
+        ],
+    },
+    Item {
+        command: "cladding",
+        label: "Cladding",
+        tip: msg!(
+            "Cladding: panels with open joints on the selected walls, masses or forms, round their corners and open at their windows; with Spiders, point-fixed glass"
+        ),
+        icon: Icon::Cladding,
+        takes: Takes::Selection(&[], 1),
+        fields: &[
+            choice(
+                "faces",
+                msg!("Faces"),
+                &[("exterior", msg!("Exterior")), ("sides", msg!("Sides")), ("top", msg!("Top")), ("all", msg!("All"))],
+            ),
+            open("across", msg!("Panel Width")),
+            open("up", msg!("Panel Height")),
+            length("joint", msg!("Joint"), 10.0),
+            length("thickness", msg!("Thickness"), 20.0),
+            open("out", msg!("Offset from Face")),
+            number("stagger", msg!("Stagger (0 to 1)"), "0"),
+            number("angle", msg!("Angle"), "0"),
+            flag("spiders", msg!("Glass on Spiders")),
+            Field { key: "material", label: msg!("Panel Material"), kind: Kind::Material },
+            Field { key: "metal", label: msg!("Spider Material"), kind: Kind::Material },
+        ],
+    },
+    Item {
+        command: "reinforcement_mesh",
+        label: "Reinforcement Mesh",
+        tip: msg!("Reinforcement Mesh: welded mesh in the selected floors, roofs, footings or walls, clear of their openings"),
+        icon: Icon::RebarMesh,
+        takes: Takes::Selection(&["floor", "roof", "footing", "wall"], 1),
+        fields: &[
+            choice(
+                "face",
+                msg!("Face"),
+                &[
+                    ("", msg!("Slab: Bottom, Wall: Both")),
+                    ("both", msg!("Both")),
+                    ("top", msg!("Top")),
+                    ("bottom", msg!("Bottom")),
+                    ("exterior", msg!("Exterior")),
+                    ("interior", msg!("Interior")),
+                ],
+            ),
+            length("wires", msg!("Wire Diameter"), 8.0),
+            length("spacing", msg!("Spacing"), 200.0),
+            length("cover", msg!("Cover"), 25.0),
+            number("angle", msg!("Angle"), "0"),
+            MATERIAL,
+        ],
+    },
+    Item {
+        command: "steel_connection",
+        label: "Steel Connection",
+        tip: msg!(
+            "Steel Connection: a bolted joint at the ends of the selected beams and braces, on the column or the beam they run into: end plate, fin plate, cleats, haunch, splice or gusset"
+        ),
+        icon: Icon::SteelJoint,
+        takes: Takes::Selection(&["beam"], 1),
+        fields: &[
+            choice(
+                "kind",
+                msg!("Kind"),
+                &[
+                    ("end_plate", msg!("End Plate")),
+                    ("fin_plate", msg!("Fin Plate")),
+                    ("cleats", msg!("Web Cleats")),
+                    ("haunch", msg!("Haunch")),
+                    ("splice", msg!("Splice")),
+                    ("gusset", msg!("Gusset Plate")),
+                ],
+            ),
+            choice("end", msg!("Ends"), &[("both", msg!("Both")), ("start", msg!("Start")), ("end", msg!("End"))]),
+            length("thickness", msg!("Thickness"), 12.0),
+            open("length", msg!("Length")),
+            open("width", msg!("Width")),
+            open("height", msg!("Height")),
+            number("rows", msg!("Bolt Rows"), ""),
+            length("bolt", msg!("Bolt Diameter"), 20.0),
+            MATERIAL,
         ],
     },
     Item {
@@ -734,11 +821,7 @@ pub(crate) const ITEMS: &[Item] = &[
         tip: msg!("Sub-Division: draw a lawn, a road or a plaza on the ground; it lies on it and follows it"),
         icon: Icon::SubDivision,
         takes: Takes::Path(3),
-        fields: &[
-            Field { key: "name", label: msg!("Name"), kind: Kind::Text("") },
-            length("thickness", msg!("Thickness"), 50.0),
-            MATERIAL,
-        ],
+        fields: &[Field { key: "name", label: msg!("Name"), kind: Kind::Text("") }, length("thickness", msg!("Thickness"), 50.0), MATERIAL],
     },
     Item {
         command: "column_head",
@@ -753,6 +836,14 @@ pub(crate) const ITEMS: &[Item] = &[
             open("height", msg!("Height")),
             MATERIAL,
         ],
+    },
+    Item {
+        command: "cope",
+        label: "Cope",
+        tip: msg!("Cope: select the beams to cut, then the beam they are cut round, last: its flanges and its web cleared"),
+        icon: Icon::Cope,
+        takes: Takes::Selection(&["beam"], 2),
+        fields: &[length("gap", msg!("Clearance"), 12.0)],
     },
     Item {
         command: "beam_plates",
@@ -1051,7 +1142,11 @@ impl Modelling {
             ("model_in_place", "scale" | "twist" | "lean_x" | "lean_y") => shape != "blend",
             ("model_in_place", "angle") => shape != "revolve",
             ("split_face", "side" | "from" | "to" | "bottom" | "top") => edits || row,
-            ("column_head", "kind") => edits,
+            ("column_head" | "steel_connection", "kind") | ("steel_connection", "end") | ("reinforcement_mesh", "face") => edits,
+            ("cladding" | "reinforcement_mesh" | "steel_connection", _) => false,
+            ("wall_sweep" | "wall_reveal", "in_type") => edits,
+            ("path", "thickness" | "material") => self.typed(item, "ground") != "true",
+            ("path", "type" | "offset") => self.typed(item, "ground") == "true",
             ("edge_barrier", "wall_type" | "height") => self.typed(item, "kind") == "railing",
             ("edge_barrier", "railing_type") => self.typed(item, "kind") != "railing",
             ("openings_along", "window_type") => self.typed(item, "kind") == "door",
@@ -1059,11 +1154,10 @@ impl Modelling {
             ("grid_system", "column_type") => self.typed(item, "columns") != "true",
             // An array's angle is a radial one's.
             ("array", "angle") => self.typed(item, "mode") != "radial",
-            ("model_in_place" | "split_face" | "ground_region" | "column_head" | "beam_plates" | "curtain_system" | "model_line", _) => false,
-            _ => {
-                edits
-                    && (FIXED.contains(&key) || (key == "offset" && (item.command.starts_with("flex") || item.command == "model_text")))
+            ("model_in_place" | "split_face" | "ground_region" | "column_head" | "beam_plates" | "curtain_system" | "model_line", _) => {
+                false
             }
+            _ => edits && (FIXED.contains(&key) || (key == "offset" && (item.command.starts_with("flex") || item.command == "model_text"))),
         }
     }
 }
@@ -1102,9 +1196,35 @@ fn made_of(made: &Made) -> Option<(&'static str, Value)> {
         }
         Made::Patch { side: bimcraft_core::made::Side::Top, .. } => "ground_region",
         Made::Patch { .. } => "split_face",
-        Made::Skin { .. } => "curtain_system",
+        Made::Skin { lay, .. } => {
+            v["angle"] = json!(lay.angle);
+            v["pattern"] = json!(if lay.diagrid { "diagrid" } else { "grid" });
+            "curtain_system"
+        }
         Made::Capital { .. } => "column_head",
         Made::Plates { .. } => "beam_plates",
+        Made::Cope { .. } => "cope",
+        Made::Cladding { lay, .. } => {
+            v["angle"] = json!(lay.angle);
+            "cladding"
+        }
+        Made::Mesh { mesh, .. } => {
+            // One size both ways is a field's; two are the command's alone.
+            for (k, [x, y]) in [("wires", mesh.wires), ("spacing", mesh.spacing)] {
+                v[k] = if x == y { json!(x) } else { Value::Null };
+            }
+            v["cover"] = json!(mesh.cover);
+            v["angle"] = json!(mesh.angle);
+            "reinforcement_mesh"
+        }
+        Made::Joint { sizes, .. } => {
+            if let Ok(Value::Object(sizes)) = serde_json::to_value(sizes) {
+                for (k, x) in sizes {
+                    v[k] = if x.as_f64() == Some(0.0) { Value::Null } else { x };
+                }
+            }
+            "steel_connection"
+        }
         Made::Cap { .. } | Made::Embed { .. } => return None,
     };
     Some((command, v))
@@ -1399,6 +1519,10 @@ impl BimApp {
                 p["existing"] = json!(ids.first());
                 p["proposed"] = json!(ids.get(1));
             }
+            "cope" => {
+                p["by"] = json!(ids.last());
+                p["ids"] = json!(ids.split_last().map_or(&[][..], |(_, cut)| cut));
+            }
             "level_system" => {
                 if p.get("heights").is_none() {
                     p["heights"] = json!("3*3000");
@@ -1431,10 +1555,8 @@ impl BimApp {
     fn modelling_done(&mut self, item: &Item, made: &Value) {
         if item.command == "cut_and_fill" {
             let of = |k: &str| format!("{:.1}", made[k].as_f64().unwrap_or(0.0));
-            let text = tf(
-                msg!("Cut {} m³, fill {} m³, net {} m³ over {} m²"),
-                &[&of("cut_m3"), &of("fill_m3"), &of("net_m3"), &of("area_m2")],
-            );
+            let text =
+                tf(msg!("Cut {} m³, fill {} m³, net {} m³ over {} m²"), &[&of("cut_m3"), &of("fill_m3"), &of("net_m3"), &of("area_m2")]);
             self.status = Status { text, error: false };
             return;
         }
@@ -1678,6 +1800,11 @@ impl BimApp {
                         all.push(at(first));
                     }
                     p["points"] = json!(all);
+                    if p["ground"] == true
+                        && let Some(o) = p.as_object_mut()
+                    {
+                        o.retain(|k, _| !matches!(k.as_str(), "level" | "offset"));
+                    }
                 }
                 "graded_region" => {
                     p["id"] = json!(self.modelling.on.first());
@@ -1841,8 +1968,9 @@ impl BimApp {
             return;
         }
         panel(ui, msg!("Edit"), |ui| {
-            let tip =
-                msg!("Edit: the profile, the sizes, the text or the material of the selected form, curtain system, sweep, hanger, flexible run or model text");
+            let tip = msg!(
+                "Edit: the profile, the sizes, the text or the material of the selected form, curtain system, sweep, hanger, flexible run or model text"
+            );
             if big_button(ui, Icon::Edit, "Edit Made", false, tip).clicked() {
                 self.edit_made();
             }

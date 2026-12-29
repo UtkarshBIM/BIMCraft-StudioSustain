@@ -281,7 +281,9 @@ impl BimApp {
                 ]);
                 let cut = |g| {
                     let hosts = |e: &bimcraft_core::model::Element| match e {
-                        bimcraft_core::model::Element::Component(c) => c.made.as_deref().is_some_and(|k| k.void() && k.hosts().contains(&g)),
+                        bimcraft_core::model::Element::Component(c) => {
+                            c.made.as_deref().is_some_and(|k| k.void() && k.hosts().contains(&g))
+                        }
                         _ => false,
                     };
                     m.elements.values().any(hosts)

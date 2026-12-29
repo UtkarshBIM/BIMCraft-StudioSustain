@@ -77,7 +77,11 @@ fn a_form_of_each_shape_has_the_volume_it_should_and_faces_out() {
     close(volume(&s, id), 6.0, 0.001);
     // Drawn the other way round, the same.
     let back: Vec<_> = SQUARE.iter().rev().collect();
-    let id = one(&run(&mut s, "model_in_place", json!({"boundary": back, "height": 3000, "holes": [[[500, 250], [1500, 250], [1500, 750], [500, 750]]]})));
+    let id = one(&run(
+        &mut s,
+        "model_in_place",
+        json!({"boundary": back, "height": 3000, "holes": [[[500, 250], [1500, 250], [1500, 750], [500, 750]]]}),
+    ));
     close(volume(&s, id), 4.5, 0.001);
     let id = one(&run(&mut s, "model_in_place", json!({"shape": "blend", "boundary": SQUARE, "height": 3000, "scale": 0})));
     close(volume(&s, id), 2.0, 0.01);
@@ -86,17 +90,35 @@ fn a_form_of_each_shape_has_the_volume_it_should_and_faces_out() {
     let id = one(&run(&mut s, "model_in_place", json!({"shape": "blend", "boundary": SQUARE, "height": 3000, "twist": 90})));
     assert!(volume(&s, id) > 4.0 && volume(&s, id) < 6.5, "{}", volume(&s, id));
     let pi = std::f64::consts::PI;
-    for (profile, height, want) in [("cylinder", 2000, pi * 2.0), ("cone", 3000, pi), ("dome", 1000, pi * 2.0 / 3.0), ("sphere", 1000, pi * 4.0 / 3.0)] {
-        let id = one(&run(&mut s, "model_in_place", json!({"shape": "revolve", "at": [9000, 0], "profile": profile, "width": 2000, "height": height})));
+    for (profile, height, want) in
+        [("cylinder", 2000, pi * 2.0), ("cone", 3000, pi), ("dome", 1000, pi * 2.0 / 3.0), ("sphere", 1000, pi * 4.0 / 3.0)]
+    {
+        let id = one(&run(
+            &mut s,
+            "model_in_place",
+            json!({"shape": "revolve", "at": [9000, 0], "profile": profile, "width": 2000, "height": height}),
+        ));
         close(volume(&s, id), want, want * 0.03);
     }
     for profile in ["ring", "bowl"] {
-        let id = one(&run(&mut s, "model_in_place", json!({"shape": "revolve", "at": [9000, 0], "profile": profile, "height": 1000, "angle": 180})));
+        let id = one(&run(
+            &mut s,
+            "model_in_place",
+            json!({"shape": "revolve", "at": [9000, 0], "profile": profile, "height": 1000, "angle": 180}),
+        ));
         assert!(volume(&s, id) > 0.05, "{profile} {}", volume(&s, id));
     }
-    let id = one(&run(&mut s, "model_in_place", json!({"shape": "sweep", "points": [[0, 0], [3000, 0], [3000, 2000, 500]], "profile": "rectangle", "width": 100, "depth": 200})));
+    let id = one(&run(
+        &mut s,
+        "model_in_place",
+        json!({"shape": "sweep", "points": [[0, 0], [3000, 0], [3000, 2000, 500]], "profile": "rectangle", "width": 100, "depth": 200}),
+    ));
     close(volume(&s, id), 0.02 * 5.06, 0.004);
-    let id = one(&run(&mut s, "model_in_place", json!({"shape": "sweep", "points": [[0, 0], [3000, 0], [3000, 2000], [0, 2000], [0, 0]], "profile": "rectangle", "width": 100, "depth": 200})));
+    let id = one(&run(
+        &mut s,
+        "model_in_place",
+        json!({"shape": "sweep", "points": [[0, 0], [3000, 0], [3000, 2000], [0, 2000], [0, 0]], "profile": "rectangle", "width": 100, "depth": 200}),
+    ));
     close(volume(&s, id), 0.02 * 10.0, 0.002);
     // A circle, as the Draw panel gives it, of many points.
     let ring: Vec<[f64; 2]> = (0..200).map(|i| (f64::from(i) * 1.8).to_radians()).map(|a| [1000.0 * a.cos(), 1000.0 * a.sin()]).collect();
@@ -126,7 +148,11 @@ fn a_void_opens_everything_it_goes_through_until_it_is_deleted() {
     let k = one(&run(&mut s, "structural_column", json!({"at": [5000, 2000], "height": 3000})));
     let b = one(&run(&mut s, "beam", json!({"points": [[0, 1500], [6000, 1500]], "offset": 2500})));
     let was: Vec<f64> = [w, f, k, b].iter().map(|id| volume(&s, *id)).collect();
-    let v = one(&run(&mut s, "cut_openings", json!({"ids": [w, f, k, b], "boundary": [[4900, -500], [5500, -500], [5500, 2100], [4900, 2100]]})));
+    let v = one(&run(
+        &mut s,
+        "cut_openings",
+        json!({"ids": [w, f, k, b], "boundary": [[4900, -500], [5500, -500], [5500, 2100], [4900, 2100]]}),
+    ));
     for (id, was) in [w, f, k, b].iter().zip(&was) {
         assert!(volume(&s, *id) < was - 0.001 && volume(&s, *id) > 0.0, "{id}: {} of {was}", volume(&s, *id));
     }
@@ -198,7 +224,11 @@ fn a_curtain_system_covers_the_faces_of_what_it_stands_on_and_follows_it() {
     assert!(reach(&s, skin)[1][2] > 8900.0, "it grew with it");
     run(&mut s, "curtain_system", json!({"ids": [form], "faces": "top", "glass": 0}));
     // Round a curve an upright each spacing, not one on each facet; up a twist they run on, none along its folds.
-    let round = one(&run(&mut s, "model_in_place", json!({"shape": "revolve", "at": [20000, 0], "profile": "cylinder", "width": 7000, "height": 9000})));
+    let round = one(&run(
+        &mut s,
+        "model_in_place",
+        json!({"shape": "revolve", "at": [20000, 0], "profile": "cylinder", "width": 7000, "height": 9000}),
+    ));
     let skin = one(&run(&mut s, "curtain_system", json!({"ids": [round], "across": 1200, "up": 1500})));
     // Eighteen uprights and seven rings.
     let family = &s.model.families[&component(&s, skin).family];
@@ -220,8 +250,16 @@ fn a_split_face_lies_on_its_wall_open_where_the_wall_is() {
 #[test]
 fn a_sub_division_lies_on_the_ground_and_follows_it() {
     let mut s = Session::new();
-    let g = one(&run(&mut s, "toposolid", json!({"boundary": [[0, 0], [20000, 0], [20000, 20000], [0, 20000]], "points": [[0, 0, 0], [20000, 0, 2000], [20000, 20000, 2000], [0, 20000, 0]]})));
-    let r = one(&run(&mut s, "ground_region", json!({"boundary": [[5000, 5000], [15000, 5000], [15000, 15000], [5000, 15000]], "thickness": 100})));
+    let g = one(&run(
+        &mut s,
+        "toposolid",
+        json!({"boundary": [[0, 0], [20000, 0], [20000, 20000], [0, 20000]], "points": [[0, 0, 0], [20000, 0, 2000], [20000, 20000, 2000], [0, 20000, 0]]}),
+    ));
+    let r = one(&run(
+        &mut s,
+        "ground_region",
+        json!({"boundary": [[5000, 5000], [15000, 5000], [15000, 15000], [5000, 15000]], "thickness": 100}),
+    ));
     let b = reach(&s, r);
     close(b[0][2], 500.0, 1.0);
     close(b[1][2], 1600.0, 1.0);
@@ -373,9 +411,13 @@ fn an_array_follows_its_path_turning_with_it() {
 #[test]
 fn a_compound_wall_comes_apart_into_its_layers() {
     let mut s = Session::new();
-    run(&mut s, "type", json!({"category": "wall", "name": "Three", "layers": [
+    run(
+        &mut s,
+        "type",
+        json!({"category": "wall", "name": "Three", "layers": [
         {"function": "finish", "material": "Brick", "thickness": 100}, {"function": "structure", "material": "Concrete", "thickness": 150},
-        {"function": "finish", "material": "Plaster", "thickness": 15}]}));
+        {"function": "finish", "material": "Plaster", "thickness": 15}]}),
+    );
     let w = one(&run(&mut s, "wall", json!({"points": [[0, 0], [6000, 0]], "height": 3000, "type": "Three"})));
     run(&mut s, "window", json!({"wall": w, "offset": 3000, "sill": 900}));
     let was = volume(&s, w);
@@ -405,7 +447,8 @@ fn grids_and_levels_are_laid_out_from_their_spacings() {
     let mut s = Session::new();
     let r = run(&mut s, "grid_system", json!({"across": "6000, 2*7200", "up": [5000, 5000], "columns": true}));
     assert_eq!((ids(&r).len(), r["columns"].as_array().unwrap().len()), (7, 12));
-    let names: Vec<String> = s.model.elements.values().filter_map(|e| if let Element::Grid(g) = e { Some(g.name.clone()) } else { None }).collect();
+    let names: Vec<String> =
+        s.model.elements.values().filter_map(|e| if let Element::Grid(g) = e { Some(g.name.clone()) } else { None }).collect();
     assert_eq!(names, ["1", "2", "3", "4", "A", "B", "C"]);
     assert!(refused(&mut s, "grid_system", json!({"across": "600000*1"})).contains("mm"));
     let r = run(&mut s, "level_system", json!({"heights": "3600, 2*3000"}));
@@ -425,7 +468,11 @@ fn walls_and_railings_go_round_slabs() {
     close(lo, 0.0, 0.1);
     close(hi, 6000.0, 0.1);
     assert_eq!(ids(&run(&mut s, "edge_barrier", json!({"ids": [f], "kind": "railing", "edges": [0, 1]}))).len(), 2);
-    let r = one(&run(&mut s, "roof", json!({"boundary": [[9000, 0], [15000, 0], [15000, 4000], [9000, 4000]], "slope": 0, "level": "Level 1"})));
+    let r = one(&run(
+        &mut s,
+        "roof",
+        json!({"boundary": [[9000, 0], [15000, 0], [15000, 4000], [9000, 4000]], "slope": 0, "level": "Level 1"}),
+    ));
     assert_eq!(ids(&run(&mut s, "edge_barrier", json!({"ids": [r]}))).len(), 4);
 }
 
@@ -436,7 +483,11 @@ fn a_room_is_lined_open_at_its_doors_and_windows() {
     run(&mut s, "door", json!({"wall": w[0], "offset": 2000}));
     run(&mut s, "window", json!({"wall": w[1], "offset": 2000, "sill": 900}));
     let room = one(&run(&mut s, "room", json!({"point": [3000, 2000]})));
-    run(&mut s, "type", json!({"category": "wall", "name": "Tile", "layers": [{"function": "finish", "material": "Plaster", "thickness": 15}]}));
+    run(
+        &mut s,
+        "type",
+        json!({"category": "wall", "name": "Tile", "layers": [{"function": "finish", "material": "Plaster", "thickness": 15}]}),
+    );
     let f = ids(&run(&mut s, "finish_walls", json!({"ids": [room], "type": "Tile", "height": 2700})));
     assert_eq!(f.len(), 4);
     let open = f.iter().filter(|id| !ids(&run(&mut s.clone(), "voids_in", json!({"ids": [**id]}))).is_empty()).count();
@@ -471,15 +522,31 @@ fn mullions_take_other_sections() {
     assert!(volume(&s, w) < was);
     run(&mut s, "type", json!({"category": "mullion", "name": "50 x 150", "profile": "rectangle"}));
     close(volume(&s, w), was, 1e-9);
-    assert!(refused(&mut s, "type", json!({"category": "mullion", "name": "x", "width": 50, "depth": 50, "profile": [[0, 0], [10, 10], [10, 0], [0, 10]]})).contains("section"));
+    assert!(
+        refused(
+            &mut s,
+            "type",
+            json!({"category": "mullion", "name": "x", "width": 50, "depth": 50, "profile": [[0, 0], [10, 10], [10, 0], [0, 10]]})
+        )
+        .contains("section")
+    );
 }
 
 #[test]
 fn a_form_s_solid_is_what_a_file_says() {
     let v = json!({"shape": "blend", "ring": [[0, 0], [1000, 0], [0, 1000]], "height": 100});
     let s: Solid = serde_json::from_value(v).unwrap();
-    assert_eq!(s, Solid::Blend { ring: vec![P2(0.0, 0.0), P2(1000.0, 0.0), P2(0.0, 1000.0)], height: 100.0, scale: 1.0, twist: 0.0, lean: P2(0.0, 0.0) });
-    assert!(matches!(serde_json::from_value::<Made>(json!({"kind": "embed", "host": "x", "wall": "y"})), Err(_)));
+    assert_eq!(
+        s,
+        Solid::Blend {
+            ring: vec![P2(0.0, 0.0), P2(1000.0, 0.0), P2(0.0, 1000.0)],
+            height: 100.0,
+            scale: 1.0,
+            twist: 0.0,
+            lean: P2(0.0, 0.0)
+        }
+    );
+    assert!(serde_json::from_value::<Made>(json!({"kind": "embed", "host": "x", "wall": "y"})).is_err());
 }
 
 /// Drags handle `h` of element `id` by `by` in the 3D view, as the window does.
@@ -506,7 +573,8 @@ fn points_and_sides_drag_in_the_3d_view_whatever_the_element() {
     let form = one(&run(&mut s, "model_in_place", json!({"boundary": ring, "height": 5000})));
     run(&mut s, "rotate", json!({"ids": [form], "about": [0, 0], "angle": 90}));
     let spread = |s: &Session, id: Id| {
-        let q: Vec<P2> = handles::of(&s.model, id).into_iter().filter(|(h, _)| matches!(h, Handle::Vertex(_))).map(|(_, q)| P2(q[0], q[1])).collect();
+        let q: Vec<P2> =
+            handles::of(&s.model, id).into_iter().filter(|(h, _)| matches!(h, Handle::Vertex(_))).map(|(_, q)| P2(q[0], q[1])).collect();
         geom::area(&q)
     };
     for id in [slab, ceiling, roof, ground, mass, shaft, form] {
@@ -588,4 +656,250 @@ fn a_stair_a_ramp_and_a_curtain_wall_s_grid_drag_in_the_3d_view() {
     close(lines(&s, "vertical")[0], up[0] + 100.0, 1.0);
     drag(&mut s, wall, Handle::Row(0), [0.0, 0.0, 150.0]);
     close(lines(&s, "horizontal")[0], across[0] + 150.0, 1.0);
+}
+
+fn parameter(s: &Session, id: Id, name: &str) -> f64 {
+    s.model.families[&component(s, id).family].parameters.iter().find(|p| p.name == name).and_then(|p| p.value.as_f64()).unwrap()
+}
+
+#[test]
+fn a_cladding_is_panels_with_open_joints_that_meet_at_corners_and_leave_openings() {
+    let mut s = Session::new();
+    let w = one(&run(&mut s, "wall", json!({"points": [[0, 0], [6000, 0]], "height": 3000})));
+    let k = one(&run(&mut s, "cladding", json!({"ids": [w], "across": 1000, "up": 500, "joint": 10, "thickness": 20, "out": 60})));
+    close(parameter(&s, k, "Panels"), 36.0, 0.1);
+    // Six by six, 10 mm between two.
+    close(parameter(&s, k, "Area m2"), (6.0 - 0.05) * (3.0 - 0.05), 0.001);
+    close(volume(&s, k), (6.0 - 0.05) * (3.0 - 0.05) * 0.02, 0.0005);
+    let (own, b) = (reach(&s, w), reach(&s, k));
+    close(b[1][1] - own[1][1], 70.0, 0.1);
+    close(b[0][1] - own[1][1], 50.0, 0.1);
+    let whole = volume(&s, k);
+    run(&mut s, "window", json!({"wall": w, "offset": 3000, "sill": 900}));
+    assert!(volume(&s, k) < whole - 0.01, "open where the window is");
+    run(&mut s, "edit_made", json!({"ids": [k], "stagger": 0.5}));
+    run(&mut s, "modify", json!({"id": w, "height": 4000}));
+    close(reach(&s, k)[1][2], 4000.0, 0.1);
+    // Round a box its panels meet at the corners, half a joint short of it on either side.
+    let form =
+        one(&run(&mut s, "model_in_place", json!({"boundary": [[20000, 0], [22000, 0], [22000, 2000], [20000, 2000]], "height": 3000})));
+    let k = one(&run(&mut s, "cladding", json!({"ids": [form], "across": 0, "up": 0, "joint": 10, "thickness": 20, "out": 60})));
+    close(parameter(&s, k, "Panels"), 4.0, 0.1);
+    let b = reach(&s, k);
+    close(b[0][0], 20000.0 - 70.0, 0.1);
+    close(volume(&s, k), 4.0 * 3.0 * 0.02 * (2.0 - 0.01) * (2.12 / 2.0), 0.003);
+    let round = one(&run(
+        &mut s,
+        "model_in_place",
+        json!({"shape": "revolve", "at": [30000, 0], "profile": "cylinder", "width": 7000, "height": 3000}),
+    ));
+    let k = one(&run(&mut s, "cladding", json!({"ids": [round], "across": 1200, "up": 1000})));
+    assert!(parameter(&s, k, "Area m2") > 60.0);
+}
+
+#[test]
+fn spiders_stand_behind_the_crossings_of_the_glass_they_hold() {
+    let mut s = Session::new();
+    let w = one(&run(&mut s, "wall", json!({"points": [[0, 0], [6000, 0]], "height": 4000})));
+    let bare = one(&run(&mut s, "cladding", json!({"ids": [w], "across": 2000, "up": 2000, "out": 200})));
+    let k = one(&run(&mut s, "cladding", json!({"ids": [w], "across": 2000, "up": 2000, "out": 200, "spiders": true})));
+    let forms = |id| s.model.families[&component(&s, id).family].forms.len();
+    assert_eq!((forms(bare), forms(k)), (1, 2));
+    let b = reach(&s, k);
+    assert!(b[0][1] < reach(&s, bare)[0][1] - 50.0, "{b:?}");
+    let e = refused(&mut s, "cladding", json!({"ids": [w], "stagger": 2}));
+    assert!(e.contains("stagger"), "{e}");
+}
+
+#[test]
+fn a_mesh_lies_in_its_slab_clear_of_its_faces_and_openings() {
+    let mut s = Session::new();
+    let f = one(&run(&mut s, "floor", json!({"boundary": [[0, 0], [4000, 0], [4000, 3000], [0, 3000]]})));
+    let slab = reach(&s, f);
+    let made = ids(&run(&mut s, "reinforcement_mesh", json!({"ids": [f], "face": "both", "wires": 10, "spacing": 200, "cover": 30})));
+    assert_eq!(made.len(), 2);
+    for id in &made {
+        let b = reach(&s, *id);
+        assert!(b[0][2] > slab[0][2] + 29.0 && b[1][2] < slab[1][2] - 29.0, "{b:?} in {slab:?}");
+        close(b[0][0], 30.0, 0.2);
+        close(b[1][1], 2970.0, 0.2);
+    }
+    // 15 wires 3.94 m long and 20 of 2.94 m, 0.617 kg/m.
+    close(parameter(&s, made[0], "Weight kg"), (15.0 * 3.94 + 20.0 * 2.94) * 0.6165, 0.5);
+    run(&mut s, "edit_made", json!({"ids": [made[0]], "spacing": 100}));
+    assert!(parameter(&s, made[0], "Weight kg") > 140.0);
+    let w = one(&run(&mut s, "wall", json!({"points": [[0, 9000], [4000, 9000]], "height": 3000})));
+    let m = ids(&run(&mut s, "reinforcement_mesh", json!({"ids": [w], "wires": [8, 6], "spacing": [200, 300]})));
+    assert_eq!(m.len(), 2);
+    let own = reach(&s, w);
+    for id in m {
+        let b = reach(&s, id);
+        assert!(b[0][1] > own[0][1] && b[1][1] < own[1][1], "{b:?} in {own:?}");
+    }
+    let e = refused(&mut s, "reinforcement_mesh", json!({"ids": [w], "face": "top"}));
+    assert!(e.contains("exterior"), "{e}");
+}
+
+#[test]
+fn a_steel_connection_stands_on_the_face_of_the_column_its_beam_runs_into() {
+    let mut s = Session::new();
+    let k = one(&run(&mut s, "structural_column", json!({"at": [0, 0], "height": 4000})));
+    let b = one(&run(&mut s, "beam", json!({"points": [[0, 0], [6000, 0]], "offset": 3000})));
+    let face = reach(&s, k)[1][0];
+    for (kind, _) in crate::made::JOININGS {
+        let j = one(&run(&mut s, "steel_connection", json!({"ids": [b], "kind": kind, "end": "start"})));
+        assert!(volume(&s, j) > 0.0, "{kind}");
+        if kind == "end_plate" {
+            let Some(Made::Joint { support, .. }) = component(&s, j).made.as_deref() else { panic!() };
+            assert_eq!(support.and_then(|g| s.model.elements.id(g)), Some(k));
+            close(component(&s, j).at.0, face, 0.1);
+            run(&mut s, "edit_made", json!({"ids": [j], "thickness": 25, "rows": 3}));
+            run(&mut s, "delete", json!({"ids": [k]}));
+            close(component(&s, j).at.0, 0.0, 0.1);
+            run(&mut s, "undo", json!({}));
+            close(component(&s, j).at.0, face, 0.1);
+        }
+    }
+    let both = ids(&run(&mut s, "steel_connection", json!({"ids": [b]})));
+    assert_eq!(both.len(), 2);
+    run(&mut s, "delete", json!({"ids": [b]}));
+    assert!(both.iter().all(|id| s.model.elements.get(*id).is_none()), "they go with their beam");
+}
+
+#[test]
+fn a_path_over_the_ground_lies_on_it_with_its_kerbs() {
+    let mut s = Session::new();
+    run(
+        &mut s,
+        "toposolid",
+        json!({"boundary": [[0, 0], [20000, 0], [20000, 20000], [0, 20000]], "points": [[0, 0, 0], [20000, 0, 2000], [20000, 20000, 2000], [0, 20000, 0]]}),
+    );
+    let made = ids(&run(
+        &mut s,
+        "path",
+        json!({"points": [[2000, 5000], [12000, 5000], [12000, 15000]], "width": 2000, "ground": true, "kerb_width": 100}),
+    ));
+    assert_eq!(made.len(), 3);
+    let b = reach(&s, made[0]);
+    close(b[0][2], 200.0, 1.0);
+    close(b[1][2], 1380.0, 1.0);
+    let e = refused(&mut s, "path", json!({"points": [[50000, 5000], [60000, 5000]], "ground": true}));
+    assert!(e.contains("toposolid"), "{e}");
+}
+
+#[test]
+fn a_wall_type_s_sweeps_run_along_every_wall_of_it() {
+    let mut s = Session::new();
+    let walls = ids(&run(&mut s, "wall", json!({"points": [[0, 0], [6000, 0], [6000, 4000]], "height": 3000, "type": "Generic - 200mm"})));
+    let r = run(&mut s, "wall_sweep", json!({"ids": [walls[0]], "width": 30, "depth": 100, "height": 1000, "in_type": true}));
+    assert_eq!(r["types"], json!(["Generic - 200mm"]));
+    let sweeps = |s: &Session| -> Vec<Id> {
+        s.model.elements.iter().filter(|(_, e)| matches!(e, Element::Component(c) if c.made.is_some())).map(|(id, _)| *id).collect()
+    };
+    let all = sweeps(&s);
+    assert_eq!(all.len(), 1);
+    let hosts = |s: &Session| component(s, sweeps(s)[0]).made.as_deref().unwrap().hosts().len();
+    assert_eq!(hosts(&s), 2);
+    run(&mut s, "wall", json!({"points": [[0, 9000], [6000, 9000]], "height": 3000, "type": "Generic - 200mm"}));
+    assert_eq!((sweeps(&s).len(), hosts(&s)), (1, 3), "a wall drawn since has it too");
+    // Changed anywhere it is changed in the type; deleted, it is off the type.
+    run(&mut s, "edit_made", json!({"ids": [all[0]], "height": 2000}));
+    assert_eq!(s.model.types.wall["Generic - 200mm"].sweeps[0].height, 2000.0);
+    close(reach(&s, sweeps(&s)[0])[0][2], 2000.0, 0.1);
+    run(&mut s, "wall_reveal", json!({"ids": [walls[0]], "height": 500, "in_type": true}));
+    assert_eq!(sweeps(&s).len(), 2);
+    run(&mut s, "modify", json!({"ids": [walls[1]], "type": "Exterior - 300mm"}));
+    assert_eq!(hosts(&s), 2);
+    run(&mut s, "delete", json!({"ids": [all[0]]}));
+    assert_eq!(s.model.types.wall["Generic - 200mm"].sweeps.len(), 1);
+    assert_eq!(sweeps(&s).len(), 1);
+    run(&mut s, "undo", json!({}));
+    assert_eq!(sweeps(&s).len(), 2);
+    run(&mut s, "type", json!({"category": "wall", "name": "Generic - 200mm", "sweeps": null}));
+    assert!(sweeps(&s).is_empty());
+}
+
+#[test]
+fn a_mullion_type_takes_the_section_lines_draw() {
+    let mut s = Session::new();
+    let lines = ids(&run(
+        &mut s,
+        "detail_line",
+        json!({"view": "Level 1", "points": [[0, 0], [60, 0], [60, 100], [30, 150], [0, 100]], "closed": true}),
+    ));
+    let r = run(&mut s, "mullion_profile", json!({"ids": lines, "name": "Fin"}));
+    assert_eq!((r["width"].as_f64(), r["depth"].as_f64()), (Some(60.0), Some(150.0)));
+    let Some(crate::curtain::Section::Drawn(ring)) = s.model.types.mullion["Fin"].section() else { panic!("not drawn") };
+    assert_eq!(ring.len(), 5);
+    // Drawn a line at a time, the same.
+    let mut each = Vec::new();
+    for (a, b) in [([0, 0], [60, 0]), ([60, 0], [60, 100]), ([60, 100], [0, 100]), ([0, 100], [0, 0])] {
+        each.extend(ids(&run(&mut s, "detail_line", json!({"view": "Level 1", "points": [a, b]}))));
+    }
+    let r = run(&mut s, "mullion_profile", json!({"ids": each, "corner": true}));
+    assert_eq!((r["category"].as_str(), r["width"].as_f64()), (Some("cornermullion"), Some(60.0)));
+    let open = ids(&run(&mut s, "detail_line", json!({"view": "Level 1", "points": [[0, 0], [60, 0], [60, 100]]})));
+    let e = refused(&mut s, "mullion_profile", json!({"ids": open}));
+    assert!(e.contains("don't close"), "{e}");
+}
+
+#[test]
+fn a_curtain_system_s_grid_slants_or_turns_and_cladding_turns_on_flat_faces() {
+    let mut s = Session::new();
+    let form = one(&run(&mut s, "model_in_place", json!({"boundary": [[0, 0], [6000, 0], [6000, 4000], [0, 4000]], "height": 3000})));
+    let grid = one(&run(&mut s, "curtain_system", json!({"ids": [form], "faces": "top", "across": 1000, "up": 1000, "glass": 0})));
+    let section = 0.05 * 0.15;
+    // The edges, 5 bars of 4 m and 3 of 6 m.
+    close(volume(&s, grid) / section, 20.0 + 20.0 + 18.0, 0.1);
+    run(&mut s, "edit_made", json!({"id": grid, "pattern": "diagrid"}));
+    // Diamonds 1 m wide and high: lines 0.7071 m apart over 24 m2, each way, less what lies within a mullion of the corners.
+    close(volume(&s, grid) / section, 20.0 + 2.0 * 24.0 / 0.5f64.sqrt(), 3.0);
+    run(&mut s, "edit_made", json!({"id": grid, "pattern": "grid", "angle": 30}));
+    close(volume(&s, grid) / section, 20.0 + 2.0 * 24.0, 5.0);
+    run(&mut s, "edit_made", json!({"id": grid, "angle": 0}));
+    close(volume(&s, grid) / section, 58.0, 0.1);
+    let clad = one(&run(&mut s, "cladding", json!({"ids": [form], "faces": "top", "across": 1000, "up": 500, "joint": 0})));
+    close(volume(&s, clad), 24.0 * 0.02, 0.001);
+    run(&mut s, "edit_made", json!({"id": clad, "angle": 45}));
+    close(volume(&s, clad), 24.0 * 0.02, 0.001);
+    // Round a curve they stay upright.
+    let round = one(&run(
+        &mut s,
+        "model_in_place",
+        json!({"shape": "revolve", "at": [20000, 0], "profile": "cylinder", "width": 6000, "height": 4000}),
+    ));
+    assert!(refused(&mut s, "curtain_system", json!({"ids": [round], "pattern": "diagrid"})).contains("curved"));
+    assert!(refused(&mut s, "cladding", json!({"ids": [round], "faces": "sides", "angle": 10})).contains("curved"));
+}
+
+#[test]
+fn a_beam_is_coped_round_the_one_it_runs_into() {
+    let mut s = Session::new();
+    run(&mut s, "type", json!({"category": "beam", "name": "I", "width": 200, "depth": 400, "shape": "i", "web": 10, "flange": 16}));
+    let main = one(&run(&mut s, "beam", json!({"points": [[0, -2000], [0, 2000]], "type": "I", "offset": 3000})));
+    let cut = one(&run(&mut s, "beam", json!({"points": [[0, 0], [4000, 0]], "type": "I", "offset": 3000})));
+    let far = one(&run(&mut s, "beam", json!({"points": [[0, 6000], [4000, 6000]], "type": "I", "offset": 3000})));
+    let (was, other) = (volume(&s, cut), volume(&s, main));
+    let made = one(&run(&mut s, "cope", json!({"ids": [cut], "by": main, "gap": 10})));
+    // Each flange 110 mm back from the middle line, the web 15 in it and 110 for 10 mm past the flanges.
+    let flanges = 2.0 * 0.2 * 0.016 * 0.110;
+    let web = 0.01 * ((0.4 - 0.032 - 0.02) * 0.015 + 0.02 * 0.110);
+    // It runs on to the middle line, where a joint stopped it at the other's flanges.
+    let whole = 4.0 * (2.0 * 0.2 * 0.016 + 0.01 * (0.4 - 0.032));
+    let coped = volume(&s, cut);
+    close(whole - coped, flanges + web, 1e-5);
+    close(volume(&s, main), other, 1e-9);
+    // The IFC file has the cut as openings in the coped beam alone.
+    let ifc = crate::ifc::export(&s.model);
+    let beam =
+        ifc.lines().find(|l| l.contains("=IFCBEAM(") && l.contains(&format!("'{cut}'"))).unwrap().split('=').next().unwrap().to_string();
+    let voids: Vec<&str> = ifc.lines().filter(|l| l.contains("=IFCRELVOIDSELEMENT(")).collect();
+    assert!(voids.len() == 1 && voids[0].contains(&format!(",{beam},")), "{beam} {voids:?}");
+    // It goes with the beam it is cut by, and closes when it is deleted.
+    run(&mut s, "edit_made", json!({"ids": [made], "gap": 30}));
+    assert!(coped - volume(&s, cut) > 1e-4);
+    run(&mut s, "delete", json!({"ids": [made]}));
+    close(volume(&s, cut), was, 1e-9);
+    assert!(refused(&mut s, "cope", json!({"ids": [far], "by": main})).contains("don't meet"));
+    assert!(refused(&mut s, "cope", json!({"ids": [cut], "by": cut})).contains("itself"));
 }

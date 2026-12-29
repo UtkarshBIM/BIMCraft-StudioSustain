@@ -38,6 +38,7 @@ A row is ticked when its command, its tests and its button are in.
 | 31 | Openings for Runs, run again | The openings it made that no run goes through any more are deleted | Yes |
 | 32 | Sloped Glazing | A roof of glass with mullions that follow it | Yes |
 
-Not built, and why it isn't a small step: parts and assemblies (elements worked out of others, everywhere they're drawn, listed and
-exported), curtain systems on any face, stacked walls as one type, steel connections, fabric reinforcement, and 3D snapping
-to the same guides a plan has.
+The second round, for 1.5.0, is listed in [shaping](areas/shaping.md).
+
+Not built: assemblies with views of their own, stacked walls as one type, steel connections checked for strength, parts that
+follow what they were made of (Create Parts replaces it), and 3D snapping to the same guides a plan has.

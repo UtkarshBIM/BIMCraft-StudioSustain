@@ -51,6 +51,7 @@ mod footer;
 mod framing_diagram;
 mod framing_members;
 mod framing_ui;
+mod gizmo;
 mod gpu;
 mod halftone;
 mod plugin_form;
@@ -7254,7 +7255,9 @@ impl BimApp {
         match self.tool {
             Tool::Wall(_) => self.draw_panel(ui, draw::Target::Wall),
             Tool::DetailLine(_) => self.draw_panel(ui, draw::Target::Detail),
-            _ if self.target() == Some(draw::Target::Path) && (self.plan_level().is_some() || self.sheet == Sheet::View3D) => self.draw_panel(ui, draw::Target::Path),
+            _ if self.target() == Some(draw::Target::Path) && (self.plan_level().is_some() || self.sheet == Sheet::View3D) => {
+                self.draw_panel(ui, draw::Target::Path)
+            }
             _ => {}
         }
         // Detail lines selected, or sketch lines picked: Join into Polyline and Explode Polyline.
@@ -7658,7 +7661,9 @@ impl BimApp {
                 }
                 self.modelling_small(ui, &["join_geometry"]);
             });
-            for pair in [["divide", "merge"], ["split_at_levels", "create_parts"], ["distribute", "array_path"], ["voids_in", "selection_set"]] {
+            for pair in
+                [["divide", "merge"], ["split_at_levels", "create_parts"], ["distribute", "array_path"], ["voids_in", "selection_set"]]
+            {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     self.modelling_small(ui, &pair);
@@ -8440,6 +8445,8 @@ impl BimApp {
                     "Click where the new level goes: at the height of what is under the cursor, or, turned to a side with the triad, anywhere."
                 );
             }
+            // What draws on the face under the cursor asks for what it asks in a plan.
+            (Sheet::View3D, tool) if orbit::draws_on_faces(tool) => {}
             // A paste follows the cursor in these views as in a plan; a section's level lines are picked.
             (Sheet::Section(_) | Sheet::Paper(_), Tool::Paste) | (Sheet::Section(_), Tool::PickLevel) => {}
             (Sheet::View3D | Sheet::Section(_) | Sheet::Paper(_), _) => {

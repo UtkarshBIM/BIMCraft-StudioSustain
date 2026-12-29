@@ -522,7 +522,21 @@ pub fn element_curve_at(m: &Model, id: Id, at: P2, reach: f64) -> Option<Curve> 
         let cad = m.cads.get(&ci.cad)?;
         return crate::cad::nearest_line(cad, ci, at, reach);
     }
-    element_curve(m, id)
+    element_curve(m, id).or_else(|| slab_edge_at(m, id, at, reach))
+}
+
+/// The edge of a floor's, a ceiling's, a roof's or the ground's outline nearest `at`, within `reach` mm of it.
+fn slab_edge_at(m: &Model, id: Id, at: P2, reach: f64) -> Option<Curve> {
+    let ring = match m.elements.get(id)? {
+        Element::Floor(f) => &f.boundary,
+        Element::Ceiling(c) => &c.boundary,
+        Element::Roof(r) => &r.boundary,
+        Element::Toposolid(t) => &t.boundary,
+        _ => return None,
+    };
+    let near = |(a, b): &(P2, P2)| crate::geom::dist_to_segment(at, *a, *b);
+    let edge = crate::geom::ring_edges(ring).min_by(|a, b| near(a).total_cmp(&near(b)))?;
+    (near(&edge) <= reach).then(|| Curve::line(edge.0, edge.1))
 }
 
 /// Every line Pick Lines takes with Tab of element `id` at `at`: a CAD drawing's with all that goes on from it end to end
