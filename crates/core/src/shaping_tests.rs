@@ -98,6 +98,12 @@ fn a_form_of_each_shape_has_the_volume_it_should_and_faces_out() {
     close(volume(&s, id), 0.02 * 5.06, 0.004);
     let id = one(&run(&mut s, "model_in_place", json!({"shape": "sweep", "points": [[0, 0], [3000, 0], [3000, 2000], [0, 2000], [0, 0]], "profile": "rectangle", "width": 100, "depth": 200})));
     close(volume(&s, id), 0.02 * 10.0, 0.002);
+    // A circle, as the Draw panel gives it, of many points.
+    let ring: Vec<[f64; 2]> = (0..200).map(|i| (f64::from(i) * 1.8).to_radians()).map(|a| [1000.0 * a.cos(), 1000.0 * a.sin()]).collect();
+    let id = one(&run(&mut s, "model_in_place", json!({"boundary": ring, "height": 1000})));
+    close(volume(&s, id), pi, 0.01);
+    run(&mut s, "curtain_system", json!({"ids": [id], "across": 500, "up": 500}));
+    run(&mut s, "model_line", json!({"points": ring, "closed": true}));
     assert!(refused(&mut s, "model_in_place", json!({"boundary": [[0, 0], [3000, 1000], [3000, 0], [0, 2000]]})).contains("cross"));
 }
 
@@ -520,7 +526,7 @@ fn points_and_sides_drag_in_the_3d_view_whatever_the_element() {
     drag(&mut s, tube, Handle::Rise(2), [0.0, 0.0, 900.0]);
     drag(&mut s, tube, Handle::Vertex(2), [500.0, 0.0, 0.0]);
     assert!(reach(&s, tube)[1][2] > 900.0 && reach(&s, tube)[1][0] > 3400.0);
-    let rail = one(&run(&mut s, "railing", json!({"points": [[0, 9000], [3000, 9000], [3000, 12000]]})));
+    let rail = one(&run(&mut s, "railing", json!({"path": [[0, 9000], [3000, 9000], [3000, 12000]]})));
     drag(&mut s, rail, Handle::Vertex(1), [500.0, 0.0, 0.0]);
     drag(&mut s, rail, Handle::Top, [0.0, 0.0, 300.0]);
     let foot = one(&run(&mut s, "footing", json!({"at": [0, 0]})));

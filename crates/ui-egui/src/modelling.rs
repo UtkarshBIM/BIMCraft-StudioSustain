@@ -591,7 +591,407 @@ pub(crate) const ITEMS: &[Item] = &[
             GROUP,
         ],
     },
+    Item {
+        command: "model_in_place",
+        label: "Model In-Place",
+        tip: msg!(
+            "Model In-Place: a solid drawn in the project: an outline raised or blended to another top, a shape turned round an axis or swept along a path; as a Void it cuts what is selected"
+        ),
+        icon: Icon::InPlace,
+        takes: Takes::Path(3),
+        fields: &[
+            choice(
+                "shape",
+                msg!("Form"),
+                &[
+                    ("extrusion", msg!("Extrusion")),
+                    ("blend", msg!("Blend")),
+                    ("revolve", msg!("Revolve")),
+                    ("sweep", msg!("Sweep")),
+                ],
+            ),
+            flag("void", msg!("Void")),
+            choice(
+                "revolved",
+                msg!("Profile"),
+                &[
+                    ("cylinder", msg!("Cylinder")),
+                    ("cone", msg!("Cone")),
+                    ("dome", msg!("Dome")),
+                    ("sphere", msg!("Sphere")),
+                    ("ring", msg!("Ring")),
+                    ("bowl", msg!("Bowl")),
+                ],
+            ),
+            choice(
+                "swept",
+                msg!("Profile"),
+                &[
+                    ("round", msg!("Round")),
+                    ("rectangle", msg!("Rectangle")),
+                    ("half_round", msg!("Half Round")),
+                    ("triangle", msg!("Triangle")),
+                ],
+            ),
+            open("width", msg!("Width")),
+            open("depth", msg!("Depth")),
+            open("height", msg!("Height")),
+            number("scale", msg!("Top Scale"), "1"),
+            number("twist", msg!("Twist"), "0"),
+            length("lean_x", msg!("Lean X"), 0.0),
+            length("lean_y", msg!("Lean Y"), 0.0),
+            number("angle", msg!("Angle"), "360"),
+            length("offset", msg!("Offset"), 0.0),
+            choice("class", msg!("Category"), CLASSES),
+            Field { key: "name", label: msg!("Name"), kind: Kind::Text("") },
+            MATERIAL,
+        ],
+    },
+    Item {
+        command: "cut_openings",
+        label: "Cut Opening",
+        tip: msg!("Cut Opening: select walls, slabs, roofs, columns or beams, then draw the outline of the opening that goes through them all"),
+        icon: Icon::CutOpening,
+        takes: Takes::Path(3),
+        fields: &[open("from", msg!("From Height")), open("to", msg!("To Height"))],
+    },
+    Item {
+        command: "wall_niche",
+        label: "Wall Niche",
+        tip: msg!("Wall Niche: click a wall where a recess goes in its face"),
+        icon: Icon::WallNiche,
+        takes: Takes::Clicks(1),
+        fields: &[
+            length("width", msg!("Width"), 600.0),
+            length("height", msg!("Height"), 900.0),
+            length("sill", msg!("Sill Height"), 900.0),
+            open("depth", msg!("Depth")),
+            choice("side", msg!("Side"), &[("", msg!("As Clicked")), ("interior", msg!("Interior")), ("exterior", msg!("Exterior"))]),
+        ],
+    },
+    Item {
+        command: "beam_opening",
+        label: "Beam Opening",
+        tip: msg!("Beam Opening: openings through the webs of the selected beams, evenly along them, for pipes and ducts"),
+        icon: Icon::BeamOpening,
+        takes: Takes::Selection(&["beam"], 1),
+        fields: &[
+            number("count", msg!("Number"), "1"),
+            choice("profile", msg!("Shape"), &[("round", msg!("Round")), ("rectangle", msg!("Rectangle"))]),
+            length("width", msg!("Width"), 200.0),
+            length("height", msg!("Height"), 200.0),
+            length("up", msg!("Above Middle"), 0.0),
+        ],
+    },
+    Item {
+        command: "embed_wall",
+        label: "Embed Wall",
+        tip: msg!("Embed Wall: the selected wall, drawn inside another, opens it: a curtain wall as a shopfront in a masonry wall"),
+        icon: Icon::EmbedWall,
+        takes: Takes::Selection(&["wall"], 1),
+        fields: &[],
+    },
+    Item {
+        command: "curtain_system",
+        label: "Curtain System",
+        tip: msg!("Curtain System: mullions and glass on the faces of the selected masses, forms, slabs, roofs or walls, following them"),
+        icon: Icon::CurtainSystem,
+        takes: Takes::Selection(&[], 1),
+        fields: &[
+            choice("faces", msg!("Faces"), &[("sides", msg!("Sides")), ("top", msg!("Top")), ("all", msg!("All"))]),
+            length("across", msg!("Spacing Across"), 1500.0),
+            length("up", msg!("Spacing Up"), 3000.0),
+            length("width", msg!("Mullion Width"), 50.0),
+            length("depth", msg!("Mullion Depth"), 150.0),
+            length("glass", msg!("Glass Thickness"), 24.0),
+            open("out", msg!("Offset from Face")),
+            Field { key: "material", label: msg!("Mullion Material"), kind: Kind::Material },
+            Field { key: "pane", label: msg!("Panel Material"), kind: Kind::Material },
+        ],
+    },
+    Item {
+        command: "split_face",
+        label: "Split Face",
+        tip: msg!(
+            "Split Face: a region of a face in a material of its own; with a wall selected, its extents, with a floor, a roof or the ground, its outline drawn"
+        ),
+        icon: Icon::SplitFace,
+        takes: Takes::Path(3),
+        fields: &[
+            choice("side", msg!("Side"), &[("exterior", msg!("Exterior")), ("interior", msg!("Interior"))]),
+            open("from", msg!("From Start")),
+            open("to", msg!("To")),
+            length("bottom", msg!("Bottom"), 0.0),
+            length("top", msg!("Top"), 1200.0),
+            length("thickness", msg!("Thickness"), 2.0),
+            Field { key: "name", label: msg!("Name"), kind: Kind::Text("") },
+            MATERIAL,
+        ],
+    },
+    Item {
+        command: "ground_region",
+        label: "Sub-Division",
+        tip: msg!("Sub-Division: draw a lawn, a road or a plaza on the ground; it lies on it and follows it"),
+        icon: Icon::SubDivision,
+        takes: Takes::Path(3),
+        fields: &[
+            Field { key: "name", label: msg!("Name"), kind: Kind::Text("") },
+            length("thickness", msg!("Thickness"), 50.0),
+            MATERIAL,
+        ],
+    },
+    Item {
+        command: "column_head",
+        label: "Column Head",
+        tip: msg!("Column Head: a drop panel or a capital at the top of each selected column"),
+        icon: Icon::ColumnHead,
+        takes: Takes::Selection(&["structuralcolumn", "column"], 1),
+        fields: &[
+            choice("kind", msg!("Kind"), &[("drop", msg!("Drop Panel")), ("capital", msg!("Capital"))]),
+            open("width", msg!("Width")),
+            open("depth", msg!("Depth")),
+            open("height", msg!("Height")),
+            MATERIAL,
+        ],
+    },
+    Item {
+        command: "beam_plates",
+        label: "Beam Plates",
+        tip: msg!("Beam Plates: end plates and stiffeners on the selected beams"),
+        icon: Icon::BeamPlates,
+        takes: Takes::Selection(&["beam"], 1),
+        fields: &[
+            flag("ends", msg!("End Plates")),
+            open("spacing", msg!("Stiffener Spacing")),
+            length("thickness", msg!("Thickness"), 12.0),
+            length("past", msg!("Past the Section"), 0.0),
+            MATERIAL,
+        ],
+    },
+    Item {
+        command: "slanted_column",
+        label: "Slanted Column",
+        tip: msg!("Slanted Column: click its foot, then where its head stands"),
+        icon: Icon::SlantedColumn,
+        takes: Takes::Clicks(2),
+        fields: &[
+            choice("profile", msg!("Shape"), &[("rectangle", msg!("Rectangle")), ("round", msg!("Round"))]),
+            length("width", msg!("Width"), 300.0),
+            length("depth", msg!("Depth"), 300.0),
+            open("height", msg!("Height")),
+            number("scale", msg!("Top Scale"), "1"),
+            MATERIAL,
+        ],
+    },
+    Item {
+        command: "downpipe",
+        label: "Downpipe",
+        tip: msg!("Downpipe: click where a rainwater pipe comes down; with From Gutter, the gutter's outlet first, then the wall"),
+        icon: Icon::Downpipe,
+        takes: Takes::Clicks(1),
+        fields: &[
+            flag("neck", msg!("From Gutter")),
+            choice("profile", msg!("Shape"), &[("round", msg!("Round")), ("rectangle", msg!("Rectangle"))]),
+            length("width", msg!("Width"), 100.0),
+            open("top", msg!("Top")),
+            length("bottom", msg!("Bottom"), 150.0),
+            open("shoe", msg!("Shoe")),
+            MATERIAL,
+        ],
+    },
+    Item {
+        command: "model_line",
+        label: "Model Line",
+        tip: msg!("Model Line: a line in the model that every view shows; draw it with any shape of the Draw panel"),
+        icon: Icon::ModelLine,
+        takes: Takes::Path(2),
+        fields: &[length("width", msg!("Width"), 5.0), length("offset", msg!("Offset"), 0.0), MATERIAL],
+    },
+    Item {
+        command: "split_at_levels",
+        label: "Split at Levels",
+        tip: msg!("Split at Levels: the selected walls and columns cut into a piece for each storey they pass"),
+        icon: Icon::SplitLevels,
+        takes: Takes::Selection(&["wall", "structuralcolumn", "column"], 1),
+        fields: &[],
+    },
+    Item {
+        command: "divide",
+        label: "Divide",
+        tip: msg!("Divide: the selected walls, runs or floors cut into equal parts, or parts of a length: precast panels, pour strips"),
+        icon: Icon::Divide,
+        takes: Takes::Selection(&["wall", "floor", "beam", "pipe", "duct", "conduit", "cabletray"], 1),
+        fields: &[
+            number("count", msg!("Number"), "2"),
+            open("spacing", msg!("Length")),
+            flag("rest", msg!("Whole Lengths, Then the Rest")),
+            length("gap", msg!("Joint Gap"), 0.0),
+            open("across", msg!("Floors Across")),
+            number("angle", msg!("Angle"), ""),
+        ],
+    },
+    Item {
+        command: "merge",
+        label: "Merge",
+        tip: msg!("Merge: the selected walls or runs in line, or floors that touch, become one"),
+        icon: Icon::Merge,
+        takes: Takes::Selection(&[], 2),
+        fields: &[],
+    },
+    Item {
+        command: "distribute",
+        label: "Distribute",
+        tip: msg!("Distribute: the selected elements spaced evenly between the first and the last"),
+        icon: Icon::Distribute,
+        takes: Takes::Selection(&[], 2),
+        fields: &[
+            choice(
+                "along",
+                msg!("Along"),
+                &[("auto", msg!("Automatic")), ("x", "X"), ("y", "Y"), ("z", "Z"), ("line", msg!("The Line Between Them"))],
+            ),
+            open("spacing", msg!("Spacing")),
+            flag("gaps", msg!("Even Clear Distances")),
+        ],
+    },
+    Item {
+        command: "array_path",
+        label: "Array Along Path",
+        tip: msg!("Array Along Path: draw a path; the selection is copied along it, each copy turned with it"),
+        icon: Icon::ArrayPath,
+        takes: Takes::Path(2),
+        fields: &[
+            number("count", msg!("Number"), ""),
+            open("spacing", msg!("Spacing")),
+            choice("turn", msg!("Turned"), &[("", msg!("With the Path")), ("false", msg!("Not Turned"))]),
+            GROUP,
+        ],
+    },
+    Item {
+        command: "create_parts",
+        label: "Create Parts",
+        tip: msg!("Create Parts: the selected compound walls taken apart into a wall for each layer"),
+        icon: Icon::CreateParts,
+        takes: Takes::Selection(&["wall"], 1),
+        fields: &[],
+    },
+    Item {
+        command: "voids_in",
+        label: "Select Voids",
+        tip: msg!("Select Voids: the openings, niches and voids that cut the selection, to change or delete them"),
+        icon: Icon::SelectVoids,
+        takes: Takes::Selection(&[], 1),
+        fields: &[],
+    },
+    Item {
+        command: "selection_set",
+        label: "Saved Selection",
+        tip: msg!("Save Selection: the selection kept by a name; Saved Selections brings it back"),
+        icon: Icon::SavedSelection,
+        takes: Takes::Selection(&[], 1),
+        fields: &[Field { key: "name", label: msg!("Name"), kind: Kind::Text("") }],
+    },
+    Item {
+        command: "grid_system",
+        label: "Grid System",
+        tip: msg!("Grid System: type the spacings, as 6000, 3*7200, then click where the first two grids cross"),
+        icon: Icon::GridSystem,
+        takes: Takes::Clicks(1),
+        fields: &[
+            Field { key: "across", label: msg!("Spacings Across"), kind: Kind::Text("3*6000") },
+            Field { key: "up", label: msg!("Spacings Up"), kind: Kind::Text("2*6000") },
+            number("angle", msg!("Angle"), "0"),
+            length("past", msg!("Past the Last"), 2000.0),
+            flag("numbers_up", msg!("Letters Across")),
+            flag("columns", msg!("Columns at Crossings")),
+            Field { key: "column_type", label: msg!("Column Type"), kind: Kind::Type("structuralcolumn") },
+        ],
+    },
+    Item {
+        command: "level_system",
+        label: "Level System",
+        tip: msg!("Level System: levels from the storeys' heights, as 3600, 5*3000, over the highest level"),
+        icon: Icon::LevelSystem,
+        takes: Takes::Selection(&[], 0),
+        fields: &[Field { key: "heights", label: msg!("Storey Heights"), kind: Kind::Text("3*3000") }, open("from", msg!("From Height"))],
+    },
+    Item {
+        command: "edge_barrier",
+        label: "Edge Wall or Railing",
+        tip: msg!("Edge Wall or Railing: a parapet or a railing round the edge of the selected floors or flat roofs"),
+        icon: Icon::EdgeBarrier,
+        takes: Takes::Selection(&["floor", "roof"], 1),
+        fields: &[
+            choice("kind", msg!("Kind"), &[("wall", msg!("Wall")), ("railing", msg!("Railing"))]),
+            Field { key: "wall_type", label: msg!("Wall Type"), kind: Kind::Type("wall") },
+            Field { key: "railing_type", label: msg!("Railing Type"), kind: Kind::Type("railing") },
+            length("height", msg!("Height"), 1000.0),
+            open("inset", msg!("Inset")),
+            flag("openings", msg!("Round Openings Too")),
+        ],
+    },
+    Item {
+        command: "finish_walls",
+        label: "Finish Walls",
+        tip: msg!("Finish Walls: a thin wall against the walls round the selected rooms, open at their doors and windows"),
+        icon: Icon::FinishWalls,
+        takes: Takes::Selection(&["room"], 1),
+        fields: &[
+            Field { key: "type", label: msg!("Type"), kind: Kind::Type("wall") },
+            open("height", msg!("Height")),
+            length("base_offset", msg!("Base Offset"), 0.0),
+        ],
+    },
+    Item {
+        command: "openings_along",
+        label: "Openings Along Wall",
+        tip: msg!("Openings Along Wall: windows or doors evenly along the selected walls"),
+        icon: Icon::OpeningsAlong,
+        takes: Takes::Selection(&["wall"], 1),
+        fields: &[
+            choice("kind", msg!("Kind"), &[("window", msg!("Window")), ("door", msg!("Door"))]),
+            Field { key: "window_type", label: msg!("Window Type"), kind: Kind::Type("window") },
+            Field { key: "door_type", label: msg!("Door Type"), kind: Kind::Type("door") },
+            number("count", msg!("Number"), ""),
+            length("spacing", msg!("Spacing"), 3000.0),
+            open("margin", msg!("Clear at Ends")),
+            open("sill", msg!("Sill Height")),
+        ],
+    },
+    Item {
+        command: "cut_and_fill",
+        label: "Cut and Fill",
+        tip: msg!("Cut and Fill: select the ground as it is, then the ground proposed: the earth to dig and to bring"),
+        icon: Icon::CutFill,
+        takes: Takes::Selection(&["toposolid"], 2),
+        fields: &[open("step", msg!("Square Size"))],
+    },
 ];
+
+/// What a form drawn in place counts as.
+const CLASSES: &[(&str, &str)] = &[
+    ("generic", msg!("Generic Models")),
+    ("wall", msg!("Walls")),
+    ("floor", msg!("Floors")),
+    ("roof", msg!("Roofs")),
+    ("ceiling", msg!("Ceilings")),
+    ("column", msg!("Columns")),
+    ("beam", msg!("Beams")),
+    ("footing", msg!("Footings")),
+    ("member", msg!("Members")),
+    ("plate", msg!("Plates")),
+    ("covering", msg!("Coverings")),
+    ("railing", msg!("Railings")),
+    ("furniture", msg!("Furniture")),
+    ("pipe", msg!("Pipes")),
+];
+
+/// The tools drawn on what was selected when they were started.
+const ON_SELECTION: &[&str] = &["array", "graded_region", "array_path", "cut_openings", "split_face"];
+/// Those that make something of the selection or without one.
+const WITH_SELECTION: &[&str] = &["model_in_place", "ground_region"];
+/// Those with no level of their own.
+const NO_LEVEL: &[&str] = &["array", "graded_region", "array_path", "split_face", "ground_region"];
 
 pub(crate) fn item(command: &str) -> Option<&'static Item> {
     ITEMS.iter().find(|i| i.command == command)
@@ -621,11 +1021,54 @@ impl Modelling {
     fn typed(&self, item: &Item, key: &'static str) -> &str {
         self.values.get(&(item.command, key)).map_or("", String::as_str)
     }
+
+    /// What `item` takes as its fields are now.
+    fn takes(&self, item: &Item) -> Takes {
+        match (item.command, self.typed(item, "shape")) {
+            ("model_in_place", "revolve") => Takes::Clicks(1),
+            ("model_in_place", "sweep") => Takes::Path(2),
+            ("downpipe", _) if self.typed(item, "neck") == "true" => Takes::Clicks(2),
+            _ => item.takes,
+        }
+    }
+
+    /// Whether the tool `command` takes a path or an outline, which the Draw panel draws.
+    pub(crate) fn draws(&self, command: &str) -> bool {
+        item(command).is_some_and(|i| matches!(self.takes(i), Takes::Path(_)))
+    }
+
+    /// Whether `item`'s field `key` is left out: `edits`, of what is placed; `row`, while it is drawn.
+    fn hidden(&self, item: &Item, key: &'static str, edits: bool, row: bool) -> bool {
+        let shape = self.typed(item, "shape");
+        match (item.command, key) {
+            ("model_in_place", "shape" | "offset") => edits,
+            ("model_in_place", "revolved") => edits || shape != "revolve",
+            ("model_in_place", "swept") => edits || shape != "sweep",
+            ("model_in_place", "width" | "depth") => edits || !matches!(shape, "revolve" | "sweep"),
+            ("model_in_place", "height") => shape == "sweep" || (edits && shape == "revolve"),
+            ("model_in_place", "scale" | "twist" | "lean_x" | "lean_y") => shape != "blend",
+            ("model_in_place", "angle") => shape != "revolve",
+            ("split_face", "side" | "from" | "to" | "bottom" | "top") => edits || row,
+            ("column_head", "kind") => edits,
+            ("edge_barrier", "wall_type" | "height") => self.typed(item, "kind") == "railing",
+            ("edge_barrier", "railing_type") => self.typed(item, "kind") != "railing",
+            ("openings_along", "window_type") => self.typed(item, "kind") == "door",
+            ("openings_along", "door_type") => self.typed(item, "kind") != "door",
+            ("grid_system", "column_type") => self.typed(item, "columns") != "true",
+            // An array's angle is a radial one's.
+            ("array", "angle") => self.typed(item, "mode") != "radial",
+            ("model_in_place" | "split_face" | "ground_region" | "column_head" | "beam_plates" | "curtain_system" | "model_line", _) => false,
+            _ => {
+                edits
+                    && (FIXED.contains(&key) || (key == "offset" && (item.command.starts_with("flex") || item.command == "model_text")))
+            }
+        }
+    }
 }
 
 /// The command a made component came of, and its fields as they are now.
 fn made_of(made: &Made) -> Option<(&'static str, Value)> {
-    let v = serde_json::to_value(made).ok()?;
+    let mut v = serde_json::to_value(made).ok()?;
     let command = match made {
         Made::Sweep { name, .. } => match name.as_str() {
             "Slab Edge" => "slab_edge",
@@ -644,7 +1087,23 @@ fn made_of(made: &Made) -> Option<(&'static str, Value)> {
         }
         Made::Text { .. } => "model_text",
         Made::Mullions { .. } => "sloped_glazing",
-        Made::Cap { .. } => return None,
+        Made::Form { .. } => {
+            // Its solid's own sizes beside the rest.
+            if let Some(Value::Object(solid)) = v.get("solid").cloned() {
+                for (k, x) in solid {
+                    v[k] = x;
+                }
+            }
+            v["lean_x"] = v["lean"][0].clone();
+            v["lean_y"] = v["lean"][1].clone();
+            "model_in_place"
+        }
+        Made::Patch { side: bimcraft_core::made::Side::Top, .. } => "ground_region",
+        Made::Patch { .. } => "split_face",
+        Made::Skin { .. } => "curtain_system",
+        Made::Capital { .. } => "column_head",
+        Made::Plates { .. } => "beam_plates",
+        Made::Cap { .. } | Made::Embed { .. } => return None,
     };
     Some((command, v))
 }
@@ -655,15 +1114,7 @@ const FIXED: &[&str] = &["side", "spacing", "first", "angle", "glass"];
 /// `fields` of `item`, drawn in a row or a column; `edits`: of what is placed.
 fn fields(ui: &mut Ui, app: &mut Modelling, item: &'static Item, m: &bimcraft_core::model::Model, edits: bool, row: bool) {
     for f in item.fields {
-        if edits
-            && (FIXED.contains(&f.key)
-                || (f.key == "offset" && item.command.starts_with("flex"))
-                || (f.key == "offset" && item.command == "model_text"))
-        {
-            continue;
-        }
-        // An array's angle is a radial one's.
-        if item.command == "array" && f.key == "angle" && app.typed(item, "mode") != "radial" {
+        if app.hidden(item, f.key, edits, row) {
             continue;
         }
         let value = app.values.entry((item.command, f.key)).or_default();
@@ -708,6 +1159,9 @@ fn fields(ui: &mut Ui, app: &mut Modelling, item: &'static Item, m: &bimcraft_co
                     Kind::Type("ceiling") => m.types.ceiling.keys().cloned().collect(),
                     Kind::Type("floor") => m.types.floor.keys().cloned().collect(),
                     Kind::Type("footing") => m.types.footing.keys().cloned().collect(),
+                    Kind::Type("window") => m.types.window.keys().cloned().collect(),
+                    Kind::Type("door") => m.types.door.keys().cloned().collect(),
+                    Kind::Type("railing") => m.types.railing.keys().cloned().collect(),
                     Kind::Type("structuralcolumn") => m.types.structural_column.keys().cloned().collect(),
                     Kind::Type(of) => m.types.runs.get(of).map(|r| r.keys().cloned().collect()).unwrap_or_default(),
                     Kind::Family => m
@@ -754,9 +1208,12 @@ impl BimApp {
         let mut p = json!({});
         for f in item.fields {
             let typed = self.modelling.typed(item, f.key).trim();
-            if typed.is_empty() || (edits && FIXED.contains(&f.key)) {
+            let hidden = self.modelling.hidden(item, f.key, edits, false);
+            if typed.is_empty() || hidden {
                 // Taken off, a tick is a no; what is placed keeps the rest.
-                if edits && matches!(f.kind, Kind::Flag) {
+                if hidden && !FIXED.contains(&f.key) {
+                    continue;
+                } else if edits && matches!(f.kind, Kind::Flag) {
                     p[f.key] = json!(false);
                 } else if edits && matches!(f.kind, Kind::Material) {
                     p[f.key] = json!("");
@@ -771,8 +1228,31 @@ impl BimApp {
                 }
                 Kind::Flag => json!(true),
                 _ if typed == "true" => json!(true),
+                _ if typed == "false" => json!(false),
                 _ => json!(typed),
             };
+        }
+        // What is one parameter of the command and two fields here, or one of two.
+        if let Some(o) = p.as_object_mut() {
+            let lean = [o.remove("lean_x"), o.remove("lean_y")];
+            if lean.iter().any(Option::is_some) {
+                o.insert("lean".into(), json!(lean.map(|v| v.and_then(|v| v.as_f64()).unwrap_or(0.0))));
+            }
+            for (from, to) in [
+                ("revolved", "profile"),
+                ("swept", "profile"),
+                ("wall_type", "type"),
+                ("railing_type", "type"),
+                ("window_type", "type"),
+                ("door_type", "type"),
+            ] {
+                if let Some(v) = o.remove(from) {
+                    o.insert(to.into(), v);
+                }
+            }
+            if item.command == "downpipe" {
+                o.remove("neck");
+            }
         }
         Ok(p)
     }
@@ -819,7 +1299,10 @@ impl BimApp {
             _ if command == "beam_system" && of(self, "floor").len() == 1 => {
                 self.modelling.window = Some(Window { item, edits: Vec::new(), error: None });
             }
-            _ if command == "array" && self.selection.is_empty() => {
+            _ if command == "split_face" && matches!(self.selection.as_slice(), [id] if m.wall(*id).is_some()) => {
+                self.modelling.window = Some(Window { item, edits: Vec::new(), error: None });
+            }
+            _ if ON_SELECTION.contains(&command) && command != "graded_region" && self.selection.is_empty() => {
                 self.status = Status { text: tf("{}: select what it is for first", &[t(item.label)]), error: true };
             }
             _ if command == "graded_region" && of(self, "toposolid").len() != 1 => {
@@ -831,7 +1314,8 @@ impl BimApp {
             _ => {
                 let on = self.selection.to_vec();
                 self.set_tool(Tool::Make(item.command, Vec::new()));
-                if matches!(command, "array" | "graded_region") {
+                self.modelling.on.clear();
+                if ON_SELECTION.contains(&command) || WITH_SELECTION.contains(&command) {
                     self.selection.clone_from(&on);
                     self.modelling.on = on;
                 }
@@ -898,6 +1382,24 @@ impl BimApp {
                     p["grids"] = json!(ids);
                 }
             }
+            "split_face" => {
+                let m = &self.session.model;
+                let Some(w) = ids.first().and_then(|id| m.wall(*id)) else { return false };
+                let mut take = |k: &str| p.as_object_mut().and_then(|o| o.remove(k)).and_then(|v| v.as_f64());
+                let (from, to) = (take("from").unwrap_or(0.0), take("to").unwrap_or(w.start.dist(w.end)));
+                let (low, high) = (take("bottom").unwrap_or(0.0), take("top").unwrap_or(1200.0));
+                p["id"] = json!(ids.first());
+                p["boundary"] = json!([[from, low], [to, low], [to, high], [from, high]]);
+            }
+            "cut_and_fill" => {
+                p["existing"] = json!(ids.first());
+                p["proposed"] = json!(ids.get(1));
+            }
+            "level_system" => {
+                if p.get("heights").is_none() {
+                    p["heights"] = json!("3*3000");
+                }
+            }
             "run_openings" if ids.is_empty() => {}
             "beam_system" => p["floor"] = json!(ids.first()),
             _ => p["ids"] = json!(ids),
@@ -923,7 +1425,20 @@ impl BimApp {
 
     /// Selects what `item` made, and says what it notes.
     fn modelling_done(&mut self, item: &Item, made: &Value) {
-        if !matches!(item.command, "insulation" | "join_geometry" | "edit_array") {
+        if item.command == "cut_and_fill" {
+            let of = |k: &str| format!("{:.1}", made[k].as_f64().unwrap_or(0.0));
+            let text = tf(
+                msg!("Cut {} m³, fill {} m³, net {} m³ over {} m²"),
+                &[&of("cut_m3"), &of("fill_m3"), &of("net_m3"), &of("area_m2")],
+            );
+            self.status = Status { text, error: false };
+            return;
+        }
+        if item.command == "voids_in" && made["ids"].as_array().is_none_or(Vec::is_empty) {
+            self.status = Status { text: t(msg!("Nothing cuts the selection.")).into(), error: false };
+            return;
+        }
+        if !matches!(item.command, "insulation" | "join_geometry" | "edit_array" | "selection_set") {
             let ids: Vec<Id> = made["ids"].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
             let group = made["group"].as_u64();
             if item.command != "array" && (group.is_some() || !ids.is_empty()) {
@@ -959,6 +1474,7 @@ impl BimApp {
                 // A profile is its points once made: a size typed scales it.
                 _ if matches!(made, Made::Sweep { .. }) && matches!(f.key, "profile" | "width" | "depth") => String::new(),
                 (Value::Number(n), Kind::Length(_)) => m.units.length(n.as_f64().unwrap_or(0.0)),
+                (Value::Number(n), Kind::Number(_)) if item.command == "model_in_place" => n.to_string(),
                 (Value::Bool(true), _) => "true".into(),
                 (Value::String(s), _) => s.clone(),
                 _ => String::new(),
@@ -1038,36 +1554,37 @@ impl BimApp {
     /// A point clicked with the tool `command` on: its last one places it.
     pub(crate) fn modelling_point(&mut self, level: Id, command: &'static str, p: P2) {
         let Some(item) = item(command) else { return };
-        let Tool::Make(_, pts) = &mut self.tool else { return };
-        let back = pts.len() >= 3 && pts.first().is_some_and(|f| f.dist(p) < 1e-6);
-        if back && matches!(item.takes, Takes::Path(_)) {
-            self.finish_modelling(level, true);
-            return;
+        let takes = self.modelling.takes(item);
+        if let Takes::Path(_) = takes {
+            return self.path_click(level, p);
         }
+        let Tool::Make(_, pts) = &mut self.tool else { return };
         if pts.last().is_none_or(|l| l.dist(p) > 1e-6) {
             pts.push(p);
         }
         let n = pts.len();
         let radial = command == "array" && self.modelling.typed(item, "mode") == "radial";
-        if radial || item.takes == Takes::Clicks(n) {
+        if radial || takes == Takes::Clicks(n) {
             self.finish_modelling(level, false);
         }
     }
 
     /// Places what the tool on makes of its points: `closed`, they came back to the first.
     pub(crate) fn finish_modelling(&mut self, level: Id, closed: bool) {
+        let closed = self.gather_path() || closed;
         let Tool::Make(command, pts) = self.tool.clone() else { return };
         let Some(item) = item(command) else { return };
-        if let Takes::Path(least) = item.takes
+        if let Takes::Path(least) = self.modelling.takes(item)
             && pts.len() < least
         {
+            self.path_waits();
             return;
         }
         let at = |p: &P2| json!([p.0, p.1]);
         let all: Vec<Value> = pts.iter().map(at).collect();
         let (Some(first), Some(last)) = (pts.first(), pts.last()) else { return };
         let params = self.modelling_params(item, false).map(|mut p| {
-            if !matches!(command, "array" | "graded_region") {
+            if !NO_LEVEL.contains(&command) {
                 p["level"] = json!(level);
             }
             match command {
@@ -1081,6 +1598,58 @@ impl BimApp {
                         }
                     } else {
                         p["by"] = at(&(*last - *first));
+                    }
+                }
+                "model_in_place" => {
+                    match p["shape"].as_str() {
+                        Some("revolve") => p["at"] = at(first),
+                        Some("sweep") => p["points"] = json!(all.iter().cloned().chain(closed.then(|| at(first))).collect::<Vec<_>>()),
+                        _ => p["boundary"] = json!(all),
+                    }
+                    if p["void"] == true {
+                        p["ids"] = json!(self.modelling.on);
+                    }
+                }
+                "cut_openings" => {
+                    p["ids"] = json!(self.modelling.on);
+                    p["boundary"] = json!(all);
+                }
+                "split_face" => {
+                    p["id"] = json!(self.modelling.on.first());
+                    p["side"] = json!("top");
+                    p["boundary"] = json!(all);
+                }
+                "ground_region" => {
+                    let m = &self.session.model;
+                    if let Some(id) = self.modelling.on.iter().find(|id| matches!(m.elements.get(**id), Some(Element::Toposolid(_)))) {
+                        p["id"] = json!(id);
+                    }
+                    p["boundary"] = json!(all);
+                }
+                "array_path" => {
+                    p["ids"] = json!(self.modelling.on);
+                    p["points"] = json!(all.iter().cloned().chain(closed.then(|| at(first))).collect::<Vec<_>>());
+                }
+                "model_line" => {
+                    p["points"] = json!(all);
+                    p["closed"] = json!(closed);
+                }
+                "slanted_column" => {
+                    p["from"] = at(first);
+                    p["to"] = at(last);
+                }
+                "downpipe" => {
+                    p["at"] = at(last);
+                    if pts.len() > 1 {
+                        p["to"] = at(first);
+                    }
+                }
+                "grid_system" => {
+                    p["at"] = at(first);
+                    for (k, usual) in [("across", "3*6000"), ("up", "2*6000")] {
+                        if p.get(k).is_none() {
+                            p[k] = json!(usual);
+                        }
                     }
                 }
                 "model_text" => {
@@ -1136,7 +1705,7 @@ impl BimApp {
             Ok(made) => {
                 self.modelling_done(item, &made);
                 // An array's elements are done with; the others' tools stay on for the next.
-                if command == "array" {
+                if matches!(command, "array" | "array_path" | "cut_openings" | "grid_system") {
                     self.tool = Tool::Modify;
                 }
             }
@@ -1144,14 +1713,15 @@ impl BimApp {
         }
     }
 
-    /// Split with Gap's click, on `hovered`.
+    /// Split with Gap's click, or Wall Niche's, on `hovered`.
     pub(crate) fn gap_click(&mut self, hovered: Option<Id>, at: P2) {
-        let (Some(id), Some(item)) = (hovered, item("split_with_gap")) else { return };
+        let Tool::Make(command, _) = self.tool else { return };
+        let (Some(id), Some(item)) = (hovered, item(command)) else { return };
         match self.modelling_params(item, false) {
             Ok(mut p) => {
                 p["id"] = json!(id);
                 p["at"] = json!([at.0, at.1]);
-                self.run("split_with_gap", p);
+                self.run(command, p);
             }
             Err(e) => self.status = Status { text: e, error: true },
         }
@@ -1160,7 +1730,15 @@ impl BimApp {
     /// What the status bar says to do next.
     pub(crate) fn modelling_prompt(&self, command: &str, pts: usize) -> &'static str {
         let radial = command == "array" && self.modelling.values.get(&("array", "mode")).is_some_and(|m| m == "radial");
-        match (item(command).map(|i| i.takes), command, pts) {
+        match (item(command).map(|i| self.modelling.takes(i)), command, pts) {
+            (_, "wall_niche", _) => msg!("Click a wall where the niche goes, on the side it opens to."),
+            (_, "slanted_column", 0) => msg!("Click the column's foot."),
+            (_, "slanted_column", _) => msg!("Click where its head stands. Esc cancels."),
+            (Some(Takes::Clicks(1)), "downpipe", _) => msg!("Click where the pipe comes down."),
+            (_, "downpipe", 0) => msg!("Click the gutter's outlet."),
+            (_, "downpipe", _) => msg!("Click where the pipe comes down. Esc cancels."),
+            (_, "grid_system", _) => msg!("Type the spacings in the Options Bar, then click where the first two grids cross."),
+            (Some(Takes::Clicks(1)), "model_in_place", _) => msg!("Click the axis the shape turns round."),
             (_, "split_with_gap", _) => msg!("Click a wall, a beam, a duct, a pipe or a tray where to split it."),
             (_, "array", _) if radial => msg!("Click the centre the selection is repeated round."),
             (_, "array", 0) => msg!("Click the base point of the array."),
@@ -1200,6 +1778,46 @@ impl BimApp {
         }
     }
 
+    /// Saved Selections: the selection kept under a name, and those kept to bring back or forget.
+    pub(crate) fn saved_selections(&mut self, ui: &mut Ui) {
+        if !self.selection.is_empty() {
+            self.modelling_buttons(ui, &["selection_set"]);
+        }
+        let names: Vec<String> = self.session.model.selection_sets.keys().cloned().collect();
+        if names.is_empty() {
+            return;
+        }
+        let (mut pick, mut drop) = (None, None);
+        ui.menu_button(t(msg!("Saved Selections")), |ui| {
+            for n in &names {
+                ui.horizontal(|ui| {
+                    if ui.button(n).clicked() {
+                        pick = Some(n.clone());
+                        ui.close();
+                    }
+                    if ui.small_button("✕").on_hover_text(t(msg!("Forget this selection"))).clicked() {
+                        drop = Some(n.clone());
+                        ui.close();
+                    }
+                });
+            }
+        });
+        if let Some(n) = pick {
+            self.pick_selection(&n);
+        }
+        if let Some(n) = drop {
+            self.run("selection_set", json!({"name": n, "delete": true}));
+        }
+    }
+
+    /// Selects what the saved selection `name` holds.
+    pub(crate) fn pick_selection(&mut self, name: &str) {
+        if let Ok(r) = self.exec("selection_set", &json!({"name": name})) {
+            self.set_tool(Tool::Modify);
+            self.selection = r["ids"].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
+        }
+    }
+
     /// With a sweep, a hanger, a flexible run or a model text selected: its Edit.
     pub(crate) fn made_panel(&mut self, ui: &mut Ui) {
         let m = &self.session.model;
@@ -1216,7 +1834,7 @@ impl BimApp {
         }
         panel(ui, msg!("Edit"), |ui| {
             let tip =
-                msg!("Edit: the profile, the sizes, the text or the material of the selected sweep, hanger, flexible run or model text");
+                msg!("Edit: the profile, the sizes, the text or the material of the selected form, curtain system, sweep, hanger, flexible run or model text");
             if big_button(ui, Icon::Edit, "Edit Made", false, tip).clicked() {
                 self.edit_made();
             }

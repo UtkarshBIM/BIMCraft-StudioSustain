@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>InPlace</title>
+<g transform="translate(0.8 0.8) scale(0.6)">
+<g fill="none" stroke="#353535" stroke-width="1.91" stroke-linecap="round" stroke-linejoin="round">
+<path d="M3 16L10 20L20 15L13 11Z" fill="none"/>
+<path d="M3 16L3 8" fill="none"/>
+<path d="M10 20L10 12" fill="none"/>
+<path d="M20 15L20 7" fill="none"/>
+</g>
+</g>
+</svg>

@@ -2620,7 +2620,7 @@ impl BimApp {
         let mods = click_modifiers(ui);
         let shape = self.shape();
         let origins = self.link_origins();
-        let picks_lines = shape == draw::Shape::PickLines && matches!(self.tool, Tool::Wall(_) | Tool::DetailLine(_) | Tool::SketchLine(_));
+        let picks_lines = shape == draw::Shape::PickLines && (matches!(self.tool, Tool::Wall(_) | Tool::DetailLine(_) | Tool::SketchLine(_)) || self.target() == Some(draw::Target::Path));
         let pipeline = self.card.canvas();
         // The window drawn on the processor moves the last drawing too, while a worker makes the next: making one each frame cost
         // a pan most of its frame.
@@ -2960,10 +2960,14 @@ impl BimApp {
                 Tool::SketchPick => d.pick(q, PICK).filter(|id| model.wall(*id).is_some()),
                 // A line to draw along, or to round.
                 // A CAD drawing too: its line under the cursor (`picked_curve_at`), not its corners.
-                Tool::DetailLine(_) | Tool::Wall(_) | Tool::SketchLine(_) if shape == draw::Shape::PickLines => d
+                Tool::DetailLine(_) | Tool::Wall(_) | Tool::SketchLine(_) | Tool::Make(..) | Tool::Mass(_) | Tool::Railing(_)
+                    if shape == draw::Shape::PickLines =>
+                {
+                    d
                     .pick_all(q, PICK)
                     .into_iter()
-                    .find(|id| draw::element_curve(&model, *id).is_some() || matches!(model.elements.get(id), Some(Element::CadImport(_)))),
+                    .find(|id| draw::element_curve(&model, *id).is_some() || matches!(model.elements.get(id), Some(Element::CadImport(_))))
+                }
                 Tool::Wall(_) if shape == draw::Shape::Fillet => {
                     d.pick_all(q, PICK).into_iter().find(|id| model.wall(*id).is_some_and(|w| w.arc == 0.0))
                 }
@@ -2976,6 +2980,7 @@ impl BimApp {
                     Some(e) => e.run().is_some(),
                     None => false,
                 }),
+                Tool::Make("wall_niche", _) => d.pick_all(q, PICK).into_iter().find(|id| model.wall(*id).is_some()),
                 Tool::Make("split_with_gap", _) => {
                     d.pick_all(q, PICK).into_iter().find(|id| model.wall(*id).is_some() || model.run_of(*id).is_some())
                 }
@@ -4630,39 +4635,41 @@ impl BimApp {
                 let p = self.snap_point(m, level, v, at, &pts, mods.shift);
                 self.stair_point(m, level, p);
             }
-            Tool::Make("split_with_gap", _) => {
+            // A path along a line picked, whatever makes something of it.
+            Tool::Make(..) | Tool::Mass(_) | Tool::Railing(_)
+                if self.target() == Some(draw::Target::Path) && self.shape() == draw::Shape::PickLines =>
+            {
+                let picked = hovered.map_or_else(Vec::new, |id| self.picked_curves(id, v.mm(at)));
+                if !picked.is_empty() {
+                    self.add_to_path(level, &picked);
+                }
+            }
+            Tool::Make("split_with_gap" | "wall_niche", _) => {
                 let at = self.snap_point(m, level, v, at, &[], false);
                 self.gap_click(hovered, at);
             }
             &Tool::Make(command, ref path) => {
-                let p = self.snap_point(m, level, v, at, path, mods.shift);
+                let p = self.snap_path(m, level, v, at, path, mods.shift);
                 self.modelling_point(level, command, p);
+                self.spend_typed();
             }
             // A stair or a ramp picked: one down each side; else the path's next point.
             Tool::Railing(path) => match (path.is_empty(), hovered) {
-                (true, Some(host)) => {
+                (true, Some(host)) if self.drawing.drawn.is_empty() && self.shape() == draw::Shape::Line => {
                     let p = self.typed("railing", json!({"host": host}));
                     self.run("railing", p);
                 }
                 _ => {
-                    let p = self.snap_point(m, level, v, at, path, mods.shift);
-                    if let Tool::Railing(path) = &mut self.tool
-                        && path.last().is_none_or(|l| l.dist(p) > TOL)
-                    {
-                        path.push(p);
-                    }
+                    let p = self.snap_path(m, level, v, at, path, mods.shift);
+                    self.path_click(level, p);
+                    self.spend_typed();
                 }
             },
             // The footprint's next corner; back on the first, it's done.
             Tool::Mass(path) => {
-                let p = self.snap_point(m, level, v, at, path, mods.shift);
-                if path.len() >= 3 && path.first().is_some_and(|f| f.dist(p) <= TOL) {
-                    self.finish_mass(level);
-                } else if let Tool::Mass(path) = &mut self.tool
-                    && path.last().is_none_or(|l| l.dist(p) > TOL)
-                {
-                    path.push(p);
-                }
+                let p = self.snap_path(m, level, v, at, path, mods.shift);
+                self.path_click(level, p);
+                self.spend_typed();
             }
             Tool::DetailLine(path) => {
                 let guide: Vec<P2> = match self.shape() {
@@ -5265,10 +5272,34 @@ impl BimApp {
         }
     }
 
+    /// A click took the numbers typed for it.
+    fn spend_typed(&mut self) {
+        if self.drawing.armed {
+            self.clear_typed();
+        }
+    }
+
+    /// Where a click on a path lands: guided by the points before it where a line is drawn, by the last where another shape is; on
+    /// its first point where it is that near.
+    fn snap_path(&self, m: &Model, level: Id, v: &View, at: (f32, f32), path: &[P2], square: bool) -> P2 {
+        let guide = match (self.target() == Some(draw::Target::Path), self.shape()) {
+            (true, draw::Shape::Line) => self.drawing.drawn.iter().chain(path).copied().collect(),
+            (true, _) if path.len() >= 2 => Vec::new(),
+            (true, _) => path.last().copied().into_iter().collect(),
+            _ => path.to_vec(),
+        };
+        let p = self.snap_point(m, level, v, at, &guide, square);
+        self.typed_end(path, p)
+    }
+
     /// The Railing tool's Enter: a railing along the path clicked, on the plan's level.
     pub(crate) fn finish_railing(&mut self, level: Id) {
+        let closed = self.gather_path();
         let Tool::Railing(path) = &mut self.tool else { return };
-        let path = std::mem::take(path);
+        let mut path = std::mem::take(path);
+        if closed {
+            path.extend(path.first().copied());
+        }
         if path.len() >= 2 {
             let mut p = json!({"path": path.iter().map(|q| point(*q)).collect::<Vec<_>>(), "level": level});
             if let Some(t) = self.types.get("railing") {
@@ -5405,6 +5436,7 @@ impl BimApp {
     /// The Mass tool's Enter, or its first corner clicked again: a mass over the footprint clicked, on the plan's level,
     /// up to the Options Bar's top. Fewer than three corners make none.
     pub(crate) fn finish_mass(&mut self, level: Id) {
+        self.gather_path();
         let Tool::Mass(path) = &mut self.tool else { return };
         let path = std::mem::take(path);
         if path.len() < 3 {
@@ -5564,6 +5596,12 @@ impl BimApp {
         // In the plan on screen, a plan view's own rather than its level's.
         if matches!(self.tool, Tool::DetailLine(_)) {
             return self.place_detail_line(self.plan_key().unwrap_or(level), p);
+        }
+        if let &Tool::Make(command, _) = &self.tool {
+            return self.modelling_point(level, command, p);
+        }
+        if self.target() == Some(draw::Target::Path) {
+            return self.path_click(level, p);
         }
         match &mut self.tool {
             // A line: each click after the first builds the wall from the one before it.
@@ -7662,6 +7700,17 @@ impl BimApp {
             }
             _ => return,
         };
+        // What is drawn of a path before the shape in hand, and how it goes on.
+        let mut whole: Vec<P2> = Vec::new();
+        if self.target() == Some(draw::Target::Path) && !self.drawing.drawn.is_empty() {
+            let drawn = &self.drawing.drawn;
+            p.add(Shape::line(drawn.iter().map(|pt| sc.screen(*pt)).collect(), stroke));
+            whole.clone_from(drawn);
+            if matches!(self.shape(), draw::Shape::Line) {
+                draw::join_path(&mut whole, chain.to_vec());
+            }
+        }
+        let chain = if whole.is_empty() || self.shape() != draw::Shape::Line { chain } else { whole.as_slice() };
         let square = shift || (self.constrain && matches!(self.tool, Tool::Move(_) | Tool::Copy(_)));
         // A shape other than a line: guided from its last point only, and its third point from none.
         let shape = self.shape();

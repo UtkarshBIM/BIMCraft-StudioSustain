@@ -29,6 +29,8 @@ pub enum Target {
     Sketch,
     /// Walls, by their location lines.
     Wall,
+    /// The path or the outline a tool goes along or round: a mass's, a railing's, one of the modelling tools'.
+    Path,
 }
 
 /// A line picked for Fillet Arc: a detail line, or a sketch line by its place.
@@ -70,6 +72,9 @@ pub struct Drawing {
     pub detail: Shape,
     pub sketch: Shape,
     pub wall: Shape,
+    /// What a tool that takes a path draws, and what is drawn of it so far, before the points of the shape in hand.
+    pub path: Shape,
+    pub drawn: Vec<P2>,
     pub sides: String,
     pub radius_on: bool,
     pub radius: String,
@@ -115,6 +120,8 @@ impl Default for Drawing {
             detail: Shape::Line,
             sketch: Shape::Line,
             wall: Shape::Line,
+            path: Shape::Line,
+            drawn: Vec::new(),
             sides: "6".into(),
             radius_on: false,
             radius: "1000".into(),
@@ -196,6 +203,30 @@ pub(crate) fn trims(m: &bimcraft_core::model::Model, id: Id) -> bool {
     m.elements.get(id).is_some_and(|e| matches!(e, Element::DetailLine(_)) || e.run().is_some())
 }
 
+/// Whether `s` goes round by itself.
+fn closes(s: Shape) -> bool {
+    matches!(s, Shape::Rectangle | Shape::Inscribed | Shape::Circumscribed | Shape::Circle | Shape::Ellipse)
+}
+
+/// `more` put on the end of path `all`, turned about where its other end is the nearer.
+pub(crate) fn join_path(all: &mut Vec<P2>, mut more: Vec<P2>) {
+    if let (Some(end), Some((a, b))) = (all.last().copied(), more.first().copied().zip(more.last().copied())) {
+        // The first part picked may run the other way too.
+        if all.len() == 2 && all[0].dist(a).min(all[0].dist(b)) + TOL < end.dist(a).min(end.dist(b)) {
+            all.reverse();
+        }
+        let end = all.last().copied().unwrap_or(end);
+        if b.dist(end) + TOL < a.dist(end) {
+            more.reverse();
+        }
+    }
+    for p in more {
+        if all.last().is_none_or(|l| l.dist(p) > TOL) {
+            all.push(p);
+        }
+    }
+}
+
 impl BimApp {
     /// What the tool in hand draws for.
     pub(crate) fn target(&self) -> Option<Target> {
@@ -203,6 +234,8 @@ impl BimApp {
             Tool::DetailLine(_) => Some(Target::Detail),
             Tool::SketchLine(_) if self.sketch.is_some() => Some(Target::Sketch),
             Tool::Wall(_) => Some(Target::Wall),
+            Tool::Mass(_) | Tool::Railing(_) => Some(Target::Path),
+            Tool::Make(command, _) if self.modelling.draws(command) => Some(Target::Path),
             _ => None,
         }
     }
@@ -213,6 +246,7 @@ impl BimApp {
             Some(Target::Detail) => self.drawing.detail,
             Some(Target::Sketch) => self.drawing.sketch,
             Some(Target::Wall) => self.drawing.wall,
+            Some(Target::Path) => self.drawing.path,
             None => Shape::Line,
         }
     }
@@ -239,11 +273,24 @@ impl BimApp {
             Target::Detail => &mut self.drawing.detail,
             Target::Sketch => &mut self.drawing.sketch,
             Target::Wall => &mut self.drawing.wall,
+            Target::Path => &mut self.drawing.path,
         };
         let was = std::mem::replace(slot, shape);
         self.drawing.fillet.clear();
         // What was typed was for the shape that's gone: its fields and its length.
         self.clear_typed();
+        // A path goes on from what is drawn of it, whatever draws the next part; a closed shape is a path by itself.
+        if target == Target::Path {
+            let points = self.points().cloned().unwrap_or_default();
+            if matches!(was, Shape::Line | Shape::Polyline) && !closes(shape) {
+                join_path(&mut self.drawing.drawn, points);
+            }
+            let end = self.drawing.drawn.last().copied().filter(|_| shape.chains() || matches!(shape, Shape::Spline | Shape::FitSpline));
+            if let Some(points) = self.points_mut() {
+                *points = end.into_iter().collect();
+            }
+            return;
+        }
         let keep = if was.chains() && shape.chains() { self.points().and_then(|p| p.last().copied()) } else { None };
         if let Some(points) = self.points_mut() {
             *points = keep.into_iter().collect();
@@ -256,14 +303,14 @@ impl BimApp {
     /// The points the tool in hand has had clicked.
     pub(crate) fn points(&self) -> Option<&Vec<P2>> {
         match &self.tool {
-            Tool::DetailLine(p) | Tool::SketchLine(p) | Tool::Wall(p) => Some(p),
+            Tool::DetailLine(p) | Tool::SketchLine(p) | Tool::Wall(p) | Tool::Mass(p) | Tool::Railing(p) | Tool::Make(_, p) => Some(p),
             _ => None,
         }
     }
 
     fn points_mut(&mut self) -> Option<&mut Vec<P2>> {
         match &mut self.tool {
-            Tool::DetailLine(p) | Tool::SketchLine(p) | Tool::Wall(p) => Some(p),
+            Tool::DetailLine(p) | Tool::SketchLine(p) | Tool::Wall(p) | Tool::Mass(p) | Tool::Railing(p) | Tool::Make(_, p) => Some(p),
             _ => None,
         }
     }
@@ -342,15 +389,18 @@ impl BimApp {
             .filter(|s| match target {
                 Target::Wall => s.for_walls(),
                 Target::Detail | Target::Sketch => s.for_lines(),
+                // Line gathers the points of a path as Polyline does.
+                Target::Path => s.for_lines() && *s != Shape::Polyline,
             })
             .collect();
         let now = match target {
             Target::Detail => self.drawing.detail,
             Target::Sketch => self.drawing.sketch,
             Target::Wall => self.drawing.wall,
+            Target::Path => self.drawing.path,
         };
         let picking_walls = matches!(self.tool, Tool::SketchPick);
-        let drawing = matches!(self.tool, Tool::SketchLine(_));
+        let drawing = matches!(self.tool, Tool::SketchLine(_)) || target == Target::Path;
         panel(ui, msg!("Draw"), |ui| {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
@@ -398,10 +448,17 @@ impl BimApp {
         if round && self.target() == Some(Target::Detail) {
             ui.checkbox(&mut self.drawing.centre_mark, t("Show Centre"));
         }
-        if shape.takes_offset() {
+        if shape.takes_offset() && !(self.target() == Some(Target::Path) && shape == Shape::Line) {
             let l = ui.label(t("Offset:"));
             let edit = field(&mut self.drawing.offset, 70.0, bad == Some(Field::Offset)).id(egui::Id::new("draw-offset"));
             ui.add(edit).labelled_by(l.id);
+        }
+    }
+
+    /// The Options Bar of the shape a path is drawn with, where it takes a number.
+    pub(crate) fn path_options(&mut self, ui: &mut Ui) {
+        if self.target() == Some(Target::Path) && self.shape() != Shape::Line {
+            self.shape_options(ui);
         }
     }
 
@@ -412,6 +469,12 @@ impl BimApp {
             && end.dist(p) <= TOL
         {
             return Some(dir);
+        }
+        if self.target() == Some(Target::Path)
+            && let [.., a, b] = self.drawing.drawn.as_slice()
+            && b.dist(p) <= TOL
+        {
+            return Some((*b - *a).unit());
         }
         let mut curves: Vec<Curve> = Vec::new();
         if let Some(sk) = &self.sketch {
@@ -522,6 +585,11 @@ impl BimApp {
                     self.add_sketch_lines(made);
                 }
             }
+            _ if self.target() == Some(Target::Path) => {
+                if let Some(level) = self.plan_level() {
+                    self.finish_path(level, false);
+                }
+            }
             _ => {}
         }
     }
@@ -545,6 +613,7 @@ impl BimApp {
     /// sketch, that is over.
     pub(crate) fn forget_picks(&mut self) {
         self.drawing.fillet.clear();
+        self.drawing.drawn.clear();
         self.drawing.trim = None;
         self.drawing.align_reference = None;
         self.drawing.align_lock = None;
@@ -611,6 +680,129 @@ impl BimApp {
             self.sketch_click(&m, p, p, 0.0, None, egui::Modifiers::NONE);
         } else {
             self.place(level, p);
+        }
+    }
+
+    /// A click at `p` of a tool that takes a path, with the shape in hand: the path's next point, or the points of an arc, a
+    /// rectangle, a spline and the rest. Back where it started, or round by itself, it is closed and made.
+    pub(crate) fn path_click(&mut self, level: Id, p: P2) {
+        match self.shape() {
+            Shape::Line | Shape::Polyline => {
+                let n = self.drawing.drawn.len();
+                let first = self.drawing.drawn.first().copied();
+                let Some(points) = self.points_mut() else { return };
+                let first = first.or(points.first().copied());
+                if n + points.len() >= 3 && first.is_some_and(|f| f.dist(p) <= TOL) {
+                    self.finish_path(level, true);
+                } else if points.last().is_none_or(|l| l.dist(p) > TOL) {
+                    points.push(p);
+                }
+            }
+            Shape::PickLines | Shape::PickFaces => {}
+            Shape::Fillet => self.round_path(p),
+            _ => {
+                if let Some(made) = self.shape_click(p) {
+                    self.add_to_path(level, &made);
+                }
+            }
+        }
+    }
+
+    /// `curves` drawn as the next part of a tool's path: made at once where they, or they and what is drawn, go round.
+    pub(crate) fn add_to_path(&mut self, level: Id, curves: &[Curve]) {
+        let mut part = Vec::new();
+        for c in curves {
+            join_path(&mut part, c.points());
+        }
+        let round = |r: &[P2]| r.len() > 3 && r.first().zip(r.last()).is_some_and(|(a, b)| a.dist(*b) <= TOL);
+        if round(&part) {
+            self.drawing.drawn = part;
+        } else {
+            join_path(&mut self.drawing.drawn, part);
+        }
+        if round(&self.drawing.drawn) {
+            if let Some(points) = self.points_mut() {
+                points.clear();
+            }
+            self.finish_path(level, true);
+        }
+    }
+
+    /// Fillet Arc on a path: its corner nearest `p` rounded by the Options Bar's Radius.
+    fn round_path(&mut self, p: P2) {
+        let radius = self.session.model.units.parse(&self.drawing.radius).filter(|r| r.is_finite() && *r > TOL);
+        let drawn = &self.drawing.drawn;
+        let corner = (1..drawn.len().saturating_sub(1)).min_by(|a, b| drawn[*a].dist(p).total_cmp(&drawn[*b].dist(p)));
+        let made = corner
+            .zip(radius)
+            .and_then(|(k, r)| draw::fillet_lines(&Curve::line(drawn[k - 1], drawn[k]), &Curve::line(drawn[k], drawn[k + 1]), r).map(|f| (k, f.1.points())));
+        match made {
+            Some((k, mut arc)) => {
+                // Drawn the way the path runs.
+                if arc.first().zip(arc.last()).is_some_and(|(a, b)| a.dist(drawn[k - 1]) > b.dist(drawn[k - 1])) {
+                    arc.reverse();
+                }
+                self.drawing.drawn.splice(k..=k, arc);
+            }
+            None => {
+                self.status = Status {
+                    text: t(msg!("Fillet Arc rounds a corner of the path drawn so far, by the Radius: draw two lines first, or make it smaller.")).into(),
+                    error: true,
+                }
+            }
+        }
+    }
+
+    /// The path drawn, all its parts, put in the tool as its points; whether it comes back to where it started.
+    pub(crate) fn gather_path(&mut self) -> bool {
+        if self.target() != Some(Target::Path) {
+            return false;
+        }
+        let shape = self.shape();
+        let line = matches!(shape, Shape::Line | Shape::Polyline);
+        let mut all = std::mem::take(&mut self.drawing.drawn);
+        if !line && let Some(made) = self.finish_shape() {
+            made.iter().for_each(|c| join_path(&mut all, c.points()));
+        }
+        let Some(points) = self.points_mut() else { return false };
+        // The clicks of a shape not done yet are none of the path's.
+        let more = std::mem::take(points);
+        if line {
+            join_path(&mut all, more);
+        }
+        let closed = all.len() > 3 && all.first().zip(all.last()).is_some_and(|(a, b)| a.dist(*b) <= TOL);
+        if closed {
+            all.pop();
+        }
+        *points = all;
+        closed
+    }
+
+    /// The tool's path made: `closed`, it goes round.
+    pub(crate) fn finish_path(&mut self, level: Id, closed: bool) {
+        match self.tool {
+            Tool::Mass(_) => self.finish_mass(level),
+            Tool::Railing(_) => {
+                if closed && let Some(first) = self.drawing.drawn.first().or(self.points().and_then(|p| p.first())).copied() {
+                    if self.shape() != Shape::Line {
+                        self.drawing.drawn.push(first);
+                    } else if let Some(points) = self.points_mut() {
+                        points.push(first);
+                    }
+                }
+                self.finish_railing(level);
+            }
+            _ => self.finish_modelling(level, closed),
+        }
+    }
+
+    /// Too few points to make anything: they stay as they were for the next click.
+    pub(crate) fn path_waits(&mut self) {
+        if self.target() == Some(Target::Path)
+            && !matches!(self.shape(), Shape::Line | Shape::Polyline)
+            && let Some(points) = self.points_mut()
+        {
+            self.drawing.drawn = std::mem::take(points);
         }
     }
 

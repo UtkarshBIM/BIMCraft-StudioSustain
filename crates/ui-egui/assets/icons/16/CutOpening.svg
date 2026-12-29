@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>CutOpening</title>
+<g transform="translate(0.8 0.8) scale(0.6)">
+<g fill="none" stroke="#353535" stroke-width="1.91" stroke-linecap="round" stroke-linejoin="round">
+<path d="M2 14L11 20L22 12L13 6Z" fill="none"/>
+<path d="M9 13L12 15L16 12L13 10Z" fill="none"/>
+<path d="M12 2L12 9" fill="none"/>
+</g>
+</g>
+</svg>

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>CurtainSystem</title>
+<g transform="translate(0.8 0.8) scale(0.6)">
+<g fill="none" stroke="#353535" stroke-width="1.91" stroke-linecap="round" stroke-linejoin="round">
+<path d="M3 7L12 3L21 7L12 11Z" fill="none"/>
+<path d="M3 7L3 17L12 21L21 17L21 7" fill="none"/>
+<path d="M12 11L12 21" fill="none"/>
+<path d="M3 12L12 16L21 12" fill="none"/>
+</g>
+</g>
+</svg>

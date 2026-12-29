@@ -39,6 +39,7 @@ impl BimApp {
             ),
         ];
         self.tools(ui, msg!("Datum"), datum);
+        crate::ribbon::yielding(ui, msg!("Layout"), |ui| self.modelling_buttons(ui, &["grid_system", "level_system"]));
         panel(ui, msg!("Reference"), |ui| {
             let tip = msg!(
                 "Link Model (LK): another project, a BIMCraft file or an IFC, shown in this one as a reference that can't be edited: halftone in the plans, the sections and the 3D view, and snapped to"
@@ -88,7 +89,29 @@ impl BimApp {
         panel(ui, msg!("Trims"), |ui| {
             self.modelling_buttons(ui, &["stacked_wall", "coping", "wall_sweep", "wall_reveal", "fascia", "soffit"])
         });
-        panel(ui, msg!("Shading"), |ui| self.modelling_buttons(ui, &["sunshade", "sloped_glazing"]));
+        crate::ribbon::yielding(ui, msg!("Curtain & Mullions"), |ui| {
+            self.modelling_buttons(ui, &["curtain_system", "embed_wall", "sloped_glazing"]);
+            let tip = msg!("Mullion Types: the mullions' width, depth, section and material; Duplicate makes another");
+            if big_button(ui, Icon::Mullion, msg!("Mullion Types"), false, tip).clicked() {
+                self.part_types("mullion");
+            }
+            let tip = msg!("Corner Mullion Types: the posts where two curtain walls meet: their size, section, turn and material");
+            if big_button(ui, Icon::CornerMullion, msg!("Corner Mullions"), false, tip).clicked() {
+                self.part_types("cornermullion");
+            }
+            let tip = msg!("Panel Types: the curtain panels' thickness, offset and material: glass, spandrel, louvre");
+            if big_button(ui, Icon::CurtainSegment, msg!("Panel Types"), false, tip).clicked() {
+                self.part_types("curtainpanel");
+            }
+            let tip = msg!("Curtain Pattern: the grid, the panels and the mullions of the selected curtain wall's type");
+            if big_button(ui, Icon::CurtainGridHorizontal, msg!("Curtain Pattern"), false, tip).clicked() {
+                self.curtain_pattern();
+            }
+        });
+        crate::ribbon::yielding(ui, msg!("Faces"), |ui| {
+            self.modelling_buttons(ui, &["split_face", "wall_niche", "openings_along", "create_parts", "model_in_place", "downpipe"])
+        });
+        panel(ui, msg!("Shading"), |ui| self.modelling_buttons(ui, &["sunshade"]));
         panel(ui, msg!("Check"), |ui| {
             let tip = msg!("Window-to-Wall Ratio: how much of the selected walls is glass, in all and on each side of the building");
             if big_button(ui, Icon::GlassRatio, "Window-to-Wall Ratio", false, tip).clicked() {
@@ -96,6 +119,27 @@ impl BimApp {
             }
         });
         self.outdoor_datum(ui);
+    }
+
+    /// Type Properties of the project's `category` types of a curtain wall's parts: that of the part picked, else the first.
+    pub(crate) fn part_types(&mut self, category: &'static str) {
+        let m = &self.session.model;
+        let name = m.type_names(category).first().map(|n| (*n).to_string());
+        match name {
+            Some(n) => self.type_dialog = Some(crate::properties::TypeDialog::new(m, category, n, Vec::new(), self.show_units)),
+            None => self.new_type(category),
+        }
+    }
+
+    /// The pattern of the curtain wall selected, in its editor.
+    pub(crate) fn curtain_pattern(&mut self) {
+        let m = &self.session.model;
+        let picked = self.curtain_alone().and_then(|id| m.wall(id)).map(|w| w.type_name.clone());
+        let name = picked.or_else(|| m.types.wall.iter().find(|(_, t)| t.curtain.is_some()).map(|(n, _)| n.clone()));
+        match name {
+            Some(n) => self.open_curtain_editor(&n),
+            None => self.status = Status { text: t("Curtain Pattern: draw a curtain wall first").into(), error: true },
+        }
     }
 
     /// Says how much of the walls selected is glass, in all and on each side.
@@ -129,7 +173,7 @@ impl BimApp {
             if big_button(ui, Icon::PointCloud, "Terrain from Points", false, tip).clicked() {
                 self.survey_dialog(ui.ctx());
             }
-            self.modelling_buttons(ui, &["toposolid", "graded_region"]);
+            self.modelling_buttons(ui, &["toposolid", "ground_region", "graded_region", "cut_and_fill"]);
             let on = matches!(self.sketch.as_ref().map(|s| s.of), Some(crate::sketch::Of::PropertyLine(_)));
             let tip = msg!("Property Line: sketch the site's boundary; plans draw it dash-dot with its name and area");
             if big_button(ui, Icon::Line, "Property Line", on, tip).clicked() {

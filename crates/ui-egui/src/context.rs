@@ -60,6 +60,8 @@ pub(crate) enum Action {
     Taper(&'static str),
     /// The sweep, the hanger, the flexible run or the text selected changed in its window.
     EditMade,
+    /// The voids that cut the selection, selected in its place.
+    SelectVoids,
     /// The fittings selected joined to the runs they stand on.
     JoinFitting,
     PickNewHost,
@@ -116,6 +118,7 @@ impl Action {
             Action::EditType => "Edit Type",
             Action::Taper(key) => crate::structure::taper_name(key),
             Action::EditMade => msg!("Edit Made…"),
+            Action::SelectVoids => "Select Voids",
             Action::JoinFitting => msg!("Join to Runs"),
             Action::PickNewHost => msg!("Pick New Host"),
             Action::SelectAllInstances => msg!("Select All Instances"),
@@ -276,6 +279,16 @@ impl BimApp {
                     ),
                     Item::new(Action::Delete, true),
                 ]);
+                let cut = |g| {
+                    let hosts = |e: &bimcraft_core::model::Element| match e {
+                        bimcraft_core::model::Element::Component(c) => c.made.as_deref().is_some_and(|k| k.void() && k.hosts().contains(&g)),
+                        _ => false,
+                    };
+                    m.elements.values().any(hosts)
+                };
+                if self.selection.iter().filter_map(|id| m.elements.guid(*id)).any(cut) {
+                    edits.push(Item::new(Action::SelectVoids, true));
+                }
                 groups.push(edits);
                 let fitting = |id: &bimcraft_core::model::Id| m.elements.get(*id).and_then(|e| e.family()).map(|(f, _)| f);
                 if let [id] = self.selection.as_slice()
@@ -425,6 +438,7 @@ impl BimApp {
                 self.run("fittings", serde_json::json!({"ids": self.selection, "taper": key}));
             }
             Action::EditMade => self.edit_made(),
+            Action::SelectVoids => self.start_modelling("voids_in"),
             Action::JoinFitting => {
                 let done = self.run("fittings", serde_json::json!({"ids": self.selection}));
                 if let Some(note) = done.as_ref().and_then(|d| d["notes"][0].as_str()) {

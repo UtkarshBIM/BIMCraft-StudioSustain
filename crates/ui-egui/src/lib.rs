@@ -1685,6 +1685,22 @@ fn top_params(m: &Model, level: Id, top: Option<Option<Id>>, height: &str) -> Re
 const EDGE_TOOLS: &[&str] =
     &["wall_sweep", "wall_reveal", "slab_edge", "fascia", "gutter", "soffit", "sloped_glazing", "stacked_wall", "model_text"];
 
+/// What is drawn in the project itself, and what finishes walls and slabs.
+const IN_PLACE_TOOLS: &[&str] = &[
+    "model_in_place",
+    "cut_openings",
+    "wall_niche",
+    "split_face",
+    "embed_wall",
+    "edge_barrier",
+    "finish_walls",
+    "openings_along",
+    "downpipe",
+    "model_line",
+    "grid_system",
+    "level_system",
+];
+
 /// Whether [`EDGE_TOOLS`] have a panel of their own: in the Tools palette and a window wide enough. A narrower one has no room for it
 /// beside Datum's Level and Grid, and offers them in the Build panel's list.
 fn edges_apart(ui: &Ui) -> bool {
@@ -4808,6 +4824,15 @@ impl BimApp {
         }
         self.clear_typed();
         self.status = Status::default();
+        // What is drawn of a path goes first, then the tool.
+        if self.target() == Some(draw::Target::Path) && !self.drawing.drawn.is_empty() {
+            self.drawing.drawn.clear();
+            match &mut self.tool {
+                Tool::Make(_, pts) | Tool::Mass(pts) | Tool::Railing(pts) => pts.clear(),
+                _ => {}
+            }
+            return;
+        }
         self.tool = match std::mem::replace(&mut self.tool, Tool::Modify) {
             Tool::Wall(chain) if !chain.is_empty() => Tool::Wall(Vec::new()),
             Tool::Grid(Some(_)) => Tool::Grid(None),
@@ -6073,6 +6098,9 @@ impl BimApp {
                     self.open_filter();
                 }
             }
+            if ribbon::listing() || !self.session.model.selection_sets.is_empty() {
+                self.saved_selections(ui);
+            }
             // The panel's list (its name's ▾) holds Revit's selection options under its tools.
             if ribbon::listing() {
                 ui.separator();
@@ -6115,6 +6143,7 @@ impl BimApp {
             }
             if name == "Build" && ribbon::listing() && !edges_apart(ui) {
                 self.modelling_buttons(ui, EDGE_TOOLS);
+                self.modelling_buttons(ui, IN_PLACE_TOOLS);
             }
         });
     }
@@ -6166,8 +6195,9 @@ impl BimApp {
                     None => self.status = Status { text: t("Open a plan to sketch a property line in.").into(), error: true },
                 }
             }
-            self.modelling_buttons(ui, &["graded_region"]);
+            self.modelling_buttons(ui, &["graded_region", "ground_region", "cut_and_fill"]);
         });
+        ribbon::yielding(ui, msg!("In-Place"), |ui| self.modelling_buttons(ui, &["model_in_place", "curtain_system", "cut_openings"]));
         self.site_panels(ui);
     }
 
@@ -6229,6 +6259,7 @@ impl BimApp {
         );
         if edges_apart(ui) {
             ribbon::yielding(ui, msg!("Edges & Text"), |ui| self.modelling_buttons(ui, EDGE_TOOLS));
+            ribbon::yielding(ui, msg!("In-Place & Finishes"), |ui| self.modelling_buttons(ui, IN_PLACE_TOOLS));
         }
         self.tools(
             ui,
@@ -7221,6 +7252,7 @@ impl BimApp {
         match self.tool {
             Tool::Wall(_) => self.draw_panel(ui, draw::Target::Wall),
             Tool::DetailLine(_) => self.draw_panel(ui, draw::Target::Detail),
+            _ if self.target() == Some(draw::Target::Path) && self.plan_level().is_some() => self.draw_panel(ui, draw::Target::Path),
             _ => {}
         }
         // Detail lines selected, or sketch lines picked: Join into Polyline and Explode Polyline.
@@ -7624,6 +7656,12 @@ impl BimApp {
                 }
                 self.modelling_small(ui, &["join_geometry"]);
             });
+            for pair in [["divide", "merge"], ["split_at_levels", "create_parts"], ["distribute", "array_path"], ["voids_in", "selection_set"]] {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    self.modelling_small(ui, &pair);
+                });
+            }
             // Something joined or cut selected: a narrow ribbon has no room for them otherwise.
             if self.joined_selected() {
                 ui.vertical(|ui| {
@@ -7722,7 +7760,11 @@ impl BimApp {
             }
             match self.tool {
                 Tool::Wall(_) => self.wall_options(ui),
-                Tool::Make(command, _) => self.modelling_options(ui, command),
+                Tool::Make(command, _) => {
+                    self.path_options(ui);
+                    self.modelling_options(ui, command);
+                }
+                Tool::Railing(_) => self.path_options(ui),
                 Tool::Linework => self.linework_options(ui),
                 Tool::DetailGroup => self.group_options(ui),
                 Tool::ModelGroup => self.model_group_options(ui),
@@ -7753,6 +7795,7 @@ impl BimApp {
                     }
                 }
                 Tool::Mass(_) => {
+                    self.path_options(ui);
                     if let Some(level) = self.plan_level() {
                         height_options(ui, &self.session.model, level, &mut self.mass_top, &mut self.mass_height, "mass-top");
                     }
@@ -8402,7 +8445,7 @@ impl BimApp {
             }
             _ => {}
         }
-        if matches!(self.target(), Some(draw::Target::Detail | draw::Target::Wall))
+        if matches!(self.target(), Some(draw::Target::Detail | draw::Target::Wall | draw::Target::Path))
             && let Some(prompt) = self.shape_prompt()
         {
             return prompt;

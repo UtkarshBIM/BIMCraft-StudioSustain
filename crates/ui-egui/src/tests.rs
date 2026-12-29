@@ -8821,6 +8821,7 @@ mod modelling;
 mod nested_families;
 mod preview_visibility;
 mod select_instances;
+mod shaping;
 mod sheet_fit;
 mod steady;
 

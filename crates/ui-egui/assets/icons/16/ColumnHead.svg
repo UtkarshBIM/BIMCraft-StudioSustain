@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>ColumnHead</title>
+<g transform="translate(0.8 0.8) scale(0.6)">
+<g fill="none" stroke="#353535" stroke-width="1.91" stroke-linecap="round" stroke-linejoin="round">
+<path d="M2 3L22 3L22 7L2 7Z" fill="none"/>
+<path d="M9 21L9 13L5 7" fill="none"/>
+<path d="M15 21L15 13L19 7" fill="none"/>
+</g>
+</g>
+</svg>

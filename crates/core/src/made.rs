@@ -1487,11 +1487,16 @@ fn in_plan(family: &mut Family, loops: &[Vec<P2>]) {
     let symbols: Vec<Value> = loops
         .iter()
         .filter(|l| l.len() > 2)
-        .take(crate::family::MAX_SYMBOLS)
-        .map(|l| {
+        .flat_map(|l| {
+            // One of many points, a circle's or a spline's, in lines of as many as a symbol may have, end to end.
             let line: Vec<Value> = l.iter().chain(l.first()).map(|q| json!([r(q.0), r(q.1)])).collect();
-            json!({"line": line, "visibility": {"coarse": true}})
+            let most = crate::family::MAX_PROFILE - 1;
+            (0..line.len() - 1)
+                .step_by(most)
+                .map(|i| json!({"line": line.iter().skip(i).take(most + 1).collect::<Vec<_>>(), "visibility": {"coarse": true}}))
+                .collect::<Vec<_>>()
         })
+        .take(crate::family::MAX_SYMBOLS)
         .collect();
     if let Ok(symbols) = serde_json::from_value(json!(symbols)) {
         family.symbols = symbols;

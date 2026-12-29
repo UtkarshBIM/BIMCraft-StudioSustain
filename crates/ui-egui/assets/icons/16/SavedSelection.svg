@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>SavedSelection</title>
+<g transform="translate(0.8 0.8) scale(0.6)">
+<g fill="none" stroke="#353535" stroke-width="1.91" stroke-linecap="round" stroke-linejoin="round">
+<path d="M3 3L7 3" fill="none"/>
+<path d="M10 3L14 3" fill="none"/>
+<path d="M3 3L3 7" fill="none"/>
+<path d="M3 10L3 14" fill="none"/>
+<path d="M17 3L17 7" fill="none"/>
+<path d="M8 9L20 9L20 21L14 17L8 21Z" fill="none"/>
+</g>
+</g>
+</svg>

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>OpeningsAlong</title>
+<g transform="translate(0.8 0.8) scale(0.6)">
+<g fill="none" stroke="#353535" stroke-width="1.91" stroke-linecap="round" stroke-linejoin="round">
+<path d="M2 5L22 5L22 19L2 19Z" fill="none"/>
+<path d="M4.5 9L8 9L8 14L4.5 14Z" fill="none"/>
+<path d="M10.2 9L13.8 9L13.8 14L10.2 14Z" fill="none"/>
+<path d="M16 9L19.5 9L19.5 14L16 14Z" fill="none"/>
+</g>
+</g>
+</svg>

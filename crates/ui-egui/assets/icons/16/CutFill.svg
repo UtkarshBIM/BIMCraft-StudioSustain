@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>CutFill</title>
+<g transform="translate(0.8 0.8) scale(0.6)">
+<g fill="none" stroke="#353535" stroke-width="1.91" stroke-linecap="round" stroke-linejoin="round">
+<path d="M2 8L9 8L15 16L22 16" fill="none"/>
+<path d="M2 16L9 14L15 9L22 7" fill="none"/>
+<path d="M5 10L5 13" fill="none"/>
+<path d="M19 10L19 13" fill="none"/>
+</g>
+</g>
+</svg>

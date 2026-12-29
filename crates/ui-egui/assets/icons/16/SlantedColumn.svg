@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>SlantedColumn</title>
+<g transform="translate(0.8 0.8) scale(0.6)">
+<g fill="none" stroke="#353535" stroke-width="1.91" stroke-linecap="round" stroke-linejoin="round">
+<path d="M4 21L9 21L19 3L14 3Z" fill="none"/>
+<path d="M2 21L22 21" fill="none"/>
+</g>
+</g>
+</svg>

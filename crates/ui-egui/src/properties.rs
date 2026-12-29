@@ -1573,6 +1573,8 @@ pub(crate) struct TypeDialog {
     fields: Vec<TypeField>,
     /// A corner mullion type's Auto Rotation; none for the rest.
     auto_rotation: Option<bool>,
+    /// A mullion type's section, as it was and as it is picked, by [`SECTION_NAMES`]' place; past them, one drawn.
+    section: Option<(usize, usize)>,
     /// A new name being typed, for a duplicate or a rename.
     naming: Naming,
     /// What stopped OK, Apply, Duplicate or Rename.
@@ -2177,6 +2179,23 @@ const GRAPHICS: &str = msg!("Graphics");
 const TRAYS: [bimcraft_core::trays::Kind; 2] = [bimcraft_core::trays::Kind::Ladder, bimcraft_core::trays::Kind::Perforated];
 
 /// What a cable tray that is a plain box is called.
+/// A mullion's sections, as [`bimcraft_core::curtain::SECTIONS`] lists them.
+const SECTION_NAMES: [&str; 6] =
+    [msg!("Rectangle"), msg!("Round"), msg!("Bullnose"), msg!("Tee"), msg!("I-Section"), msg!("Trapezoid")];
+
+fn section_place(s: Option<&bimcraft_core::curtain::Section>) -> usize {
+    use bimcraft_core::curtain::Section;
+    match s {
+        None => 0,
+        Some(Section::Round) => 1,
+        Some(Section::Bullnose) => 2,
+        Some(Section::Tee) => 3,
+        Some(Section::I) => 4,
+        Some(Section::Trapezoid) => 5,
+        Some(Section::Drawn(_)) => 6,
+    }
+}
+
 fn t_solid() -> String {
     t(msg!("Solid Box")).to_string()
 }
@@ -2185,6 +2204,14 @@ impl TypeDialog {
     pub(crate) fn new(m: &Model, category: &'static str, name: String, elements: Vec<Id>, show_units: bool) -> TypeDialog {
         let (fields, layers) = (TypeDialog::fields(m, category, &name, show_units), TypeDialog::layers(m, category, &name));
         let auto_rotation = (category == "cornermullion").then(|| m.types.corner_mullion.get(&name).is_some_and(|t| t.auto_rotation));
+        let section = match category {
+            "mullion" => m.types.mullion.get(&name),
+            "cornermullion" => m.types.corner_mullion.get(&name),
+            _ => None,
+        }
+        .map(|t| section_place(t.section()))
+        .or(matches!(category, "mullion" | "cornermullion").then_some(0))
+        .map(|k| (k, k));
         let shape = bimcraft_core::model::RUN_CATEGORIES.contains(&category).then(|| {
             let t = m.types.runs.get(category).and_then(|t| t.get(&name));
             (t.is_some_and(|t| t.round), t.map(|t| t.material.clone()).unwrap_or_default())
@@ -2214,6 +2241,7 @@ impl TypeDialog {
             category,
             show_units,
             auto_rotation,
+            section,
             name,
             elements,
             fields,
@@ -2326,6 +2354,12 @@ impl TypeDialog {
         let mut p = json!({"category": self.category, "name": name});
         if let Some(on) = self.auto_rotation {
             p["auto_rotation"] = json!(on);
+        }
+        if let Some((was, now)) = self.section
+            && (copy || was != now)
+            && let Some(name) = bimcraft_core::curtain::SECTIONS.get(now)
+        {
+            p["profile"] = json!(name);
         }
         // A layered type's framing: a wall's needs a Framed Structure layer; a floor's or a roof's a Structure layer, or a
         // simple type whose thickness makes one.
@@ -5166,6 +5200,14 @@ impl BimApp {
                             && let Some(on) = &mut d.auto_rotation
                         {
                             tb.check(t(msg!("Auto Rotation")), on);
+                        }
+                        if g == "Dimensions"
+                            && let Some((_, now)) = &mut d.section
+                        {
+                            let names: Vec<String> = SECTION_NAMES.iter().map(|n| t(n).to_string()).collect();
+                            let mut picked = names.get(*now).cloned().unwrap_or_else(|| t(msg!("Drawn")).to_string());
+                            tb.pick(t(msg!("Profile")), &mut picked, &names);
+                            *now = names.iter().position(|n| *n == picked).unwrap_or(*now);
                         }
                         // A ladder's or a perforated tray's trough is never round.
                         let trough = d.tray.as_ref().is_some_and(|(kind, ..)| *kind != t_solid());

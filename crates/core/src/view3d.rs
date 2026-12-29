@@ -2174,7 +2174,7 @@ fn solids_in(m: &Model, elements: &[(Id, &Element)], index: Option<&walls::Index
 }
 
 /// The triangles the 3D view draws element `id` with, in the model's millimetres, each with its colour: what a morph is made of.
-pub(crate) fn element_triangles(m: &Model, id: Id) -> Vec<([P3; 3], Rgb)> {
+pub fn element_triangles(m: &Model, id: Id) -> Vec<([P3; 3], Rgb)> {
     let Some(e) = m.elements.get(id) else { return Vec::new() };
     solids_in(m, &[(id, e)], None)
         .into_iter()

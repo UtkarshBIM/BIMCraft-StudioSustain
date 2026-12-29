@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>CornerMullion</title>
+<g transform="translate(0.8 0.8) scale(0.6)">
+<g fill="none" stroke="#353535" stroke-width="1.91" stroke-linecap="round" stroke-linejoin="round">
+<path d="M3 3L10 3L10 10L3 10Z" fill="none"/>
+<path d="M10 6.5L22 6.5" fill="none"/>
+<path d="M6.5 10L6.5 22" fill="none"/>
+</g>
+</g>
+</svg>

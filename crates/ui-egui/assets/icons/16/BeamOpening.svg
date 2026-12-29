@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>BeamOpening</title>
+<g transform="translate(0.8 0.8) scale(0.6)">
+<g fill="none" stroke="#353535" stroke-width="1.91" stroke-linecap="round" stroke-linejoin="round">
+<path d="M2 7L22 7L22 17L2 17Z" fill="none"/>
+<path d="M10.4 12L9.94 13.41L8.74 14.28L7.26 14.28L6.06 13.41L5.6 12L6.06 10.59L7.26 9.72L8.74 9.72L9.94 10.59Z" fill="none"/>
+<path d="M18.4 12L17.94 13.41L16.74 14.28L15.26 14.28L14.06 13.41L13.6 12L14.06 10.59L15.26 9.72L16.74 9.72L17.94 10.59Z" fill="none"/>
+</g>
+</g>
+</svg>

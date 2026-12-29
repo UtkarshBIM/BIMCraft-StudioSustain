@@ -147,6 +147,9 @@ impl BimApp {
                 &["columns_at_grids", "beams_on_grids", "beam_system", "brace", "truss", "pile_cap", "footings_at_columns", "base_plate"],
             );
         });
+        ribbon::yielding(ui, msg!("Members & Joints"), |ui| {
+            self.modelling_buttons(ui, &["slanted_column", "column_head", "beam_plates", "beam_opening", "divide", "merge", "split_at_levels"]);
+        });
         panel(ui, msg!("Reinforcement"), |ui| {
             let tip = msg!("Reinforce (RF): bars by rules for the selected beam, column, footing or floor");
             if big_button(ui, Icon::Rebar, "Reinforce", self.reinforce_dialog.is_some(), tip).clicked() {

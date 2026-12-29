@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>ModelLine</title>
+<g transform="translate(0.8 0.8) scale(0.6)">
+<g fill="none" stroke="#353535" stroke-width="1.91" stroke-linecap="round" stroke-linejoin="round">
+<path d="M3 18L10 18L15 8L21 8" fill="none"/>
+<path d="M2 17L4 17L4 19L2 19Z" fill="none"/>
+<path d="M20 7L22 7L22 9L20 9Z" fill="none"/>
+</g>
+</g>
+</svg>

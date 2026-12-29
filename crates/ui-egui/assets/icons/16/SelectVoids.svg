@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>SelectVoids</title>
+<g transform="translate(0.8 0.8) scale(0.6)">
+<g fill="none" stroke="#353535" stroke-width="1.91" stroke-linecap="round" stroke-linejoin="round">
+<path d="M2 3L18 3L18 17L2 17Z" fill="none"/>
+<path d="M6 7L13 7L13 13L6 13Z" fill="none"/>
+<path d="M13 11L22 16L18 17L16 21Z" fill="none"/>
+</g>
+</g>
+</svg>

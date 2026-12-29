@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>SplitFace</title>
+<g transform="translate(0.8 0.8) scale(0.6)">
+<g fill="none" stroke="#353535" stroke-width="1.91" stroke-linecap="round" stroke-linejoin="round">
+<path d="M3 3L21 3L21 21L3 21Z" fill="none"/>
+<path d="M3 13L10 9L21 14" fill="none"/>
+<path d="M5 18L8 15" fill="none"/>
+<path d="M10 19L14 14" fill="none"/>
+</g>
+</g>
+</svg>

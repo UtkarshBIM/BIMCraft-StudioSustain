@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>BeamPlates</title>
+<g transform="translate(0.8 0.8) scale(0.6)">
+<g fill="none" stroke="#353535" stroke-width="1.91" stroke-linecap="round" stroke-linejoin="round">
+<path d="M3 4L5 4L5 20L3 20Z" fill="none"/>
+<path d="M19 4L21 4L21 20L19 20Z" fill="none"/>
+<path d="M5 8L19 8" fill="none"/>
+<path d="M5 16L19 16" fill="none"/>
+<path d="M12 8L12 16" fill="none"/>
+</g>
+</g>
+</svg>
