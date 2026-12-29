@@ -69,6 +69,8 @@ fn rs_opens_macros_and_never_runs_the_pyaddin_open_in_the_player() {
 fn the_macros_button_tooltip_shows_rs() {
     let mut h = app(BOX);
     h.set_size(vec2(2200.0, 900.0));
+    // The tabs are spaced for the window: laid out at the new size before one is pressed.
+    h.run();
     press(&mut h, "Manage");
     let at = h.get_by_label("Run Script").rect().center();
     h.hover_at(at);

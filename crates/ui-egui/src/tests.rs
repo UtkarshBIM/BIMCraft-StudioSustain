@@ -100,9 +100,21 @@ fn file_menu(h: &mut Harness<BimApp>, menu: &str, item: &str) {
 /// File > New > Family…'s category `name`, then OK: the row in the dialog, under its "Category:", not a ribbon button of the name.
 fn new_family_of(h: &mut Harness<BimApp>, name: &str) {
     file_menu(h, "New", "Family…");
-    let top = h.get_by_label("Category:").rect().top();
-    let row = h.get_all_by_label(name).map(|n| n.rect()).filter(|r| r.top() > top).min_by(|a, b| a.top().total_cmp(&b.top()));
-    click_at(h, row.expect("the category is listed").center());
+    let row = |h: &Harness<BimApp>, scroll: bool| {
+        // Under "Category:" and in line with it: scrolled, the ribbon's button of the name is below that too.
+        let head = h.get_by_label("Category:").rect();
+        let rows = h.get_all_by_label(name).filter(|n| n.rect().top() > head.top() && (n.rect().left() - head.left()).abs() < 12.0);
+        let row = rows.min_by(|a, b| a.rect().top().total_cmp(&b.rect().top())).expect("the category is listed");
+        if scroll {
+            row.scroll_to_me();
+        }
+        row.rect()
+    };
+    // The list is longer than a small window: scrolled to, then clicked where it stands.
+    row(h, true);
+    h.run();
+    let at = row(h, false).center();
+    click_at(h, at);
     press_near(h, "OK", "Category:");
 }
 
@@ -1393,6 +1405,8 @@ fn manage_tab_opens_keyboard_shortcuts_dialog() {
     let mut h = app(BOX);
     // Wide enough that the Manage tab shows every panel unfolded.
     h.set_size(vec2(1800.0, 900.0));
+    // The tabs are spaced for the window: laid out at the new size before one is pressed.
+    h.run();
     press(&mut h, "Manage");
     from_list(&mut h, "Settings", "Shortcuts");
     assert!(h.state().show_shortcuts);
@@ -2087,7 +2101,8 @@ fn field_text(h: &Harness<BimApp>, label: &str) -> String {
 fn choose(h: &mut Harness<BimApp>, label: &str, option: &str) {
     h.get_by_role_and_label(Role::ComboBox, label).click_accesskit();
     h.run();
-    h.get_by_label(option).click_accesskit();
+    // The list is drawn last, over a ribbon tab or a button that has the option's name (Landscape).
+    h.get_all_by_label(option).last().expect("the option is listed").click_accesskit();
     h.run();
     // Such a click leaves the list open, which a pointer's closes: the drop-down again shuts it.
     if egui::Popup::is_any_open(&h.ctx) {
@@ -8347,6 +8362,8 @@ fn run_script_tries_then_runs_in_parts_and_writes_only_when_run() {
     let walls = ids(&h, "wall").len();
     // Manage grew past what a narrower window shows of it: wide enough for its last panel.
     h.set_size(vec2(2200.0, 900.0));
+    // The tabs are spaced for the window: laid out at the new size before one is pressed.
+    h.run();
     press(&mut h, "Manage");
     press(&mut h, "Run Script");
     let field = "Commands, one a line (id {json params}; # starts a comment):";
@@ -8392,6 +8409,8 @@ fn select_by_id_finds_elements_by_id_guid_or_ifc_globalid_says_what_it_missed_an
     let ifc = bimcraft_core::ifc::compress(gid(&h, low).as_u128());
     // Manage grew with Room Area Computation and Technical Standards: the ribbon folds Inquiry away in a narrower window.
     h.set_size(vec2(1800.0, 900.0));
+    // The tabs are spaced for the window: laid out at the new size before one is pressed.
+    h.run();
     press(&mut h, "Manage");
     press(&mut h, "Select by ID");
     // Live: what the list finds, and what it doesn't, as it is typed.
