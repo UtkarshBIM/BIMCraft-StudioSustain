@@ -146,7 +146,7 @@ fn what_lies_between_the_bottom_and_the_view_depth_is_halftone() {
     assert!(!walls.is_empty() && walls.iter().all(|c| *c == Fade(50).apply(ink)), "the wall in halftone: {walls:?}");
     // The floor whose top touches the bottom is seen in projection, as floors are: not lightened.
     let floors = lines_of(&d, floor);
-    assert!(!floors.is_empty() && floors.iter().all(|c| *c == render::FAINT), "{floors:?}");
+    assert!(!floors.is_empty() && floors.iter().all(|c| *c == ink), "{floors:?}");
     // The project's halftone says how far toward the paper.
     assert_eq!(run(&mut s, "halftone", json!({"fade": 80}))["fade"], 80);
     let walls = lines_of(&plan(&s, L2), wall);

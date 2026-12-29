@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
-use std::time::Duration;
 
 use bimcraft_core::model::Model;
 use bimcraft_core::preview::{Library, Preview, Stamp};
@@ -19,6 +18,9 @@ const BATCH: usize = 12;
 /// A type: its category, its family where it is one's, and its name.
 pub(crate) type Key = (String, Option<String>, String);
 
+/// What a thread has drawn, as it draws it.
+type Drawn = Receiver<(Key, Option<Preview>)>;
+
 #[derive(Default)]
 pub(crate) struct Previews {
     stamp: Option<Stamp>,
@@ -28,7 +30,8 @@ pub(crate) struct Previews {
     drawn: HashMap<Key, (u64, Option<TextureHandle>)>,
     /// What was asked for since the last thread started.
     wanted: BTreeSet<Key>,
-    job: Option<(u64, Receiver<(Key, Option<Preview>)>)>,
+    /// The thread that draws, and the age of what it draws of.
+    job: Option<(u64, Drawn)>,
 }
 
 impl Previews {
@@ -37,8 +40,10 @@ impl Previews {
         self.pump(ctx, model);
         let kept = self.drawn.get(key);
         if kept.is_none_or(|(age, _)| *age != self.age) {
-            self.wanted.insert(key.clone());
-            ctx.request_repaint_after(Duration::from_millis(30));
+            // Another frame starts a thread on it, or the thread that runs asks for one as it ends.
+            if self.wanted.insert(key.clone()) {
+                ctx.request_repaint();
+            }
         }
         kept.and_then(|(_, t)| t.clone())
     }
@@ -88,6 +93,7 @@ impl Previews {
         let batch: Vec<Key> = std::mem::take(&mut self.wanted).into_iter().take(BATCH).collect();
         let (tx, rx) = channel();
         let library = Library::of(model);
+        let ctx = ctx.clone();
         let made = std::thread::Builder::new().name("previews".into()).spawn(move || {
             for key in batch {
                 // A family that fails has no picture, and the rest have theirs.
@@ -95,7 +101,11 @@ impl Previews {
                 if tx.send((key, drawn.ok().flatten())).is_err() {
                     break;
                 }
+                ctx.request_repaint();
             }
+            // Ended before the window looks again.
+            drop(tx);
+            ctx.request_repaint();
         });
         if made.is_ok() {
             self.job = Some((self.age, rx));

@@ -338,6 +338,10 @@ fn the_options_of_a_run_tool_set_its_justification_height_and_type_and_are_its_o
         press(&mut h, "Bottom");
         type_into(&mut h, "Offset:", "2400");
         press(&mut h, "Type Selector");
+        // A long list scrolls.
+        h.get_by_label(c.other).scroll_to_me();
+        h.run();
+        h.run();
         press(&mut h, c.other);
         click(&mut h, P2(1000.0, 1000.0));
         click(&mut h, P2(5000.0, 1000.0));

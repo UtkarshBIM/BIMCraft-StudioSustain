@@ -485,7 +485,9 @@ impl BimApp {
             }
             let shown = card
                 .show(ui, |ui| {
-                    // Onto a second row where the view is narrower than the bar, never under the palettes beside it.
+                    // Onto a second row where the view is narrower than the bar, never under the palettes beside it: a row may run
+                    // a few points past where it wraps.
+                    ui.set_max_width((ui.available_width() - 8.0).max(0.0));
                     ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     match (self.graphic_view(), self.sheet == Sheet::View3D) {

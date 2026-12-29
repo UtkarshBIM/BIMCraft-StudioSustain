@@ -52,7 +52,7 @@ pub fn has(category: &str) -> bool {
 
 /// The command that stands type `ty` of a category that has no family where a picture shows its section and its run.
 fn stands(category: &str, ty: &str) -> Option<(&'static str, Value)> {
-    let run = json!({"start": [0, 0], "end": [900, 0], "type": ty});
+    let run = json!({"points": [[0, 0], [900, 0]], "type": ty});
     Some(match category {
         "column" => ("column", json!({"at": [0, 0], "type": ty, "height": 900})),
         "structuralcolumn" => ("structural_column", json!({"at": [0, 0], "type": ty, "height": 900})),
@@ -70,6 +70,27 @@ impl Library {
         Library { types: m.types.clone(), materials: m.materials.clone(), families: m.families.clone(), images: m.images.clone() }
     }
 
+    /// The commands that stand a door or a window of the project's own type `ty`: in a wall, or one of a curtain wall's glass doors in
+    /// a curtain wall of one panel.
+    fn opening(&self, category: &str, ty: &str) -> Option<Vec<(&'static str, Value)>> {
+        let (command, t) = match category {
+            "door" => ("door", self.types.door.get(ty)?),
+            _ => ("window", self.types.window.get(ty)?),
+        };
+        let glass = command == "door" && t.operation.is_some() && !t.operation.is_some_and(crate::model::Operation::industrial);
+        let (long, tall) = if glass { (t.width, t.height) } else { (t.width * 2.0 + 1000.0, t.sill.max(0.0) + t.height + 900.0) };
+        let mut wall = json!({"points": [[0, 0], [long, 0]], "height": tall});
+        let mut steps = Vec::new();
+        if glass {
+            let curtain = json!({"columns": {"segments": [t.width]}, "rows": {"segments": [t.height]}, "mullion": null});
+            steps.push(("type", json!({"category": "wall", "name": "Preview Glass", "curtain": curtain})));
+            wall["type"] = json!("Preview Glass");
+        }
+        steps.push(("wall", wall));
+        steps.push((command, json!({"at": [long / 2.0, 0], "type": ty})));
+        Some(steps)
+    }
+
     /// Type `ty` of `category`, of `family` where it is one's, `side` pixels a side; none where it has no preview.
     pub fn draw(&self, category: &str, family: Option<&str>, ty: &str, side: u32) -> Option<Preview> {
         let side = side.clamp(16, MAX_SIDE);
@@ -83,14 +104,19 @@ impl Library {
                 crate::commands::family_stage(&base, name, &alone, ty, crate::family::DEFAULT_WALL, false).ok()?
             }
             None => {
-                let (command, p) = stands(category, ty)?;
+                let steps = match category {
+                    "door" | "window" => self.opening(category, ty)?,
+                    _ => vec![stands(category, ty)?],
+                };
                 let mut s = Session::new();
                 {
                     let m = s.model_mut();
                     (m.types, m.materials, m.families, m.images) =
                         (self.types.clone(), self.materials.clone(), self.families.clone(), self.images.clone());
                 }
-                s.execute(command, &p).ok()?;
+                for (command, p) in &steps {
+                    s.execute(command, p).ok()?;
+                }
                 s
             }
         };
@@ -99,16 +125,17 @@ impl Library {
         let m = &s.model;
         let look = Look::of_3d(m);
         let scene = view3d::Scene::new(m);
-        // Drawn at twice the size and brought down, so its edges are smooth however small it is shown.
-        let big = side * 2;
-        let camera = scene.fit_in(view3d::AZIMUTH, view3d::ELEVATION, big, big, &look);
+        // Drawn at four times the size and brought down, so its edges are smooth however small it is shown, and a rod too thin for a
+        // pixel is still seen.
+        let big = side * 4;
+        let camera = scene.fit_close(view3d::AZIMUTH, view3d::ELEVATION, big, &look);
         let mut image = scene.render_in(&camera, &[], &look);
         for i in (0..image.rgba.len() / 4).filter(|i| image.empty_at(*i)).collect::<Vec<_>>() {
             if let Some(alpha) = image.rgba.get_mut(i * 4 + 3) {
                 *alpha = 0;
             }
         }
-        Some(Preview { side, rgba: halved(&image.rgba, side as usize)? })
+        Some(Preview { side, rgba: halved(&halved(&image.rgba, side as usize * 2)?, side as usize)? })
     }
 }
 
@@ -172,6 +199,22 @@ mod tests {
         for category in ["column", "structuralcolumn", "beam", "pipe", "duct", "conduit", "cabletray"] {
             assert!(has(category));
             for ty in m.type_names(category).into_iter().take(2) {
+                let p = library.draw(category, None, ty, 64).unwrap_or_else(|| panic!("{category}: {ty}"));
+                assert!((0.01..0.95).contains(&covered(&p)), "{category} {ty} covers {}", covered(&p));
+            }
+        }
+        // The project's own doors and windows, a curtain wall's glass doors among them.
+        let mut s = Session::default();
+        let glass =
+            json!({"category": "wall", "name": "Glass", "curtain": {"columns": {"segments": [2000]}, "rows": {"segments": [2400]}}});
+        s.execute("type", &glass).unwrap();
+        s.execute("wall", &json!({"points": [[0, 9000], [4000, 9000]], "type": "Glass", "height": 2400})).unwrap();
+        s.execute("door", &json!({"at": [1000, 9000]})).unwrap();
+        let library = Library::of(&s.model);
+        for (category, types) in
+            [("door", s.model.types.door.keys().collect::<Vec<_>>()), ("window", s.model.types.window.keys().collect())]
+        {
+            for ty in types {
                 let p = library.draw(category, None, ty, 64).unwrap_or_else(|| panic!("{category}: {ty}"));
                 assert!((0.01..0.95).contains(&covered(&p)), "{category} {ty} covers {}", covered(&p));
             }

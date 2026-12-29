@@ -3096,6 +3096,13 @@ pub(crate) fn warn_of_lost(mut v: serde_json::Value, lost: &[u64]) -> serde_json
     v
 }
 
+/// Cells, each its column and row.
+type Cells = Vec<(i64, i64)>;
+/// The walls in a curtain wall's cells: each its id, itself and its cell.
+type Walls<'a> = Vec<(u64, &'a Wall, PanelOf)>;
+/// The doors in a curtain wall's cells: each its id, itself and its cell.
+type Doors<'a> = Vec<(u64, &'a crate::model::Opening, DoorCell)>;
+
 /// What the walls and the doors standing in cells need done, after each command.
 #[derive(Default)]
 struct PanelPlan {
@@ -3106,7 +3113,7 @@ struct PanelPlan {
     /// Walls and doors whose cells went, with nothing on them.
     gone: Vec<u64>,
     /// Curtain walls whose `walled` or `doorways` is out of date, and what they should be.
-    walled: Vec<(u64, Vec<(i64, i64)>, Vec<(i64, i64)>)>,
+    walled: Vec<(u64, Cells, Cells)>,
 }
 
 impl PanelPlan {
@@ -3117,7 +3124,7 @@ impl PanelPlan {
 
 fn panel_plan(m: &Model) -> PanelPlan {
     let mut plan = PanelPlan::default();
-    let mut hosts: BTreeMap<Guid, (Vec<(u64, &Wall, PanelOf)>, Vec<(u64, &crate::model::Opening, DoorCell)>)> = BTreeMap::new();
+    let mut hosts: BTreeMap<Guid, (Walls, Doors)> = BTreeMap::new();
     let mut holding = Vec::new();
     for (id, e) in m.elements.iter() {
         if let Element::Door(o) = e

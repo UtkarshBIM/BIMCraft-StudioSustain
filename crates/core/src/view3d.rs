@@ -1004,6 +1004,8 @@ const SMOOTH: f64 = 20.0;
 /// index; one with none is a face, numbered the same way, so two faces in one plane that do not touch are two. None for a
 /// triangle with no area, which has no plane to be one.
 fn facets(tris: &[[P3; 3]]) -> (Vec<Option<usize>>, Vec<Option<usize>>) {
+    /// Two of a grid's points: a side's ends, or a line's way and place.
+    type Side = ([i64; 3], [i64; 3]);
     /// The first triangle of `i`'s surface, as `up` links them, shortening the way as it goes.
     fn first(up: &mut [usize], mut i: usize) -> usize {
         while let Some(&p) = up.get(i)
@@ -1024,7 +1026,8 @@ fn facets(tris: &[[P3; 3]]) -> (Vec<Option<usize>>, Vec<Option<usize>>) {
     // The first triangle on each side, whose corners a micron's grid names and [`welded`] joins to a twin in the cells
     // around it.
     // ponytail: a third triangle on a side meets only the first; pair them all if facet lines show.
-    let mut edges: HashMap<([i64; 3], [i64; 3]), usize> = HashMap::new();
+    let mut edges: HashMap<Side, usize> = HashMap::new();
+    let mut met: HashSet<Side> = HashSet::new();
     let mut canon: HashMap<[i64; 3], [i64; 3]> = HashMap::new();
     let mut bent = Vec::new();
     for (i, t) in tris.iter().enumerate() {
@@ -1035,7 +1038,11 @@ fn facets(tris: &[[P3; 3]]) -> (Vec<Option<usize>>, Vec<Option<usize>>) {
         let corners = [corner(0), corner(1), corner(2)];
         for k in 0..3 {
             let (a, b) = (corners[k], corners[(k + 1) % 3]);
-            let j = *edges.entry((a.min(b), a.max(b))).or_insert(i);
+            let side = (a.min(b), a.max(b));
+            let j = *edges.entry(side).or_insert(i);
+            if j != i {
+                met.insert(side);
+            }
             // A triangle with no area has no normal, so it turns 90° from every other.
             let turn = dot(normal(i), normal(j));
             // One plane, whichever way round each triangle is wound, is one face; turning little the same way is one
@@ -1049,6 +1056,42 @@ fn facets(tris: &[[P3; 3]]) -> (Vec<Option<usize>>, Vec<Option<usize>>) {
                 if !flat {
                     bent.push(i);
                 }
+            }
+        }
+    }
+    // What a cut leaves meets along part of a side, one long side against two short ones: a face still, so it shows no line there.
+    // Only sides nothing met whole, on one line, that overlap; their triangles in one plane and facing the same way.
+    let from = tris.first().map_or([0.0; 3], |t| t[0]);
+    let mut lines: HashMap<Side, Vec<(f64, f64, usize)>> = HashMap::new();
+    for (key, i) in edges.iter().filter(|(key, _)| !met.contains(*key)) {
+        let [a, b] = [key.0, key.1].map(|c| sub(c.map(|x| x as f64 * 1e-3), from));
+        // Its line: which way it runs, the first of its numbers that isn't nothing over nothing, and its nearest point to `from`.
+        let d = unit(sub(b, a));
+        let d = if d.iter().find(|x| x.abs() > 1e-6).is_some_and(|x| *x < 0.0) { mul(d, -1.0) } else { d };
+        if dot(d, d) < 0.5 {
+            continue;
+        }
+        let (s, t) = (dot(a, d), dot(b, d));
+        let near = sub(a, mul(d, s));
+        let line = (d.map(|x| (x * 1e4).round() as i64), near.map(|x| (x * 1e2).round() as i64));
+        lines.entry(line).or_default().push((s.min(t), s.max(t), *i));
+    }
+    for mut sides in lines.into_values() {
+        sides.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.2.cmp(&b.2)));
+        // Those that reach past where the next starts; a few, as a face's sides on one line lie one after the other.
+        let mut open: Vec<(f64, usize)> = Vec::new();
+        for (s, t, i) in sides {
+            open.retain(|(end, _)| *end > s + 1e-2);
+            for &(_, j) in &open {
+                if dot(normal(i), normal(j)) >= 1.0 - 1e-9 {
+                    let (ri, rj) = (first(&mut up, i), first(&mut up, j));
+                    if let Some(slot) = up.get_mut(ri.max(rj)) {
+                        *slot = ri.min(rj);
+                    }
+                }
+            }
+            if open.len() < 16 {
+                open.push((t, i));
             }
         }
     }
@@ -4880,6 +4923,14 @@ impl Scene {
         self.fit_from(cam, look)
     }
 
+    /// [`Scene::fit_in`], filling the picture to a twentieth of its side however small the model is: a socket as large as a tank.
+    pub(crate) fn fit_close(&self, azimuth: f64, elevation: f64, side: u32, look: &Look) -> Camera {
+        let cam = self.fit_in(azimuth, elevation, side, side, look);
+        let Some((target, w, h)) = extent_of(&cam, || self.fitting_points(look)) else { return cam };
+        let room = f64::from(side) * 0.9;
+        Camera { target, scale: (room / w.max(h).max(1.0)).clamp(1e-6, 50.0), ..cam }
+    }
+
     fn fitting_points<'a>(&'a self, look: &'a Look) -> impl Iterator<Item = P3> + 'a {
         let built = self.tris.iter().any(|t| look.shows(t.owner));
         let solids = self.tris.iter().filter(|t| t.seen_in(look)).flat_map(|t| t.p);
@@ -7822,6 +7873,21 @@ mod tests {
         assert_eq!((empty.width, empty.height), (1, 1));
         let half = scene.picture_cancellable_scaled(&cam, None, &[], &Look::default(), PictureScale::Half, &|| true);
         assert_eq!((half.width, half.height), (1, 1));
+    }
+
+    #[test]
+    fn a_face_a_void_cuts_is_one_face_with_no_line_where_the_cutting_split_it() {
+        // A plate with a round hole through it, turned, its faces: two with the hole in them and four sides, and the hole's curve.
+        let at = |r: f64, h: (f64, f64), n: usize| -> Vec<[P3; 3]> {
+            let turn = |p: P3| [p[0] * 0.8 - p[1] * 0.6 + 70_000.0, p[0] * 0.6 + p[1] * 0.8, p[2]];
+            cylinder(n, r, h.1 - h.0).into_iter().map(|t| t.map(|p| turn([p[0], p[1], p[2] + h.0]))).collect()
+        };
+        let cut = crate::csg::subtract(&at(100.0, (0.0, 10.0), 4), &at(30.0, (-5.0, 15.0), 24), &mut Default::default()).unwrap();
+        let (curves, faces) = facets(&cut);
+        let flat: std::collections::BTreeSet<usize> = faces.iter().flatten().copied().collect();
+        assert_eq!(flat.len(), 6, "{} triangles", cut.len());
+        let round: std::collections::BTreeSet<usize> = curves.iter().flatten().copied().collect();
+        assert_eq!(round.len(), 1);
     }
 
     #[test]

@@ -75,7 +75,7 @@ mod headingui;
 pub mod icons;
 mod image_grips;
 mod inquiry;
-mod lang;
+pub mod lang;
 mod leveltypes;
 mod linestyles;
 mod lineweights;

@@ -389,8 +389,7 @@ fn sizes_with_a_list(which: usize, items: usize, late: usize) -> Vec<Vec2> {
     for _ in 0..30 {
         frame(vec![], &mut at);
     }
-    let seen = sizes.borrow().clone();
-    seen
+    sizes.take()
 }
 
 #[test]

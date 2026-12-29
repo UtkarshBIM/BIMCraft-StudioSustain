@@ -35,7 +35,7 @@ fn run_under(run: &crate::stairs::Run, cut: f64) -> Option<Vec<P2>> {
     }
     let at = ((cut - lo) / (hi - lo)).clamp(0.0, 1.0) * run.length;
     let (from, length) = if lo < hi { (0.0, at) } else { (at, run.length - at) };
-    Some(crate::stairs::Run { start: run.start + run.u * from, length, ..run.clone() }.ring())
+    Some(crate::stairs::Run { start: run.start + run.u * from, length, ..*run }.ring())
 }
 
 impl Shades {
