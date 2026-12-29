@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>Sunshade</title>
+<g transform="translate(0.8 0.8) scale(0.6)">
+<g fill="none" stroke="#353535" stroke-width="1.91" stroke-linecap="round" stroke-linejoin="round">
+<path d="M3 3L3 21" fill="none"/>
+<path d="M7 4L21 4" fill="none"/>
+<path d="M7 9L21 9" fill="none"/>
+<path d="M7 14L21 14" fill="none"/>
+<path d="M7 19L21 19" fill="none"/>
+</g>
+</g>
+</svg>

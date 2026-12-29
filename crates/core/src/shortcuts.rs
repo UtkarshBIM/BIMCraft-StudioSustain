@@ -141,6 +141,8 @@ pub const FIXTURES: &[(&str, &str)] = &[
     ("VO", ui_msg!("Voice Outlet")),
     ("RK", ui_msg!("Rack")),
     ("PB", ui_msg!("Patch Panel")),
+    ("PQ", ui_msg!("Plant")),
+    ("SJ", ui_msg!("Site Item")),
 ];
 
 /// The chords the BIMCraft profile starts with, by the action each runs. Ctrl is the platform's primary modifier (Cmd on a Mac).

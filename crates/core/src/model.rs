@@ -273,7 +273,8 @@ pub const MAX_SLOPE: f64 = 75.0;
 /// the element's colour, and refuse a component's fill. A file of 20 needs no step: it holds neither.
 /// 22: a door may stand in a curtain wall's panel (`Opening::cell`, and its wall's `doorways`); a build that reads up to 21 would
 /// leave its cell out as a field it doesn't know, and refuse the file for a door in a curtain wall with no word of a newer
-/// version. And a plan may have a visual style (`plan_style`). A file of 21 needs no step: it holds neither.
+/// version. And a plan may have a visual style (`plan_style`), and a
+/// family be of the categories `planting`, `siteitem` and `shading`. A file of 21 needs no step: it holds none of them.
 pub const FORMAT: u32 = 22;
 /// How far past the model a level reaches without an extent of its own, mm.
 pub const LEVEL_PAST: f64 = 1000.0;

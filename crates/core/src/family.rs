@@ -105,6 +105,13 @@ pub enum Category {
     PatchPanel,
     /// A rack.
     Rack,
+    /// A tree, a palm, a shrub, a hedge.
+    Planting,
+    /// What stands outdoors: a bench, a bollard, a bin, a planter.
+    #[serde(rename = "siteitem")]
+    SiteItem,
+    /// What shades or trims a facade: a fin, a louvre.
+    Shading,
     Door,
     Window,
     /// A two-dimensional annotation family: lines, fills, text and labels in millimetres, placed on a sheet or a flat
@@ -125,7 +132,7 @@ pub enum Space {
 impl Category {
     /// The categories a component may be of (a door's or a window's family is placed in a wall), in the order an import reads
     /// them.
-    pub const PLACED: [Category; 22] = [
+    pub const PLACED: [Category; 25] = [
         Category::Furniture,
         Category::Plumbing,
         Category::Drain,
@@ -148,6 +155,9 @@ impl Category {
         Category::VoiceOutlet,
         Category::PatchPanel,
         Category::Rack,
+        Category::Planting,
+        Category::SiteItem,
+        Category::Shading,
     ];
 
     /// Whether a section cuts a family of it, poché where its plane passes through a form: what is built into the
@@ -193,6 +203,10 @@ impl Category {
             Category::VoiceOutlet => ("IFCOUTLET", ".TELEPHONEOUTLET.", None),
             Category::PatchPanel => ("IFCCOMMUNICATIONSAPPLIANCE", ".NETWORKAPPLIANCE.", None),
             Category::Rack => ("IFCBUILDINGELEMENTPROXY", ".USERDEFINED.", Some(msg!("Rack"))),
+            // IFC4's geographic element is a proxy to most readers without a type of its own: one they can filter on.
+            Category::Planting => ("IFCBUILDINGELEMENTPROXY", ".USERDEFINED.", Some(msg!("Planting"))),
+            Category::SiteItem => ("IFCBUILDINGELEMENTPROXY", ".USERDEFINED.", Some("SiteItem")),
+            Category::Shading => ("IFCSHADINGDEVICE", OPEN, None),
             Category::AirTerminal => ("IFCBUILDINGELEMENTPROXY", ".USERDEFINED.", Some("LightningTerminal")),
             Category::Earthing => ("IFCBUILDINGELEMENTPROXY", ".USERDEFINED.", Some("EarthingRod")),
             Category::InspectionBox => ("IFCBUILDINGELEMENTPROXY", ".USERDEFINED.", Some("InspectionBox")),

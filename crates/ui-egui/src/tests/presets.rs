@@ -486,6 +486,8 @@ fn panel_groups_list_every_tab_once_in_ribbon_order() {
         "Insert",
         "Annotate",
         "Massing",
+        "Facade",
+        "Landscape",
         "Collaborate",
         "View",
         "Manage",

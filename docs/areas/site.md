@@ -1,7 +1,7 @@
 # The site: toposolids
 
 Revit 2024's Toposolid: the project's ground as a **solid** — a boundary on a level, a thickness under it, and a top shaped
-by elevation points and split lines. The element is `Toposolid` (`model.rs`); the commands are `toposolid` (no shortcut until its tool comes) and
+by elevation points and split lines. The element is `Toposolid` (`model.rs`); the commands are `toposolid` (Landscape > Terrain; no shortcut) and
 `contours`; the tests are in `tests.rs`.
 
 ## The element

@@ -40,6 +40,7 @@ mod draw;
 mod editor;
 mod electrical;
 mod export;
+mod facade;
 mod favorites;
 mod fillpatterns;
 mod filter;
@@ -438,6 +439,10 @@ enum Tab {
     Insert,
     Annotate,
     Massing,
+    /// A building's skin, whole by itself: its walls, curtain walls, openings, trims and shading.
+    Facade,
+    /// The ground, what is laid on it, what grows and what stands on it.
+    Landscape,
     Collaborate,
     View,
     Manage,
@@ -468,6 +473,8 @@ fn tab_key(tab: Tab) -> u64 {
         Tab::Collaborate => 13,
         Tab::PyAddins => 14,
         Tab::Hvac => 15,
+        Tab::Facade => 16,
+        Tab::Landscape => 17,
         Tab::Plugin(i) => 100 + i as u64,
     }
 }
@@ -2000,8 +2007,22 @@ fn named<C: AsRef<str>>(label: &str, made: &[(C, usize)], removed: &[(C, usize)]
 }
 
 /// A tab, of the ribbon or of a view. Contextual tabs are green, as Revit's are.
-fn tab_button(ui: &mut Ui, label: &str, active: bool, contextual: bool) -> Response {
-    tab_button_with(ui, label, active, contextual, Sense::click(), (0.0, 0.0))
+fn tab_button(ui: &mut Ui, label: &str, active: bool, contextual: bool, pad: f32) -> Response {
+    // Its padding is 24 where there is room: what the row is short of is taken off both its sides.
+    let less = (pad - TAB_PAD) / 2.0;
+    tab_button_with(ui, label, active, contextual, Sense::click(), (less, less))
+}
+
+/// How much wider a tab is than its name, points; and the least it may be, in a row too short for them all.
+const TAB_PAD: f32 = 24.0;
+const TAB_PAD_LEAST: f32 = 8.0;
+
+/// The padding ribbon tabs `labels` have in a row `room` wide, 2 apart: what makes them all fit, down to [`TAB_PAD_LEAST`], after which the
+/// row scrolls. The names' widths are their bold ones, so picking another tab moves none.
+fn tab_pad(ui: &Ui, labels: &[&str], room: f32) -> f32 {
+    let names: f32 =
+        labels.iter().map(|l| ui.painter().layout_no_wrap(t(l).to_string(), style::semibold(13.0), pal().text).size().x + 2.0).sum();
+    ((room - names) / labels.len().max(1) as f32).floor().clamp(TAB_PAD_LEAST, TAB_PAD)
 }
 
 /// A tab that senses what `sense` says (a view's drags too), `room` px wider on its right for what's drawn in it (a view's ×).
@@ -2010,7 +2031,7 @@ fn tab_button_with(ui: &mut Ui, label: &str, active: bool, contextual: bool, sen
     let label = t(label);
     let font = if active { style::semibold(13.0) } else { FontId::proportional(13.0) };
     let size = ui.painter().layout_no_wrap(label.to_string(), font.clone(), pal().text).size();
-    let (rect, r) = ui.allocate_exact_size(vec2(size.x + 24.0 + lead + room, 24.0), sense);
+    let (rect, r) = ui.allocate_exact_size(vec2(size.x + TAB_PAD + lead + room, 24.0), sense);
     r.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, active, label));
     // A pill: the open tab in the accent's soft tint, a contextual one solid green when open and tinted green when not.
     let (fill, stroke, ink) = match (contextual, active, r.hovered()) {
@@ -2039,7 +2060,7 @@ const FAMILY_BAR: f32 = 42.0;
 const OPTIONS_CARD: f32 = 32.0;
 
 /// The ribbon's tabs, in order, with the icon the Tools palette's rail gives each (the contextual tab comes after them).
-const TABS: [(Tab, &str, Icon); 15] = [
+const TABS: [(Tab, &str, Icon); 17] = [
     (Tab::Architecture, msg!("Architecture"), Icon::Wall),
     (Tab::Structure, msg!("Structure"), Icon::Beam),
     (Tab::Plumbing, msg!("Plumbing"), Icon::Pipe),
@@ -2050,6 +2071,8 @@ const TABS: [(Tab, &str, Icon); 15] = [
     (Tab::Insert, msg!("Insert"), Icon::ImportCad),
     (Tab::Annotate, msg!("Annotate"), Icon::Dimension),
     (Tab::Massing, msg!("Massing"), Icon::Mass),
+    (Tab::Facade, msg!("Facade"), Icon::Sunshade),
+    (Tab::Landscape, msg!("Landscape"), Icon::Tree),
     (Tab::Collaborate, msg!("Collaborate"), Icon::Cowork),
     (Tab::View, msg!("View"), Icon::View3D),
     (Tab::Manage, msg!("Manage"), Icon::Settings),
@@ -2060,7 +2083,7 @@ const TABS: [(Tab, &str, Icon); 15] = [
 /// The panels each built-in tab draws, for the preset editor: a panel's key is `tab:<tab>/<panel>` (`ТЗ-019`). `ribbon::panel`
 /// keeps what it draws, and these make the list complete before a tab is opened. A panel a tool, a script or a plugin adds still
 /// comes from the drawing; `Tab::Modify` lists the panels it always draws, the tool in hand adding the rest.
-const PANELS: [(Tab, &[&str]); 15] = [
+const PANELS: [(Tab, &[&str]); 17] = [
     (Tab::Architecture, &["Select", "Build", "Circulation", "Room & Area", "Opening", "Datum"]),
     (Tab::Structure, &["Select", "Structure", "Reinforcement", "Quantities", "Framing", "Foundation"]),
     (Tab::Plumbing, &["Select", "Plumbing & Piping"]),
@@ -2071,6 +2094,8 @@ const PANELS: [(Tab, &[&str]); 15] = [
     (Tab::Insert, &["Link", "Import"]),
     (Tab::Annotate, &["Select", "Dimension", "Detail", "Region", "Text", "Measure", "Tag", "Symbols"]),
     (Tab::Massing, &["Conceptual Mass", "Model by Face"]),
+    (Tab::Facade, &["Select", "Walls", "Openings", "Trims", "Shading", "Check", "Datum", "Reference"]),
+    (Tab::Landscape, &["Select", "Terrain", "Hardscape", "Planting", "Site Furniture", "Walls", "Datum", "Reference"]),
     (Tab::Collaborate, &["Work Together"]),
     (Tab::View, &["Graphics", "Create", "Sheet Composition", "Windows"]),
     (Tab::Manage, &["Settings", "Inquiry", "Phasing", "Design Options", "Macros"]),
@@ -5680,6 +5705,10 @@ impl BimApp {
                 let came = context.is_some() && ui.ctx().data(|d| d.get_temp::<Option<String>>(came_key)) != Some(context.clone());
                 ui.ctx().data_mut(|d| d.insert_temp(came_key, context));
                 let plugin_tabs: Vec<String> = self.plugin_tabs.iter().map(|p| self.plugin_tab_name(p)).collect();
+                let context = self.context();
+                let labels: Vec<&str> =
+                    TABS.iter().map(|(_, l, _)| *l).chain(plugin_tabs.iter().map(String::as_str)).chain(context.as_deref()).collect();
+                let pad = tab_pad(ui, &labels, room);
                 ScrollArea::horizontal()
                     .id_salt("ribbon-tabs")
                     .max_width(room)
@@ -5688,7 +5717,7 @@ impl BimApp {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 2.0;
                             for (tab, label, _) in TABS {
-                                let r = tab_button(ui, label, self.tab == tab, false);
+                                let r = tab_button(ui, label, self.tab == tab, false, pad);
                                 if changed && self.tab == tab {
                                     r.scroll_to_me(None);
                                 }
@@ -5697,14 +5726,14 @@ impl BimApp {
                             // The plugins' tabs come after BIMCraft's, each as its manifest declared it.
                             for (i, label) in plugin_tabs.iter().enumerate() {
                                 let tab = Tab::Plugin(i);
-                                let r = tab_button(ui, label, self.tab == tab, false);
+                                let r = tab_button(ui, label, self.tab == tab, false, pad);
                                 if changed && self.tab == tab {
                                     r.scroll_to_me(None);
                                 }
                                 self.ribbon_tab(&r, tab);
                             }
                             if let Some(name) = self.context() {
-                                let r = tab_button(ui, &name, self.tab == Tab::Context, true);
+                                let r = tab_button(ui, &name, self.tab == Tab::Context, true, pad);
                                 if came || (changed && self.tab == Tab::Context) {
                                     r.scroll_to_me(None);
                                 }
@@ -5794,6 +5823,8 @@ impl BimApp {
             Tab::Insert => self.insert_tab(ui),
             Tab::Annotate => self.annotate_tab(ui),
             Tab::Massing => self.massing_tab(ui),
+            Tab::Facade => self.facade_tab(ui),
+            Tab::Landscape => self.landscape_tab(ui),
             Tab::View => self.view_tab(ui),
             Tab::Collaborate => self.collaborate_tab(ui),
             Tab::Manage => self.manage_tab(ui),
@@ -6059,7 +6090,7 @@ impl BimApp {
             for (icon, label, tip, tool) in tools {
                 // In the panel's list and the palette only: the ribbon has no width to spare for it, and the Wall tool's Type
                 // Selector offers the same types.
-                if *label == CURTAIN_TOOL && !ribbon::listing() {
+                if *label == CURTAIN_TOOL && name == "Build" && !ribbon::listing() {
                     continue;
                 }
                 // Wall and Curtain Wall are one tool, told apart by the type it draws.

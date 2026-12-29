@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+<title>GlassRatio</title>
+<g transform="translate(0.8 0.8) scale(0.6)">
+<g fill="none" stroke="#353535" stroke-width="1.91" stroke-linecap="round" stroke-linejoin="round">
+<path d="M2 3L22 3L22 21L2 21Z" fill="none"/>
+<path d="M7 8L17 8L17 16L7 16Z" fill="none"/>
+<path d="M12 8L12 16" fill="none"/>
+</g>
+</g>
+</svg>

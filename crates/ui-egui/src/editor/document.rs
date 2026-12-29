@@ -617,12 +617,12 @@ impl BimApp {
                     (DocTab::Manage, msg!("Manage")),
                     (DocTab::Modify, "Modify"),
                 ] {
-                    if tab_button(ui, label, ed.doc_tab == tab, false).clicked() {
+                    if tab_button(ui, label, ed.doc_tab == tab, false, crate::TAB_PAD).clicked() {
                         ed.doc_tab = tab;
                     }
                 }
                 if let Some(name) = now
-                    && tab_button(ui, name, ed.doc_tab == DocTab::Context, true).clicked()
+                    && tab_button(ui, name, ed.doc_tab == DocTab::Context, true, crate::TAB_PAD).clicked()
                 {
                     ed.doc_tab = DocTab::Context;
                 }

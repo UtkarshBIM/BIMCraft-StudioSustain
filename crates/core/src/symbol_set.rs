@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use crate::family::{Category, Family};
 use crate::language::Language;
 
-/// The sets a project may load, by the name `symbol_set` takes.
-pub const SETS: &[&str] = &["arei"];
+/// The sets a project may load, by the name `symbol_set` takes; the last two are [`crate::outdoor`]'s.
+pub const SETS: &[&str] = &["arei", "landscape", "facade"];
 
 /// The language a set's family names are in: English, or the Dutch and French wording of the source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

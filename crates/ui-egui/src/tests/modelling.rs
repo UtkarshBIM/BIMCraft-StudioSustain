@@ -7,24 +7,24 @@ use bimcraft_core::model::Element;
 use crate::Tab;
 
 /// The tool `label` of the ribbon tab `tab`, from its panel's list where a narrow ribbon has folded it.
-fn on_tab(h: &mut Harness<BimApp>, tab: crate::Tab, panel: &str, label: &str) {
+pub(super) fn on_tab(h: &mut Harness<BimApp>, tab: crate::Tab, panel: &str, label: &str) {
     h.state_mut().tab = tab;
     h.run();
     press_in_panel(h, panel, label);
 }
 
-fn made(h: &mut Harness<BimApp>, command: &str, p: Value) -> Vec<u64> {
+pub(super) fn made(h: &mut Harness<BimApp>, command: &str, p: Value) -> Vec<u64> {
     let v = h.state_mut().session.execute(command, &p).unwrap_or_else(|e| panic!("{e}"));
     h.run();
     v["ids"].as_array().map_or_else(|| v["id"].as_u64().into_iter().collect(), |a| a.iter().filter_map(Value::as_u64).collect())
 }
 
-fn select(h: &mut Harness<BimApp>, ids: &[u64]) {
+pub(super) fn select(h: &mut Harness<BimApp>, ids: &[u64]) {
     h.state_mut().selection = ids.to_vec();
     h.run();
 }
 
-fn said(h: &Harness<BimApp>) -> String {
+pub(super) fn said(h: &Harness<BimApp>) -> String {
     h.state().status.text.clone()
 }
 

@@ -28,7 +28,7 @@ mod fill_tests;
 /// The categories a plan, a section or a 3D view draws, and so may hide and override: those of the
 /// model, then those of the annotation. A family component is of its family's category (see [`COMPONENTS`]); `component`, which
 /// names them all, is no row of its own (see [`COMPONENT`]).
-pub const MODEL: [&str; 55] = [
+pub const MODEL: [&str; 58] = [
     "wall",
     "floor",
     "ceiling",
@@ -79,6 +79,9 @@ pub const MODEL: [&str; 55] = [
     "voiceoutlet",
     "patchpanel",
     "rack",
+    "planting",
+    "siteitem",
+    "shading",
     "stair",
     "ramp",
     "railing",
@@ -91,7 +94,7 @@ pub const MODEL: [&str; 55] = [
 pub const COMPONENT: &str = "component";
 /// The categories of family components, the names a family's category goes by in a file: one row each in Visibility/Graphics
 /// and Object Styles, in [`MODEL`]. A door's or a window's family is placed in a wall as a door or a window, so it has none.
-pub const COMPONENTS: [&str; 23] = [
+pub const COMPONENTS: [&str; 26] = [
     "furniture",
     "casework",
     "plumbing",
@@ -115,6 +118,9 @@ pub const COMPONENTS: [&str; 23] = [
     "voiceoutlet",
     "patchpanel",
     "rack",
+    "planting",
+    "siteitem",
+    "shading",
 ];
 pub const ANNOTATION: [&str; 15] = [
     "dimension",
@@ -304,6 +310,9 @@ pub fn component_category(category: crate::family::Category) -> Option<&'static 
         C::VoiceOutlet => "voiceoutlet",
         C::PatchPanel => "patchpanel",
         C::Rack => "rack",
+        C::Planting => "planting",
+        C::SiteItem => "siteitem",
+        C::Shading => "shading",
         C::Annotation => "annotation",
         C::Door | C::Window => return None,
     })

@@ -3,7 +3,7 @@
 //! split with a gap, stacked walls and model text ([`crate::made`] holds the shapes that follow what they are made for).
 
 use super::*;
-use crate::made::{self, Along, Array, Hanging, Joint, MAX_PROFILE, Made, Step};
+use crate::made::{self, Along, Array, Hanging, Joint, MAX_PROFILE, Made, Step, beside};
 use crate::model::{Component, Insulation};
 use crate::view3d::sub;
 
@@ -270,28 +270,6 @@ fn paths_of(c: &str, m: &Model, ids: &[Id]) -> Result<Vec<Path>, String> {
         out.push((path, pts, closed));
     }
     Ok(out)
-}
-
-/// `pts` moved `by` mm to its right, its corners where the moved lines meet.
-fn beside(pts: &[P2], closed: bool, by: f64) -> Vec<P2> {
-    let n = pts.len();
-    let right = |i: usize| {
-        let d = (pts[(i + 1) % n] - pts[i % n]).unit();
-        P2(d.1, -d.0)
-    };
-    (0..n)
-        .map(|i| {
-            let before = if i > 0 { Some(right(i - 1)) } else { closed.then(|| right(n - 1)) };
-            let after = (closed || i + 1 < n).then(|| right(i));
-            let (a, b) = match (before, after) {
-                (Some(a), Some(b)) => (a, b),
-                (Some(a), None) | (None, Some(a)) => (a, a),
-                (None, None) => return pts[i],
-            };
-            let k = (1.0 + a.dot(b)).max(0.1);
-            micron(pts[i] + (a + b) * (by / k))
-        })
-        .collect()
 }
 
 pub(super) fn parallel_runs(s: &mut Session, p: &Value) -> R {

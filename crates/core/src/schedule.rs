@@ -207,6 +207,8 @@ enum From {
     Operation,
     /// Its element's category, as elements name theirs: `wall`.
     Category,
+    /// A component's family's category: `planting`.
+    FamilyCategory,
     /// What its element is made of: its type's structure layer's material (or its thickest's), a run's type's, or a
     /// family's first material parameter's.
     Material,
@@ -218,6 +220,8 @@ enum From {
 type Own = (&'static str, Kind, From);
 
 const ID: Own = ("Id", Kind::Number, From::Key("id"));
+/// What a component's family is, as elements name theirs: `planting`, `siteitem`.
+const FAMILY_CATEGORY: Own = (msg!("Family Category"), Kind::Text, From::FamilyCategory);
 const TYPE: Own = ("Type", Kind::Text, From::Key("type"));
 const FAMILY: Own = (msg!("Family"), Kind::Text, From::Key("family"));
 const LEVEL: Own = ("Level", Kind::Text, From::Level);
@@ -647,6 +651,7 @@ const OWN: &[(&str, usize, &[Own])] = &[
             SHARED_EAST,
             SHARED_NORTH,
             SHARED_ELEVATION,
+            FAMILY_CATEGORY,
         ],
     ),
     (
@@ -1208,6 +1213,10 @@ impl Row<'_> {
                     _ => Value::Null,
                 },
                 From::Category => Value::String(self.e.category().to_string()),
+                From::FamilyCategory => match self.e {
+                    crate::model::Element::Component(c) => m.families.get(&c.family).map_or(Value::Null, |f| serde_json::json!(f.category)),
+                    _ => Value::Null,
+                },
                 From::Material => self.material(),
                 From::FamilyArea(k) => {
                     j.get("values").and_then(|v| v.get(k)).and_then(Value::as_f64).map_or(Value::Null, |x| serde_json::json!(fine(x / 1e6)))

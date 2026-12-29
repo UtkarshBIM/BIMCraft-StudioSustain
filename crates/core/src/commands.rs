@@ -47,6 +47,7 @@ mod carrier;
 mod catalogue;
 mod coordination;
 mod modelling;
+mod outdoor;
 mod quantities;
 mod rebar_detail;
 mod work_plane;
@@ -1000,7 +1001,6 @@ pub static ALL: &[Command] = &[
     edit(
         "toposolid",
         ui_msg!("Toposolid"),
-        // No `TS` until the Massing tab's Toposolid tool lands: a shortcut the keyboard lists has to do something.
         &[],
         "{type?, boundary?: [[x,y],…], sketch?: […], points?: [[x,y,z],…], level?, offset?, interval?, name?} a solid \
          topographic element (Revit's Toposolid): its boundary in plan, as `sketch` (the Editor's lines, solved into one \
@@ -2722,7 +2722,9 @@ pub static ALL: &[Command] = &[
         "symbol_set",
         ui_msg!("Load Symbol Set"),
         &[],
-        "{set: arei, names?: en|nl|fr} loads a set of families that are plan symbols and nothing else, each of one type \
+        "{set: arei|landscape|facade, names?: en|nl|fr} loads a set of families. `landscape`: trees, shrubs and a hedge (category planting, \
+         with Botanical Name and Common Name for a plant schedule), benches, bollards, bins, planters, cycle stands (siteitem) and garden lights; \
+         `facade`: a vertical fin (shading). `arei` are plan symbols and nothing else, each of one type \
          `Standard` with no forms: `arei` is the Belgian AREI/RGIE's graphical symbols (Table 2.23: switches, sockets, light \
          points, appliances, sources, domotics, protection), 76 families, switches in the switch category, sockets in outlet, \
          luminaires in lighting and the rest generic. `names` is the language of their names, English, Dutch or French as the \
@@ -4075,6 +4077,75 @@ pub static ALL: &[Command] = &[
         coordination::base_plate,
     )
     .menu("Structure > Base Plates"),
+    edit_files(
+        "survey_terrain",
+        ui_msg!("Terrain from Points"),
+        &[],
+        "{path?, points?: [[x,y,z],…], units?: m|mm|ft, order?: xyz|yxz, origin?: [x,y], level?, interval?, type?, name?} a toposolid through a survey's points, its boundary the \
+         line round them: `points` in mm, or the text file at `path`, a point a line, its numbers apart by commas, semicolons, tabs or spaces, in \
+         `units` (metres); a point's number before them, a code after them and headings are passed over. `order` yxz is northing before easting. Survey coordinates far from the project's zero (over 10 km) are \
+         brought near it: `origin`, in the file's units, is what stands at [0, 0], and with none, their south-west corner, which the reply names. \
+         Over 1500 points are thinned evenly. Returns {id, points, read, origin?, low, high, area_m2, volume_m3}",
+        outdoor::survey_terrain,
+        Files::Conditional,
+    )
+    .menu("Landscape > Terrain from Points"),
+    edit(
+        "path",
+        ui_msg!("Path"),
+        &[],
+        "{points: [[x,y],…], width?, type?, level?, offset?, kerb_width?, kerb_height?, kerb_material?} a path or a road along `points`: a floor of `type`, \
+         `width` mm wide (1500), half to each side of the line, its corners mitred; closed when its last point is its first. With `kerb_width`, a kerb that wide along both \
+         sides (round the outside of a closed one), `kerb_height` mm (100) over the path, that follows it. Returns {id, kerb?: [id]}",
+        outdoor::path,
+    )
+    .menu("Landscape > Path"),
+    edit(
+        "place_along",
+        ui_msg!("Place Along"),
+        &[],
+        "{family (or `Family: Type`), type?, points: [[x,y],…], spacing?, count?, side?, angle?, level?, offset?, ground?, group?} components of `family` evenly along a line, one at each \
+         end: at most `spacing` mm apart (3000), or `count` of them; turned with the line, and `angle` degrees more; `side` mm to the line's right \
+         (negative, left). A line whose last point is its first closes. `ground` stands each on the toposolid under it, `offset` over that. For trees on a street, bollards, lights, a hedge. Returns {ids, spacing, group?, off_the_ground?: [those with no ground under them]}",
+        outdoor::place_along,
+    )
+    .menu("Landscape > Place Along"),
+    edit(
+        "drop_to_ground",
+        ui_msg!("Drop to Ground"),
+        &[],
+        "{ids: [id,…] | id, offset?} stands components on the toposolid under each, `offset` mm over it (0): plants, benches, lights. Run it again after the ground \
+         changes. Returns {ids, off_the_ground: [those with no ground under them, left]}",
+        outdoor::drop_to_ground,
+    )
+    .menu("Landscape > Drop to Ground"),
+    edit(
+        "sunshade",
+        ui_msg!("Sunshade"),
+        &[],
+        "{ids: [wall,…] | id, kind?: fins|louvres, spacing?, width?, depth?, out?, from?, to?, material?, group?} shades walls on their exterior face: \
+         upright `fins` every `spacing` mm at most (600), or level `louvres` one over the other (300); each `width` mm thick (50) and `depth` mm deep \
+         (300), `out` mm off the face (0), between `from` and `to` mm over the walls' base (their whole height). Louvres follow their walls and break at a window they meet; \
+         fins are components of their own, and `group` groups them. Returns {ids, group?}",
+        outdoor::sunshade,
+    )
+    .menu("Facade > Sunshade"),
+    edit(
+        "coping",
+        ui_msg!("Coping"),
+        &[],
+        "{ids: [wall,…] | id, overhang?, thickness?, material?} a coping on the top of walls, a parapet's say: `thickness` mm thick (60), `overhang` mm (40) past each \
+         face; it follows its walls. Returns {ids}",
+        outdoor::coping,
+    )
+    .menu("Facade > Coping"),
+    other(
+        "window_wall_ratio",
+        ui_msg!("Window-to-Wall Ratio"),
+        "{ids: [wall,…] | id} how much of the walls' faces is glass: their windows, as wide and high as their types say, and curtain walls whole. By the way each \
+         wall's exterior looks, north being up the plan. Returns {percent, wall_m2, glass_m2, walls, north, east, south, west: {wall_m2, glass_m2, percent}}",
+        outdoor::window_wall_ratio,
+    ),
     edit(
         "wall_reveal",
         ui_msg!("Wall Reveal"),
@@ -4327,7 +4398,7 @@ pub static ALL: &[Command] = &[
          the project's bars, grouped, named in the project's language (`name` says otherwise): `host` (an element's id) and `level` (a name \
          or id) keep one host's or one level's bars, and put the host's id or the level's name in the default name; `show` is \
          `count`, `weight` or `both` (both) and takes the weight or the count column out; `fields`, `filters`, `sort` and `grouped` \
-         given with it replace the template's. `template` \"materials_summary\" (`level` a level's name or id) makes a \
+         given with it replace the template's. `template` \"plants\" makes a plant schedule: every plant by botanical and common name, height and spread, and how many. `template` \"materials_summary\" (`level` a level's name or id) makes a \
          schedule of beams, columns, structural columns, footings, strip footings and floors, by level and category, with their count, \
          volume, formwork area and rebar weight, each totalled, as `quantities` works them out; it cannot split by a project parameter, \
          which `quantities` with `by` does",
@@ -8028,9 +8099,12 @@ fn with_notes(mut reply: Value, notes: &[String]) -> Value {
 fn schedule(s: &mut Session, p: &Value) -> R {
     let c = "schedule";
     // A steel template is this same call, a schedule of bars, with its fields, filters and sort filled in where the call gives none.
-    let template = choice(c, p, "template", &["steel_list", "steel_summary", "materials_summary"], "")?;
+    let template = choice(c, p, "template", &["steel_list", "steel_summary", "materials_summary", "plants"], "")?;
     if template == "materials_summary" {
         return quantities::materials_summary(s, p);
+    }
+    if template == "plants" {
+        return outdoor::plant_schedule(s, p);
     }
     if !template.is_empty() {
         let m = &s.model;
@@ -25053,6 +25127,10 @@ fn symbol_set(s: &mut Session, p: &Value) -> R {
         Some(code) => Names::from_code(&code).ok_or_else(|| bad(c, format!("`names` is en, nl or fr, not `{code}`")))?,
         None => Names::of(s.model.language),
     };
+    if set != "arei" {
+        let (loaded, kept) = outdoor::load(s, &set)?;
+        return Ok(json!({"set": set, "loaded": loaded, "kept": kept}));
+    }
     let m = s.model_mut();
     let (mut loaded, mut kept) = (Vec::new(), Vec::new());
     for (name, family) in crate::symbol_set::families(&set, names) {

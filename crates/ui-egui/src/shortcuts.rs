@@ -420,6 +420,9 @@ const TOOL_COMMANDS: &[&str] = &[
     "truss",
     "stacked_wall",
     "graded_region",
+    "toposolid",
+    "path",
+    "place_along",
     "wall",
     "door",
     "window",
@@ -483,6 +486,9 @@ const DIALOG_COMMANDS: &[&str] = &[
     "sloped_glazing",
     "edit_array",
     "lay_out",
+    "sunshade",
+    "coping",
+    "drop_to_ground",
     "columns_at_grids",
     "beams_on_grids",
     "soffit",
@@ -826,7 +832,8 @@ fn command_category(id: &str, menu: Option<&str>) -> Category {
         "wall" | "door" | "window" | "floor" | "ceiling" | "roof" | "stair" | "ramp" | "railing" | "room" | "room_separator" | "shaft"
         | "mass" | "show_mass" | "mass_floors" | "wall_by_face" | "floor_by_face" | "roof_by_face" | "update_by_face" | "component"
         | "dormer" | "sketch" | "wall_sweep" | "wall_reveal" | "sloped_glazing" | "slab_edge" | "fascia" | "gutter" | "soffit"
-        | "graded_region" | "stacked_wall" | "model_text" => Category::Architecture,
+        | "graded_region" | "stacked_wall" | "model_text" | "toposolid" | "survey_terrain" | "path" | "place_along" | "drop_to_ground"
+        | "sunshade" | "coping" | "window_wall_ratio" => Category::Architecture,
         "column"
         | "structural_column"
         | "beam"
@@ -1051,6 +1058,8 @@ pub const ACTIONS: &[&str] = &[
     "Voice Outlet",
     "Rack",
     "Patch Panel",
+    "Plant",
+    "Site Item",
     "Snap to Endpoints",
     "Snap to Midpoints",
     "Snap to Intersections",
@@ -3140,6 +3149,8 @@ impl BimApp {
             "Voice Outlet" => self.set_tool(Tool::Fixture("voiceoutlet")),
             "Rack" => self.set_tool(Tool::Fixture("rack")),
             "Patch Panel" => self.set_tool(Tool::Fixture("patchpanel")),
+            "Plant" => self.outdoor_tool("planting"),
+            "Site Item" => self.outdoor_tool("siteitem"),
             "Isolated Footing" => self.set_tool(Tool::Stand("footing")),
             "Wall Footing" => self.set_tool(Tool::Run("stripfooting", None)),
             "Frame" => self.frame_selection(None),

@@ -259,6 +259,9 @@ mod origin_tests;
 pub mod osm;
 #[cfg(test)]
 mod osm_import_tests;
+pub mod outdoor;
+#[cfg(test)]
+mod outdoor_tests;
 pub mod paint;
 pub mod panel_schedule;
 #[cfg(test)]

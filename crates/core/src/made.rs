@@ -462,6 +462,67 @@ fn family(
     Ok(f)
 }
 
+/// `pts` moved `by` mm to its right, its corners where the moved lines meet.
+pub(crate) fn beside(pts: &[P2], closed: bool, by: f64) -> Vec<P2> {
+    let n = pts.len();
+    let right = |i: usize| {
+        let d = (pts[(i + 1) % n] - pts[i % n]).unit();
+        P2(d.1, -d.0)
+    };
+    (0..n)
+        .map(|i| {
+            let before = if i > 0 { Some(right(i - 1)) } else { closed.then(|| right(n - 1)) };
+            let after = (closed || i + 1 < n).then(|| right(i));
+            let (a, b) = match (before, after) {
+                (Some(a), Some(b)) => (a, b),
+                (Some(a), None) | (None, Some(a)) => (a, a),
+                (None, None) => return pts[i],
+            };
+            let k = (1.0 + a.dot(b)).max(0.1);
+            geom::micron(pts[i] + (a + b) * (by / k))
+        })
+        .collect()
+}
+
+/// In plan a sweep along a slab is its two sides and its ends: a mesh draws as the hull round it, which goes over an L's corner. Past what a
+/// family's symbols may be, it stays as it was.
+fn outlined(family: &mut Family, paths: &[(Vec<P3>, bool)], o: P3, profile: &[P2]) {
+    let (a, b) = profile.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), q| (a.min(q.0), b.max(q.0)));
+    let mut lines: Vec<[P2; 2]> = Vec::new();
+    for (path, closed) in paths {
+        let mut flat: Vec<P2> = path.iter().map(|p| P2(p[0] - o[0], p[1] - o[1])).collect();
+        flat.dedup_by(|a, b| a.dist(*b) < NEAR);
+        if *closed && flat.first().zip(flat.last()).is_some_and(|(a, b)| a.dist(*b) < NEAR) {
+            flat.pop();
+        }
+        if flat.len() < 2 {
+            return;
+        }
+        let sides = [a, b].map(|x| beside(&flat, *closed, x));
+        for side in &sides {
+            lines.extend(side.windows(2).filter_map(|w| Some([*w.first()?, *w.last()?])));
+            if *closed {
+                lines.extend(side.last().zip(side.first()).map(|(a, b)| [*a, *b]));
+            }
+        }
+        if !closed {
+            let [near, far] = &sides;
+            lines.extend(near.first().zip(far.first()).map(|(a, b)| [*a, *b]));
+            lines.extend(near.last().zip(far.last()).map(|(a, b)| [*a, *b]));
+        }
+    }
+    lines.retain(|[a, b]| a.dist(*b) > 0.1);
+    let symbols: Vec<Value> = lines.iter().map(|[a, b]| json!({"line": [[a.0, a.1], [b.0, b.1]]})).collect();
+    if symbols.len() <= crate::family::MAX_SYMBOLS
+        && let Ok(symbols) = serde_json::from_value(json!(symbols))
+    {
+        family.symbols = symbols;
+        for f in &mut family.forms {
+            f.visibility = Some(crate::family::Visibility { plan: false, ..Default::default() });
+        }
+    }
+}
+
 /// `line` with the parts within `gaps` (from, to along it, mm) taken out.
 fn without(line: &[P3], gaps: &[(f64, f64)]) -> Vec<Vec<P3>> {
     let mut stops = vec![0.0];
@@ -516,7 +577,7 @@ fn chained(mut lines: Vec<Vec<P3>>) -> Vec<(Vec<P3>, bool)> {
 
 /// The line along the face of wall `id` a sweep of `profile` runs on, out to the right of the way it goes, broken at the doors and
 /// windows it meets.
-fn wall_lines(m: &Model, id: Id, exterior: bool, z: f64, reach: (f64, f64)) -> Vec<Vec<P3>> {
+pub(crate) fn wall_lines(m: &Model, id: Id, exterior: bool, z: f64, reach: (f64, f64)) -> Vec<Vec<P3>> {
     let Some(w) = m.wall(id) else { return Vec::new() };
     let lines = walls::layer_lines(m, id);
     let Some(face) = (if exterior { lines.first() } else { lines.last() }) else { return Vec::new() };
@@ -954,6 +1015,9 @@ impl Made {
                 let ifc = if name == "Slab Edge" { ("IFCBUILDINGELEMENTPROXY", "NOTDEFINED") } else { ifc };
                 let mut family = family("generic", None, ifc, tris, material, &[("Length", length)])?;
                 family.forms.iter_mut().for_each(|f| f.void = *cut);
+                if *along == Along::Slab {
+                    outlined(&mut family, &paths, o, &moved);
+                }
                 Ok(Built { name: None, family, at: o, angle: 0.0, tilt: None })
             }
             Made::Hanger { run, at, shape, rod, top, material } => {

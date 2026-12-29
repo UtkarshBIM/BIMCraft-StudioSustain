@@ -304,6 +304,15 @@ icon_names! {
     BeamsOnGrids,
     RoofSoffit,
     GradedRegion,
+    Tree,
+    Bench,
+    Sunshade,
+    Coping,
+    Path,
+    PlaceAlong,
+    Terrain,
+    GlassRatio,
+    DropToGround,
     RouteAround,
     PileCap,
     WallReveal,
@@ -562,6 +571,64 @@ pub fn outlines(icon: Icon, compact: bool) -> Vec<Outline> {
             g.line(&[(2.0, 4.0), (8.0, 8.0), (11.0, 14.0), (18.0, 14.0), (20.0, 10.0), (22.0, 11.0)]);
             g.line(&[(2.0, 20.0), (22.0, 20.0)]);
             g.line(&[(11.0, 17.0), (18.0, 17.0)]);
+        }
+        Icon::Tree => {
+            // A round crown on its trunk.
+            g.circle((12.0, 8.5), 6.5);
+            g.line(&[(12.0, 11.0), (12.0, 22.0)]);
+            g.line(&[(8.0, 22.0), (16.0, 22.0)]);
+        }
+        Icon::Bench => {
+            // A seat, its back and two legs.
+            g.closed(&[(2.0, 12.0), (22.0, 12.0), (22.0, 15.0), (2.0, 15.0)]);
+            g.line(&[(3.0, 6.0), (21.0, 6.0)]);
+            g.line(&[(5.0, 6.0), (5.0, 21.0)]);
+            g.line(&[(19.0, 6.0), (19.0, 21.0)]);
+        }
+        Icon::Sunshade => {
+            // Fins standing off a face.
+            g.line(&[(3.0, 3.0), (3.0, 21.0)]);
+            for y in [4.0, 9.0, 14.0, 19.0] {
+                g.line(&[(7.0, y), (21.0, y)]);
+            }
+        }
+        Icon::Coping => {
+            // A cap on a wall's head.
+            g.closed(&[(3.0, 4.0), (21.0, 4.0), (21.0, 9.0), (3.0, 9.0)]);
+            g.line(&[(6.0, 9.0), (6.0, 21.0)]);
+            g.line(&[(18.0, 9.0), (18.0, 21.0)]);
+        }
+        Icon::Path => {
+            // A path that turns, its middle dashed.
+            g.line(&[(3.0, 21.0), (3.0, 12.0), (12.0, 3.0), (21.0, 3.0)]);
+            g.line(&[(11.0, 21.0), (11.0, 15.0), (15.0, 11.0), (21.0, 11.0)]);
+            g.line(&[(7.0, 20.0), (7.0, 16.0)]);
+            g.line(&[(15.0, 7.0), (19.0, 7.0)]);
+        }
+        Icon::PlaceAlong => {
+            // The same thing again and again along a line.
+            g.line(&[(2.0, 20.0), (22.0, 20.0)]);
+            for x in [5.0, 12.0, 19.0] {
+                g.circle((x, 9.0), 3.0);
+                g.line(&[(x, 12.0), (x, 20.0)]);
+            }
+        }
+        Icon::Terrain => {
+            // Hills, and a contour under them.
+            g.line(&[(2.0, 15.0), (8.0, 6.0), (12.0, 11.0), (16.0, 7.0), (22.0, 15.0)]);
+            g.line(&[(2.0, 20.0), (9.0, 17.0), (15.0, 18.0), (22.0, 20.0)]);
+        }
+        Icon::DropToGround => {
+            // Down onto a slope.
+            g.line(&[(11.0, 2.0), (11.0, 13.0)]);
+            g.line(&[(7.0, 9.0), (11.0, 13.0), (15.0, 9.0)]);
+            g.line(&[(2.0, 21.0), (22.0, 14.0)]);
+        }
+        Icon::GlassRatio => {
+            // A window in a wall.
+            g.closed(&[(2.0, 3.0), (22.0, 3.0), (22.0, 21.0), (2.0, 21.0)]);
+            g.closed(&[(7.0, 8.0), (17.0, 8.0), (17.0, 16.0), (7.0, 16.0)]);
+            g.line(&[(12.0, 8.0), (12.0, 16.0)]);
         }
         Icon::RouteAround => {
             // A run stepping over what is in its way.

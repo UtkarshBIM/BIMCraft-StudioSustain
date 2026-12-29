@@ -397,6 +397,83 @@ pub(crate) const ITEMS: &[Item] = &[
         ],
     },
     Item {
+        command: "toposolid",
+        label: "Toposolid",
+        tip: msg!("Toposolid: click the corners of the ground, then Enter or the first corner again; Add Point then gives it its heights"),
+        icon: Icon::Terrain,
+        takes: Takes::Path(3),
+        fields: &[length("offset", msg!("Offset"), 0.0), length("interval", msg!("Contour Interval"), 1000.0)],
+    },
+    Item {
+        command: "path",
+        label: "Path",
+        tip: msg!(
+            "Path: click the points its middle goes through, then Enter; a kerb width gives it kerbs, and the first point again closes it"
+        ),
+        icon: Icon::Path,
+        takes: Takes::Path(2),
+        fields: &[
+            length("width", msg!("Width"), 1500.0),
+            Field { key: "type", label: msg!("Floor Type"), kind: Kind::Type("floor") },
+            length("offset", msg!("Offset"), 0.0),
+            length("kerb_width", msg!("Kerb Width"), 0.0),
+            length("kerb_height", msg!("Kerb Height"), 100.0),
+        ],
+    },
+    Item {
+        command: "place_along",
+        label: "Place Along",
+        tip: msg!(
+            "Place Along: choose a family, click the points of a line, then Enter: trees, bollards, lights or a hedge evenly along it"
+        ),
+        icon: Icon::PlaceAlong,
+        takes: Takes::Path(2),
+        fields: &[
+            Field { key: "family", label: msg!("Family"), kind: Kind::Family },
+            length("spacing", msg!("At Most Apart"), 3000.0),
+            number("count", msg!("Count"), ""),
+            length("side", msg!("Beside the Line"), 0.0),
+            flag("ground", msg!("On the Ground")),
+            number("angle", msg!("Angle"), "0"),
+            length("offset", msg!("Offset"), 0.0),
+            GROUP,
+        ],
+    },
+    Item {
+        command: "drop_to_ground",
+        label: "Drop to Ground",
+        tip: msg!("Drop to Ground: stands the selected plants and site furniture on the terrain under them"),
+        icon: Icon::DropToGround,
+        takes: Takes::Selection(&["component"], 1),
+        fields: &[],
+    },
+    Item {
+        command: "sunshade",
+        label: "Sunshade",
+        tip: msg!("Sunshade: upright fins or level louvres on the exterior face of the selected walls"),
+        icon: Icon::Sunshade,
+        takes: Takes::Selection(&["wall"], 1),
+        fields: &[
+            choice("kind", msg!("Kind"), &[("fins", msg!("Fins")), ("louvres", msg!("Louvres"))]),
+            open("spacing", msg!("At Most Apart")),
+            length("width", msg!("Thickness"), 50.0),
+            length("depth", msg!("Depth"), 300.0),
+            length("out", msg!("Off the Face"), 0.0),
+            length("from", msg!("From the Base"), 0.0),
+            open("to", msg!("Up To")),
+            MATERIAL,
+            GROUP,
+        ],
+    },
+    Item {
+        command: "coping",
+        label: "Coping",
+        tip: msg!("Coping: a cap on the top of the selected walls, past both faces; it follows them"),
+        icon: Icon::Coping,
+        takes: Takes::Selection(&["wall"], 1),
+        fields: &[length("overhang", msg!("Overhang"), 40.0), length("thickness", msg!("Thickness"), 60.0), MATERIAL],
+    },
+    Item {
         command: "model_text",
         label: "Model Text",
         tip: msg!("Model Text: type the text, then click where it starts; solid letters, upright or flat"),
@@ -646,7 +723,7 @@ fn fields(ui: &mut Ui, app: &mut Modelling, item: &'static Item, m: &bimcraft_co
                 let usual = match f.kind {
                     Kind::Material => t("<By default>"),
                     Kind::Family => t(msg!("<Choose>")),
-                    Kind::Type("floor") => t("<None>"),
+                    Kind::Type("floor") if item.command == "graded_region" => t("<None>"),
                     _ => t("<As last used>"),
                 };
                 let shown = if value.is_empty() { usual.to_string() } else { value.clone() };
@@ -1017,7 +1094,14 @@ impl BimApp {
                     p["start"] = at(first);
                     p["end"] = at(last);
                 }
-                "beam_system" => p["boundary"] = json!(all),
+                "beam_system" | "toposolid" => p["boundary"] = json!(all),
+                "path" | "place_along" => {
+                    let mut all = all.clone();
+                    if closed {
+                        all.push(at(first));
+                    }
+                    p["points"] = json!(all);
+                }
                 "graded_region" => {
                     p["id"] = json!(self.modelling.on.first());
                     p["boundary"] = json!(all);

@@ -198,6 +198,24 @@ pub(crate) const FIXTURES: &[FixtureTool] = &[
         tip: msg!("Patch Panel (PB): a panel on the wall, where you click; Space turns it"),
         icon: Icon::PatchPanel,
     },
+    FixtureTool {
+        key: "planting",
+        kinds: &[Category::Planting],
+        letters: "PQ",
+        label: msg!("Plant"),
+        title: msg!("Place Plant"),
+        tip: msg!("Plant (PQ): a tree, a palm, a conifer, a shrub or a hedge, where you click; Space turns it"),
+        icon: Icon::Tree,
+    },
+    FixtureTool {
+        key: "siteitem",
+        kinds: &[Category::SiteItem],
+        letters: "SJ",
+        label: msg!("Site Item"),
+        title: msg!("Place Site Item"),
+        tip: msg!("Site Item (SJ): a bench, a bollard, a litter bin, a planter or a cycle stand, where you click; Space turns it"),
+        icon: Icon::Bench,
+    },
 ];
 
 pub(crate) fn fixture(key: &str) -> Option<&'static FixtureTool> {
@@ -211,7 +229,7 @@ pub(crate) fn kinds(key: &str) -> &'static [Category] {
 
 impl BimApp {
     /// A panel's buttons: icon, label, tooltip and the tool each picks.
-    fn buttons(&mut self, ui: &mut Ui, tools: &[(Icon, &str, &str, Tool)]) {
+    pub(crate) fn buttons(&mut self, ui: &mut Ui, tools: &[(Icon, &str, &str, Tool)]) {
         for (icon, label, tip, tool) in tools {
             if big_button(ui, *icon, label, same_tool(&self.tool, tool), tip).clicked() {
                 self.set_tool(tool.clone());
@@ -225,7 +243,7 @@ impl BimApp {
     }
 
     /// The button of the fixture tool `key`.
-    fn fixture_button(key: &'static str) -> (Icon, &'static str, &'static str, Tool) {
+    pub(crate) fn fixture_button(key: &'static str) -> (Icon, &'static str, &'static str, Tool) {
         let f = fixture(key);
         (f.map_or(Icon::Component, |f| f.icon), f.map_or("", |f| f.label), f.map_or("", |f| f.tip), Tool::Fixture(key))
     }
