@@ -452,5 +452,10 @@ fn shaping_screenshots() {
         h.run();
         h.state_mut().start_modelling("model_in_place");
         shot(&mut h, "draw");
+        let mut h = super::app("");
+        h.ctx.set_theme(if dark { egui::ThemePreference::Dark } else { egui::ThemePreference::Light });
+        h.run();
+        press(&mut h, "Build ▾");
+        shot(&mut h, "list");
     }
 }
