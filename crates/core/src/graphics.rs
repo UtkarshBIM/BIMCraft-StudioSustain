@@ -28,7 +28,7 @@ mod fill_tests;
 /// The categories a plan, a section or a 3D view draws, and so may hide and override: those of the
 /// model, then those of the annotation. A family component is of its family's category (see [`COMPONENTS`]); `component`, which
 /// names them all, is no row of its own (see [`COMPONENT`]).
-pub const MODEL: [&str; 58] = [
+pub const MODEL: [&str; 59] = [
     "wall",
     "floor",
     "ceiling",
@@ -39,6 +39,7 @@ pub const MODEL: [&str; 58] = [
     "window",
     "room",
     "roomseparator",
+    "area",
     "propertyline",
     "column",
     "structuralcolumn",
@@ -334,9 +335,14 @@ pub fn is_model(category: &str) -> bool {
     MODEL.contains(&category) || category == COMPONENT
 }
 
+/// The category of a linked model: a view hides, paints and shows all its links by it, and one of them by its element. No row of
+/// [`MODEL`]: Visibility/Graphics has a tab of its own for links.
+pub const LINK: &str = "link";
+
 /// Whether views draw elements of `category`, or hide and show it (a subcategory).
 pub fn drawn(category: &str) -> bool {
     is_model(category)
+        || category == LINK
         || ANNOTATION.contains(&category)
         || SCANS.contains(&category)
         || IMPORTED.contains(&category)
@@ -761,12 +767,56 @@ pub struct Graphics {
     /// The layers of each CAD drawing it hides, by the drawing's name: Revit's Imported Categories, layer by layer.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub layers: BTreeMap<String, BTreeSet<String>>,
+    /// What it says of the parts of each linked model, by the link's GUID. A whole link's override is its element's, in `elements`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub links: BTreeMap<Guid, LinkGraphics>,
     /// How stairs show in this view's plan, in place of what their types say; none, as each type says.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stairs: Option<crate::model::PlanShows>,
     /// Which north is up in a plan: project north, or true north (turned by the active location's angle to it).
     #[serde(skip_serializing_if = "Orientation::is_project")]
     pub orientation: Orientation,
+    /// The area scheme whose areas a plan shows ([`crate::areas`]); none, no areas.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub area_scheme: Option<String>,
+    /// What a plan colours its rooms by, or the areas it shows ([`crate::colours`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub colours: Option<crate::colours::ColourScheme>,
+}
+
+/// What a view says of the parts of a linked model: overrides by category and by element (its GUID in the linked file), over what
+/// the view says of them all, and whether the link is drawn as its own project draws it rather than in halftone.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LinkGraphics {
+    /// Drawn in full ink, not the halftone a link has.
+    #[serde(skip_serializing_if = "is_false")]
+    pub full: bool,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub categories: BTreeMap<String, Override>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub elements: BTreeMap<Guid, Override>,
+}
+
+impl LinkGraphics {
+    pub fn is_empty(&self) -> bool {
+        *self == LinkGraphics::default()
+    }
+
+    /// Without the overrides that say nothing.
+    pub fn tidy(&mut self) {
+        self.categories.retain(|_, o| !o.is_empty());
+        self.elements.retain(|_, o| !o.is_empty());
+    }
+
+    /// Every override it holds.
+    pub fn overrides(&self) -> impl Iterator<Item = &Override> {
+        self.categories.values().chain(self.elements.values())
+    }
+
+    pub(crate) fn overrides_mut(&mut self) -> impl Iterator<Item = &mut Override> {
+        self.categories.values_mut().chain(self.elements.values_mut())
+    }
 }
 
 /// Which north a plan has up, as Revit's view Orientation: Project North (the model's y), or True North (the active
@@ -816,6 +866,10 @@ impl Graphics {
         if t.controls.contains(&Group::Categories) {
             g.categories = t.graphics.categories.clone();
             g.stairs = t.graphics.stairs;
+            // A template that says nothing of colours and areas leaves the view's.
+            if t.graphics.colours.is_some() || t.graphics.area_scheme.is_some() {
+                (g.colours, g.area_scheme) = (t.graphics.colours.clone(), t.graphics.area_scheme.clone());
+            }
         }
         if t.controls.contains(&Group::Filters) {
             g.filters = t.graphics.filters.clone();
@@ -860,6 +914,7 @@ impl Graphics {
             && self.categories.is_empty()
             && self.filters.is_empty()
             && self.elements.is_empty()
+            && self.links.is_empty()
             && self.options.is_empty()
     }
 
@@ -906,7 +961,10 @@ impl Graphics {
     /// there are.
     pub fn check(&self, m: &Model) -> Result<(), String> {
         self.background_grid.check()?;
-        if self.categories.len() > MAX_ENTRIES || self.elements.len() > MAX_ENTRIES {
+        let in_links = |l: &LinkGraphics| l.categories.len() > MAX_ENTRIES || l.elements.len() > MAX_ENTRIES;
+        if [self.categories.len(), self.elements.len(), self.links.len()].iter().any(|n| *n > MAX_ENTRIES)
+            || self.links.values().any(in_links)
+        {
             return Err(format!("it has more than {MAX_ENTRIES} overrides"));
         }
         if self.filters.len() > MAX_APPLIED {
@@ -932,6 +990,23 @@ impl Graphics {
         for (id, o) in &self.elements {
             o.check(&format!("element {id}"))?;
         }
+        for (link, l) in &self.links {
+            if let Some(c) = l.categories.keys().find(|c| !drawn(c) || *c == LINK) {
+                return Err(format!("link {link}: `{c}` isn't a category views draw"));
+            }
+            for (c, o) in &l.categories {
+                o.check(&format!("link {link}'s category `{c}`"))?;
+            }
+            for (id, o) in &l.elements {
+                o.check(&format!("link {link}'s element {id}"))?;
+            }
+        }
+        if let Some(s) = self.area_scheme.as_ref().filter(|s| !m.area_schemes.contains_key(*s)) {
+            return Err(format!("there's no area scheme `{s}`; `area_scheme` makes one"));
+        }
+        if let Some(k) = &self.colours {
+            k.check(m, if self.area_scheme.is_some() { crate::areas::CATEGORY } else { "room" })?;
+        }
         if self.linework.len() > MAX_LINEWORK {
             return Err(format!(
                 "it has {} edges of Linework; a view holds up to {MAX_LINEWORK}, so take some off (linework with remove)",
@@ -949,7 +1024,13 @@ impl Graphics {
                 return Err(format!("Linework edge {i}: there's no line style `{st}`{}", known(m.line_styles.keys())));
             }
         }
-        for o in self.categories.values().chain(self.elements.values()).chain(self.filters.iter().map(|a| &a.over)) {
+        for o in self
+            .categories
+            .values()
+            .chain(self.elements.values())
+            .chain(self.filters.iter().map(|a| &a.over))
+            .chain(self.links.values().flat_map(LinkGraphics::overrides))
+        {
             o.check_patterns(m)?;
         }
         if self.layers.len() > crate::cad::MAX_CADS || self.layers.values().any(|l| l.len() > crate::model::MAX_HIDDEN) {
@@ -1149,7 +1230,7 @@ pub struct ViewTemplate {
 impl ViewTemplate {
     /// Whether it is sound: its graphics are a view's, without the parts that are a view's own.
     pub fn check(&self, m: &Model) -> Result<(), String> {
-        if self.graphics.template.is_some() || !self.graphics.elements.is_empty() {
+        if self.graphics.template.is_some() || !self.graphics.elements.is_empty() || !self.graphics.links.is_empty() {
             return Err("a template holds categories and filters; the elements and the template a view follows are its own".into());
         }
         self.graphics.check(m)?;
@@ -1398,6 +1479,8 @@ pub(crate) struct LookOf {
     halftone: u8,
     families: crate::shared::Identity<BTreeMap<String, crate::family::Family>>,
     types: crate::shared::Identity<crate::model::Types>,
+    /// Where a link's elements come from, by which a view hides one link's.
+    origins: Arc<crate::link::Origins>,
 }
 
 impl LookOf {
@@ -1413,6 +1496,7 @@ impl LookOf {
             halftone: m.halftone,
             families: m.families.identity(),
             types: m.types.identity(),
+            origins: Arc::clone(&m.origins),
         }
     }
 
@@ -1428,6 +1512,7 @@ impl LookOf {
             && self.option_sets == m.option_sets
             && self.view_filters == m.view_filters
             && self.view_templates == m.view_templates
+            && (Arc::ptr_eq(&self.origins, &m.origins) || self.origins == m.origins)
     }
 }
 
@@ -1856,6 +1941,8 @@ struct Each<'a> {
     at: usize,
     filter: Option<&'a crate::phasing::PhaseFilter>,
     applied: Vec<(&'a Applied, BTreeSet<Id>)>,
+    /// What the view says of each link it says anything of: of the whole of it, and of its parts.
+    links: BTreeMap<Id, (Option<&'a Override>, Option<&'a LinkGraphics>)>,
 }
 
 impl<'a> Each<'a> {
@@ -1866,7 +1953,13 @@ impl<'a> Each<'a> {
         // Each applied filter, and the elements it picks out.
         let applied: Vec<(&Applied, BTreeSet<Id>)> =
             g.filters.iter().filter_map(|a| Some((a, m.view_filters.get(&a.filter)?.matching(m)))).collect();
-        Each { at, filter, applied }
+        let links = if m.origins.is_empty() {
+            BTreeMap::new()
+        } else {
+            let said = |id: Id| m.elements.guid(id).map(|k| (id, (g.elements.get(&k), g.links.get(&k))));
+            m.rare("link").iter().filter_map(|id| said(*id)).filter(|(_, (o, l))| o.is_some() || l.is_some()).collect()
+        };
+        Each { at, filter, applied, links }
     }
 
     /// What graphics `g` say of element `id`, `e`, written into `look`.
@@ -1895,9 +1988,11 @@ impl<'a> Each<'a> {
             look.hidden.insert(id);
             return;
         }
-        // What a link builds is a reference: halftone, under whatever the view says.
+        // What a link builds is a reference: halftone, under whatever the view says, unless it has the link in full.
+        let of_link = if linked && !self.links.is_empty() { m.origins.get(&id) } else { None };
+        let (whole, parts) = of_link.and_then(|(link, _)| self.links.get(link)).copied().unwrap_or_default();
         if linked {
-            base.halftone = true;
+            base.halftone |= !parts.is_some_and(|l| l.full);
         }
         // A mass is seen through in 3D unless the view says otherwise.
         if matches!(e, Element::Mass(_)) && base.transparency == 0 {
@@ -1921,6 +2016,16 @@ impl<'a> Each<'a> {
             let mut over = under;
             for (a, _) in self.applied.iter().rev().filter(|(_, picked)| picked.contains(&id)) {
                 over = a.over.over(&over);
+            }
+            // A link's: what the view says of all links, of this one, then of its category and of the element in it.
+            if linked {
+                let all = g.categories.get(LINK);
+                let of_all = parts.filter(|_| COMPONENTS.contains(&cat)).and_then(|l| l.categories.get(COMPONENT));
+                let of_cat = parts.and_then(|l| l.categories.get(cat));
+                let of_one = parts.zip(of_link).and_then(|(l, (_, guid))| l.elements.get(guid));
+                for o in [all, whole, of_all, of_cat, of_one].into_iter().flatten() {
+                    over = o.over(&over);
+                }
             }
             if let Some(own) = own {
                 over = own.over(&over);

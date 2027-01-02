@@ -46,12 +46,13 @@ off all of a type's, `type {category: wall, name, sweeps: null}`.
 - `cope`: a beam cut round another, clear of an I section's flanges and web, else of its box (`Made::Cope`, `fixings::cope`), a void of
   three boxes that follows both beams.
 - `reinforcement_mesh`: welded mesh behind a face of a slab or a wall, clear of the edges and the openings; IFC writes
-  `IfcReinforcingMesh`. It isn't in the steel list, which counts bars; its weight is a parameter, for a schedule.
+  `IfcReinforcingMesh`. The steel list has its sheets beside the bars, by wire and spacing, with their area and weight ([quantities](quantities.md)).
 
 ## Mullions
 
 A mullion type's section is a rectangle, round, bullnose, a tee, an I, a trapezoid or drawn (`Section`). `mullion_profile` makes a type from
-detail lines that close a loop, up the drawing being out of the wall. Mitred mullions stay rectangular.
+detail lines that close a loop, up the drawing being out of the wall. A mitred bar keeps its section: it is swept
+to the corner's diagonal (`curtain/sweep.rs`).
 
 ## Splitting, joining and spreading
 

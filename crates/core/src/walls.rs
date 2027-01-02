@@ -1191,7 +1191,12 @@ pub fn underside(m: &Model, id: Id, q: P2) -> Option<f64> {
 
 /// A wall's base and top: what it's attached to, or a level plane.
 fn bounds(m: &Model, w: &Wall) -> (Bound, Bound) {
-    (Bound::of(m, w.attach_base, true, m.own_base(w)), Bound::of(m, w.attach_top, false, m.own_top(w)))
+    (Bound::of(m, w.attach_base, true, m.own_base(w)), Bound::of(m, attached_top(w), false, m.own_top(w)))
+}
+
+/// What a wall's top is attached to: a stacked wall's lowest part has the whole's, which its highest part follows.
+fn attached_top(w: &Wall) -> Option<Guid> {
+    w.attach_top.filter(|_| w.stack.as_ref().is_none_or(|s| s.height.is_none()))
 }
 
 /// A wall's base under the point `s` mm along its centre line.
@@ -1248,7 +1253,7 @@ pub fn heights(m: &Model, w: &Wall) -> (f64, f64) {
         let base = m.own_base(w);
         return (base + lo, base + hi);
     }
-    if w.attach_base.is_none() && w.attach_top.is_none() {
+    if w.attach_base.is_none() && attached_top(w).is_none() {
         return (m.own_base(w), m.own_top(w));
     }
     let (base, top) = bounds(m, w);
@@ -1276,7 +1281,9 @@ pub struct Hole {
 pub fn hole(m: &Model, w: &Wall, e: &Element, o: &Opening) -> Option<Hole> {
     let t = m.opening_type(e)?;
     let (middle, sill) = m.opening_middle(o);
-    let bottom = m.own_base(w) + sill;
+    // Over its host's base: of a stacked wall's other parts, the lowest's.
+    let host = w.stack.as_ref().and_then(|s| m.wall(s.of?)).unwrap_or(w);
+    let bottom = m.own_base(host) + sill;
     Some(Hole { s0: middle - t.width / 2.0, s1: middle + t.width / 2.0, bottom, top: bottom + t.height })
 }
 
@@ -1320,7 +1327,7 @@ pub fn column_prisms(m: &Model, e: &Element) -> Vec<Prism> {
 /// the wall from face to face at each jamb whose head reaches the top there, which a plan seeing the wall from above draws.
 pub fn notches(m: &Model, id: Id) -> Vec<[P2; 2]> {
     let Some(w) = m.wall(id) else { return Vec::new() };
-    let guid = m.guid(id);
+    let guid = host_of(m, id);
     let (axis, (ext, int)) = (Axis::of(w), faces(m, w));
     let mut out = Vec::new();
     for e in m.lookup().referrers(&guid).filter_map(|k| m.elements.get(k)) {
@@ -1369,10 +1376,15 @@ pub(crate) fn prisms_rect_in(m: &Model, id: Id, index: Option<&Index>) -> Vec<Pr
     prisms_holed(m, id, true, false, index)
 }
 
+/// The wall that hosts what opens wall `id`: itself, or its stacked wall's lowest part, whose openings cut every part they reach.
+pub(crate) fn host_of(m: &Model, id: Id) -> Guid {
+    m.wall(id).and_then(|w| w.stack.as_ref()?.of).unwrap_or_else(|| m.guid(id))
+}
+
 /// The doors and windows in wall `id`, in order of id: the openings `index` lists in it, or the wall's referrers in the
 /// model's lookup that are hosted by it (a wall schedule asked every element for each wall's, which was walls × elements).
 fn openings_of<'a>(m: &'a Model, id: Id, index: Option<&'a Index>) -> Box<dyn Iterator<Item = &'a Element> + 'a> {
-    let guid = m.guid(id);
+    let guid = host_of(m, id);
     match index {
         Some(index) => Box::new(index.openings(guid).iter().filter_map(|id| m.elements.get(*id))),
         None => {
@@ -1398,7 +1410,7 @@ pub(crate) fn host_voids_in(m: &Model, id: Id, index: Option<&Index>) -> Vec<Vec
 
 fn prisms_holed(m: &Model, id: Id, openings: bool, voided: bool, index: Option<&Index>) -> Vec<Prism> {
     let Some(w) = m.wall(id) else { return Vec::new() };
-    let guid = m.guid(id);
+    let guid = host_of(m, id);
     let axis = Axis::of(w);
     let (ext, int) = faces(m, w);
     let len = axis.length();

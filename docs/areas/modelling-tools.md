@@ -35,7 +35,9 @@ older version draws the family as it was last made.
 
 Parallel runs, a beam system, braces, a truss and a stacked wall are ordinary elements, grouped when asked (`group`),
 and hold no definition: change them as elements, or in the group. A truss's bars meet at their centre lines and none is cut
-back (`join` off). A stacked wall's parts are walls one on another, each with its own type.
+back (`join` off). A stacked wall's parts are walls one on another, each with its own type;
+  with One Wall Type (`one`) it is a single wall of a stacked type instead (`WallType::stack`, `stacks.rs`): other wall types from the
+  bottom up, each with its height, one of them as tall as what is left. Its doors, joins, profile and handles are one wall's.
 
 An array's elements are ordinary ones too, but the project remembers them (`Model::arrays`), so `edit_array` changes their
 number or their spacing afterwards: the ones over the number are deleted, the ones short of it copied from the first, and what

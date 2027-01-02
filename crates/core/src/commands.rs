@@ -42,10 +42,12 @@ use crate::walls::{self, Axis, Face as WallFace, stacked};
 use crate::workplane::{Surface, WorkPlane};
 use crate::{pdf, render, schedule, sheet, snap, stairs, view3d};
 
+mod air;
 mod bars;
 mod carrier;
 mod catalogue;
 mod coordination;
+mod drawings;
 mod editing;
 mod modelling;
 mod outdoor;
@@ -810,6 +812,15 @@ pub static ALL: &[Command] = &[
         curtain_grid,
     ),
     edit(
+        "curtain_pattern",
+        ui_msg!("Move Curtain Pattern"),
+        &[],
+        "{wall, columns?, rows?, angle?, reset?} moves a turned or staggered pattern on one curtain wall, its type left as it is: its columns \
+         and its rows on by so many mm along the pattern's own two ways, or the whole at `angle`, degrees, in place of its type's. `reset` lays \
+         it as its type does. Its lines are moved one by one with `curtain_grid`. Returns {wall, columns, rows, angle}",
+        curtain_pattern,
+    ),
+    edit(
         "curtain_segment",
         ui_msg!("Add/Remove Segments"),
         &["AS"],
@@ -964,6 +975,77 @@ pub static ALL: &[Command] = &[
         property_line,
     ),
     edit(
+        "area_scheme",
+        ui_msg!("Area Schemes"),
+        &[],
+        "{name?, measure?: finish|centre|outer|building, partitions?, description?, rename?, delete?: true} a way of measuring \
+         areas: to the walls' finish faces (`partitions`: with the walls between an area's own spaces, the default), to their \
+         centre lines, to the outer face of outside walls and the centre line of shared ones (`outer`), or the whole building on \
+         the level (`building`). Without `name`, lists them, and the starters that are made when first named: Carpet Area \
+         (finish), Built-up Area (outer) and Gross Building (building)",
+        drawings::area_scheme,
+    ),
+    edit(
+        "area",
+        ui_msg!("Area"),
+        &[],
+        "{at: [x,y] | points: [[x,y],…] | rooms: [id,…] | boundary: [[x,y],…] | sketch, scheme?, view?: an area plan | level?, \
+         name?, number?} an area of an area scheme: the spaces those points are in, joined, measured as the scheme says and found \
+         again from the walls whenever they move; or a drawn outline. `{id, at|points|rooms, remove?: [[x,y],…], scheme?, name?, \
+         number?, boundary?}` changes one: adds spaces, takes away those the `remove` points are in. A plan shows the areas of \
+         the one scheme it is set to (`area_plan`, `graphics {area_scheme}`). `elements` gives area_m2 and perimeter_m; schedules \
+         of `area` list and total them. Returns {id, name, number, scheme, area_m2, warning?}",
+        drawings::area,
+    ),
+    edit(
+        "area_plan",
+        ui_msg!("Area Plan"),
+        &[],
+        "{level?, scheme?: a scheme or a starter (Carpet Area), name?, areas?: none|rooms (one for each room)|one (one of all \
+         rooms), colours?: true} a plan view of a level that shows the areas of a scheme, rooms hidden. Returns {id, name, \
+         scheme, areas: [id]}",
+        drawings::area_plan,
+    ),
+    edit(
+        "colour_plan",
+        ui_msg!("Colour Plan"),
+        &[],
+        "{view, by?: a field of rooms (or of areas in an area plan): Name, Number, Area, a project parameter…, colours?: \
+         {value: [r,g,b] | \"#rrggbb\" | null}, bands?: [number,…] (for a number: where one band ends and the next starts, m² \
+         or mm), off?: true} fills a plan's rooms, or the areas it shows, by what a field says, each value a colour of its own or \
+         one chosen for it. Without changes, tells how it is coloured. Returns {view, of, by, bands, legend: [{value, colour}]}; \
+         `colour_legend` draws that legend",
+        drawings::colour_plan,
+    ),
+    edit(
+        "colour_legend",
+        ui_msg!("Colour Legend"),
+        &[],
+        "{id?, view? | sheet?, at: [x, y], of?: the plan whose colours it lists (the view it is in unless given), title?, width?, \
+         style?} a legend of a colour plan, kept to the plan's colours by itself. Returns {id, size, rows}",
+        drawings::colour_legend,
+    ),
+    edit(
+        "revision",
+        ui_msg!("Revisions"),
+        &[],
+        "{number?, add?: true, date?, description?, issued?, issued_to?, issued_by?, rename?, before?: number, delete?: true} a \
+         revision of the project's drawings: with no `number`, `add` (or anything said of it) makes the next one (1, 2… or A, \
+         B…), dated today unless told. `before` moves it ahead of another. Issued, it isn't changed and takes no more clouds \
+         until `issued: false`. A revision cloud marks one by its number (`detail_line {cloud, revision}`). A sheet prints those \
+         of its clouds and its views' clouds in a table over its title box; `{number, sheet, on_sheet?: false}` lists one on a \
+         sheet without a cloud, or no longer. Without any, lists them ({sheet}: that sheet's). Returns the revision, its clouds",
+        drawings::revision,
+    ),
+    edit(
+        "revision_table",
+        ui_msg!("Revision Table"),
+        &[],
+        "{id?, sheet, at: [x, y], title?, width?, style?} a table of a sheet's revisions, placed anywhere on it and kept up to \
+         date by itself. Returns {id, size, rows}",
+        drawings::revision_table,
+    ),
+    edit(
         "scope_box",
         ui_msg!("Scope Box"),
         &[],
@@ -1079,7 +1161,9 @@ pub static ALL: &[Command] = &[
                  and count and no stock bars. `stock_length` (mm) adds `stock_bars` to each straight diameter's summary line and notes the pieces longer \
                  than it. `path` writes the rows as a .csv, or an .xlsx workbook for a path ending .xlsx. Reads the project; changes nothing. Returns \
                  rows (host, host_mark, level, mark, grade, diameter, shape, count, length, total_length, weight_kg, bars), summary (per grade and \
-                 diameter: form bar or coil, count, total_length, weight_kg, stock_bars), totals and notes. `schedule` with `template` \
+                 diameter: form bar or coil, count, total_length, weight_kg, stock_bars), totals and notes; where there are welded meshes \
+                 (`reinforcement_mesh`), `meshes` (per host and make: wires, spacing, count, total_length, weight_kg, ids), `mesh_summary` per \
+                 diameter of wire, and in totals `mesh_kg` and `all_kg`, bars and meshes together. `schedule` with `template` \
                  \"steel_list\" or \"steel_summary\" makes the same as a schedule in the project",
         run: bars::steel_list,
         undoable: false,
@@ -1109,7 +1193,7 @@ pub static ALL: &[Command] = &[
         // The desktop's Materials page answers QT (`BimApp::shortcut`), as a listed shortcut must.
         aliases: &["QT"],
         params: "{level?, ids?, by?, categories?, path?} what the project's beams, columns, structural columns, footings, strip footings and floors \
-                 come to in concrete (`volume_m3`), formwork (`formwork_m2`) and steel (`rebar_kg`, the bars that name the member as their host, \
+                 come to in concrete (`volume_m3`), formwork (`formwork_m2`) and steel (`rebar_kg`, the bars that name the member as their host and the meshes in it, \
                  and `rebar_ratio`, kg per m³ of its concrete): by level, in elevation order, and by category. `level` is a level's name or id \
                  and `ids` are members (none: the whole project); `categories` names some of beam, column, structuralcolumn, footing, stripfooting \
                  and floor. `by` is a project parameter's name: each level and category is split by its value (up to 1,000 values), so \
@@ -1379,10 +1463,12 @@ pub static ALL: &[Command] = &[
         "beam",
         ui_msg!("Beam"),
         &["BM"],
-        "{points: [[x,y],…], closed?, type?, level?, offset?, end_offset?, justify?: top|centre|bottom, system?} a beam for each \
+        "{points: [[x,y],…], closed?, type?, level?, offset?, end_offset?, justify?: top|centre|bottom, system?, roll?} a beam for each \
          segment of the points: its section the type's (category beam: `width` across, `depth` deep, or round), its `justify` \
          line (top by default) `offset` mm over the level at its start (0: at the level, so it hangs below) and `end_offset` at \
-         its end (the same: level), for a single segment; `system` names the system it belongs to. It slopes up to 75°",
+         its end (the same: level), for a single segment; `system` names the system it belongs to. It slopes up to 75°. `roll` turns \
+         its section about its line (Cross-Section Rotation), degrees clockwise as seen looking from its start to its end; `modify` \
+         {id, roll} changes it",
         beam,
     ),
     edit(
@@ -2172,10 +2258,10 @@ pub static ALL: &[Command] = &[
         ui_msg!("Edit Type"),
         &[],
         "{category: wall|floor|ceiling|door|window|column|structuralcolumn|footing|roof|railing|room|toposolid|framing|beam|stripfooting|pipe|duct|conduit|\
-         cabletray|wire|downconductor|groundconductor|cable|curtainpanel|mullion|cornermullion, name, thickness? | width?, height?, sill?, operation? | width?, depth?, round?, \
+         cabletray|wire|downconductor|groundconductor|cable|curtainpanel|mullion|cornermullion, name, stack? | thickness? | width?, height?, sill?, operation? | width?, depth?, round?, \
          material?, profile?, shape?, web?, flange?, radius?, clear_section?, tray? | height?, spacing?, rails?, posts?, panel?, transition?, extra?, extension?, plan?, line_visible?, line_hidden? | floor?, floor_offset?, ceiling?, ceiling_offset?, colour?\
          | spacing?, layout?, thickness?, depth?, material?, bottom_plates?, top_plates?, kings?, jacks?, window_rough?, door_rough?, headers?, \
-         sill_plates?, corner?, tee?, blocking?, stock?, rim?, lap?, bridging?, trimmers?, under_partitions?, ridge?} a mullion's or corner mullion's `profile` is rectangle|round|bullnose|tee|i|trapezoid, or points [along, out], stretched to its `width` and `depth`; creates the type, or \
+         sill_plates?, corner?, tee?, blocking?, stock?, rim?, lap?, bridging?, trimmers?, under_partitions?, ridge?} a wall type's `stack` makes it a stacked wall: 2 to 20 {type, height} from the bottom up, each of another wall type, all but one with a height (mm), that one taking what the wall's height leaves; a wall of it is one wall, its lowest part the element, and doors and windows go through every part they reach; a mullion's or corner mullion's `profile` is rectangle|round|bullnose|tee|i|trapezoid, or points [along, out], stretched to its `width` and `depth`; creates the type, or \
          changes it everywhere it's used. \
          A wall type's `framing` (a framing type's name, null for none) frames every wall of it: one of its structure layers \
          must be marked `framed` (its layers' `framed: true`, one at most), and that layer is kept as thick as the framing \
@@ -3786,6 +3872,30 @@ pub static ALL: &[Command] = &[
         modelling::cap_open_ends,
     ),
     edit(
+        "air_flow",
+        ui_msg!("Air Flow"),
+        &[],
+        "{ids, flow? | total?} the air each of the air terminals `ids` takes or gives, l/s: `flow` each (0 takes it off), or `total` shared out \
+         between them. Kept in the terminal's project parameter `Air Flow`, which a schedule can list and `duct_size` reads. \
+         Returns {ids, flow}",
+        air::air_flow,
+    ),
+    edit(
+        "duct_size",
+        ui_msg!("Duct Sizing"),
+        &[],
+        "{flow?, ids?, shape?: as_drawn|round|rectangular, role?: main|branch|runout, friction?, speed?, max_depth?, source?, apply?} ducts sized \
+         by equal friction with a limit on speed: the smallest made that loses at most `friction` Pa a metre with the air no faster than \
+         `speed` m/s, both the project's mechanical code's Duct Sizing rules unless given (common practice where the code says nothing), \
+         a rectangular one no deeper than `max_depth` mm. With `flow` (l/s) it sizes one duct in a `role` (main) and changes nothing: \
+         {diameter | width, height, speed, friction, round | rectangular: the other shape}. Without, it works out what each duct of the \
+         model carries, from the terminals' air (`air_flow`) back to where it comes from: the mechanical equipment, or the one end \
+         left open, or `source` (an element's id) where that can't be told. A duct to one terminal is a runout, one with half or more of \
+         what leaves the source that way a main, another a branch. Returns {ducts: [{id, flow, role, now, size}], changed, notes}; with `apply` \
+         the ducts (`ids`, or all) take their sizes and the fittings between them are made again. Ducts in a ring are left out",
+        air::duct_size,
+    ),
+    edit(
         "connect_into",
         ui_msg!("Connect Into"),
         &[],
@@ -3946,8 +4056,10 @@ pub static ALL: &[Command] = &[
         "stacked_wall",
         ui_msg!("Stacked Wall"),
         &[],
-        "{points, parts: [{type?, height?}, …], closed?, level?, base_offset?, location?, group?} walls of different types one on another along \
-         `points`, from the bottom up, as a stacked wall: each part `height` mm, the last up to the next level without one. Returns {ids, group?}",
+        "{points, parts: [{type?, height?}, …], closed?, level?, base_offset?, location?, group?, one?} walls of different types one on another along \
+         `points`, from the bottom up, as a stacked wall: each part `height` mm, the last up to the next level without one. `one`: one wall of a \
+         stacked wall type (`type {category: wall, stack}`), which is made where the project has none with these parts: its openings go through \
+         every part, and changing its type changes every wall of it. Returns {ids, group?}",
         modelling::stacked_wall,
     ),
     edit(
@@ -4675,7 +4787,7 @@ pub static ALL: &[Command] = &[
         "{view?: a level's, section's or elevation's name or id, or {3D} (the lowest level's plan unless given), hide?: [category, \
          …], show?: […], hide_elements?: [id, …], show_elements?: […], categories?: {category: override | null, …}, elements?: \
          {id: override | null, …}, filters?: [{filter, hidden?, projection?, cut?, halftone?, transparency?, scan?}, …], phase?: name \
-         | null, phase_filter?: name | null, options?: {set: option | null, …}, layers?: {drawing: [layer, …] | null, …}, template?: name | null, \
+         | null, phase_filter?: name | null, options?: {set: option | null, …}, layers?: {drawing: [layer, …] | null, …}, links?: {link's id or name: {hidden?, halftone?: false for full ink, projection?, cut?, transparency?, hide?: [category or GUID in the linked file, …], show?: […], categories?: {…}, elements?: {GUID: override | null}} | null, …} (`hide: [links]` hides every link), template?: name | null, \
          background_grid?: {visible?, main?: {enabled?, color?: [r,g,b], pen?: 0..16}, sub?: {enabled?, color?, pen?}, \
          spacing?: [X,Y] (mm), divisions?: [X,Y] (1..1000), rotation?: degrees (-360..360)} | null, \
          orientation?: project_north|true_north (a plan's: which north is up; true north turns it on screen by the active \
@@ -6264,6 +6376,13 @@ pub fn element_json_with(m: &Model, id: Id, rooms: &crate::rooms::Rooms) -> Valu
             extra.insert("pattern_origin".into(), json!(t.pattern_origin));
             extra.insert("pattern_angle".into(), json!(t.pattern_angle));
         }
+        Element::Area(a) => {
+            let found = crate::areas::regions(m, rooms, a);
+            extra.insert("enclosed".into(), json!(!found.is_empty()));
+            extra.insert("area_m2".into(), json!(m2(found.iter().map(geom::Region::area).sum())));
+            let round: f64 = found.iter().map(geom::Region::perimeter).sum();
+            extra.insert("perimeter_m".into(), json!((round / 10.0).round() / 100.0));
+        }
         Element::RoomSeparator(rs) => {
             extra.insert("length".into(), json!(hundredth(rs.start.dist(rs.end))));
         }
@@ -6297,6 +6416,15 @@ pub fn element_json_with(m: &Model, id: Id, rooms: &crate::rooms::Rooms) -> Valu
             extra.insert("curtain_wall".into(), json!(m.types.wall.get(&w.type_name).is_some_and(|t| t.curtain.is_some())));
             if let Some(r) = axis.radius() {
                 extra.insert("radius".into(), json!(hundredth(r)));
+            }
+            // A stacked wall is of its own type, and its lowest part speaks for it all.
+            if let Some(st) = &w.stack {
+                extra.insert("type".into(), json!(st.type_name));
+                extra.insert("part_type".into(), json!(w.type_name));
+                if st.of.is_none() {
+                    extra.insert("height".into(), json!(hundredth(m.whole_top(w) - m.own_base(w))));
+                    extra.insert("parts".into(), json!(crate::stacks::parts(m, id)));
+                }
             }
             planar_quantities(m, id, &mut extra);
         }
@@ -8717,7 +8845,7 @@ fn merged_override(c: &str, what: &str, from: Option<&Override>, patch: &Value) 
 /// categories' and its filters' alone.
 fn edit_graphics(c: &str, m: &Model, p: &Value, g: &mut Graphics, of_template: bool) -> Result<(), String> {
     let given = |k: &str| !absent(p.get(k));
-    let views_own = ["hide_elements", "show_elements", "elements", "layers", "orientation"];
+    let views_own = ["hide_elements", "show_elements", "elements", "links", "layers", "orientation"];
     if of_template && let Some(k) = views_own.iter().find(|k| given(k)).or(p.get("template").map(|_| &"template")) {
         return Err(bad(c, format!("`{k}` is a view's own; a template holds categories, filters, a phase and design options")));
     }
@@ -8729,7 +8857,7 @@ fn edit_graphics(c: &str, m: &Model, p: &Value, g: &mut Graphics, of_template: b
     };
     let controlled = template_then.as_ref().and_then(|n| m.view_templates.get(n));
     let follows = |group: Group| controlled.filter(|t| t.controls.contains(&group)).map(|_| template_then.clone().unwrap_or_default());
-    let touches_categories = ["hide", "show", "categories"].iter().any(|k| given(k));
+    let touches_categories = ["hide", "show", "categories", "colours", "area_scheme"].iter().any(|k| given(k));
     let touches_filters = given("filters");
     let touches_phase = p.get("phase").is_some() || p.get("phase_filter").is_some();
     let touches_options = given("options");
@@ -8840,6 +8968,18 @@ fn edit_graphics(c: &str, m: &Model, p: &Value, g: &mut Graphics, of_template: b
         Some(v) => return Err(bad(c, format!("`layers` is {{drawing: [layer, …] | null}}, not {v}"))),
         None => {}
     }
+    match p.get("area_scheme") {
+        None => {}
+        Some(Value::Null) => g.area_scheme = None,
+        Some(Value::String(n)) if m.area_schemes.contains_key(n) => g.area_scheme = Some(n.clone()),
+        Some(v) => {
+            let names: Vec<&str> = m.area_schemes.keys().map(String::as_str).collect();
+            return Err(bad(c, format!("`area_scheme` is one of the project's, or null, not {v}{}", known_names(&names))));
+        }
+    }
+    if let Some(v) = p.get("colours") {
+        g.colours = drawings::colours_param(c, v, g.colours.as_ref())?;
+    }
     match p.get("elements") {
         v if absent(v) => {}
         Some(Value::Object(o)) if o.len() <= graphics::MAX_ENTRIES => {
@@ -8859,6 +8999,16 @@ fn edit_graphics(c: &str, m: &Model, p: &Value, g: &mut Graphics, of_template: b
             }
         }
         Some(v) => return Err(bad(c, format!("`elements` is {{id: override}}, not {v}"))),
+        None => {}
+    }
+    match p.get("links") {
+        v if absent(v) => {}
+        Some(Value::Object(o)) if o.len() <= graphics::MAX_ENTRIES => {
+            for (key, patch) in o {
+                edit_link_graphics(c, m, key, patch, g)?;
+            }
+        }
+        Some(v) => return Err(bad(c, format!("`links` is {{link: {{hidden?, halftone?, categories?, elements?, …}} | null}}, not {v}"))),
         None => {}
     }
     match p.get("filters") {
@@ -8914,6 +9064,109 @@ fn edit_graphics(c: &str, m: &Model, p: &Value, g: &mut Graphics, of_template: b
     Ok(())
 }
 
+/// What `patch` asks of the link `key` names (its id, its GUID or its name), made in graphics `g`: of the whole link, an override's
+/// keys; of its parts, `categories`, `elements` (by their GUIDs in the linked file), and `hide` and `show` lists of either.
+fn edit_link_graphics(c: &str, m: &Model, key: &str, patch: &Value, g: &mut Graphics) -> Result<(), String> {
+    let named = || m.rare("link").iter().copied().find(|id| matches!(m.elements.get(*id), Some(Element::Link(l)) if l.name == key));
+    let id = Guid::parse(key).and_then(|k| m.elements.id(m.guid(k))).or_else(named);
+    let Some((id, Element::Link(link))) = id.and_then(|id| Some((id, m.elements.get(id)?))) else {
+        return Err(bad(c, format!("`links`: `{key}` isn't a link of this project, by its id, GUID or name (see `links`)")));
+    };
+    let guid = m.guid(id);
+    let mut now = g.links.get(&guid).cloned().unwrap_or_default();
+    let mut whole = g.elements.get(&guid).cloned().unwrap_or_default();
+    let list = |v: &Value, k: &str| match v {
+        Value::Array(a) if a.len() <= graphics::MAX_ENTRIES => Ok(a.clone()),
+        v => Err(bad(c, format!("`links`: `{k}` is a list, not {v}"))),
+    };
+    // One of the linked file's own elements, which has to be there when the file is read.
+    let theirs = |v: &str| {
+        let g = Guid::parse(v).ok_or_else(|| bad(c, format!("`links`: `{v}` isn't the GUID of an element of the linked file")))?;
+        match m.loaded.get(&link.path) {
+            Some(file) if !file.elements.contains_key(g) => Err(bad(c, format!("`links`: {} has no element {v}", link.name))),
+            Some(file) => Ok(file.guid(g)),
+            None => Ok(g),
+        }
+    };
+    match patch {
+        Value::Null => (now, whole) = Default::default(),
+        Value::Object(o) => {
+            for (k, v) in o {
+                match k.as_str() {
+                    "full" if v.is_null() => now.full = false,
+                    "categories" if v.is_null() => now.categories.clear(),
+                    "elements" if v.is_null() => now.elements.clear(),
+                    "halftone" | "full" => {
+                        let on = v.as_bool().ok_or_else(|| bad(c, format!("`links`: `{k}` is true or false, not {v}")))?;
+                        now.full = on == (k == "full");
+                    }
+                    "categories" | "elements" => {
+                        let Value::Object(each) = v else {
+                            return Err(bad(c, format!("`links`: `{k}` is {{{k}: override | null}}, not {v}")));
+                        };
+                        if each.len() > graphics::MAX_ENTRIES {
+                            return Err(bad(c, format!("`links`: `{k}` has more than {} overrides", graphics::MAX_ENTRIES)));
+                        }
+                        for (what, patch) in each {
+                            let made = |was: Option<&Override>| match patch {
+                                Value::Null => Ok(Override::default()),
+                                _ => merged_override(c, &format!("link {}'s {what}", link.name), was, patch),
+                            };
+                            if k == "categories" {
+                                let cat = drawn_category(c, what)?;
+                                let over = made(now.categories.get(&cat))?;
+                                now.categories.insert(cat, over);
+                            } else {
+                                let id = theirs(what)?;
+                                let over = made(now.elements.get(&id))?;
+                                now.elements.insert(id, over);
+                            }
+                        }
+                    }
+                    "hide" | "show" => {
+                        for v in list(v, k)? {
+                            let Some(n) = v.as_str() else {
+                                return Err(bad(c, format!("`links`: `{k}` lists categories and GUIDs, not {v}")));
+                            };
+                            let slot = match drawn_category(c, n) {
+                                Ok(cat) => now.categories.entry(cat).or_default(),
+                                Err(e) if Guid::parse(n).is_none() => return Err(e),
+                                Err(_) => now.elements.entry(theirs(n)?).or_default(),
+                            };
+                            slot.hidden = k == "hide";
+                        }
+                    }
+                    "hidden" | "projection" | "cut" | "transparency" => {
+                        whole = merged_override(c, &format!("link {}", link.name), Some(&whole), &json!({k.as_str(): v}))?;
+                    }
+                    _ => {
+                        return Err(bad(
+                            c,
+                            format!(
+                                "`links`: there's no `{k}` (there are: hidden, halftone, projection, cut, transparency, categories, elements, \
+                                 hide, show)"
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+        v => return Err(bad(c, format!("`links`: `{key}` is an object, or null to take its settings back, not {v}"))),
+    }
+    now.tidy();
+    if now.is_empty() {
+        g.links.remove(&guid)
+    } else {
+        g.links.insert(guid, now)
+    };
+    if whole.is_empty() {
+        g.elements.remove(&guid)
+    } else {
+        g.elements.insert(guid, whole)
+    };
+    Ok(())
+}
+
 /// A view's settings as the `graphics` command and the `template` command tell them: the
 /// categories hidden and overridden, and the filters applied.
 fn graphics_reply(g: &Graphics) -> Value {
@@ -8923,6 +9176,7 @@ fn graphics_reply(g: &Graphics) -> Value {
         "phase": g.phase, "phase_filter": g.phase_filter, "options": g.options,
         "scale": g.scale, "detail": g.detail, "visual_style": g.style,
         "background_grid": g.background_grid, "orientation": g.orientation,
+        "area_scheme": g.area_scheme, "colours": g.colours,
     })
 }
 
@@ -8965,6 +9219,7 @@ fn view_graphics(s: &mut Session, p: &Value) -> R {
     // Elements by their ids, as the command takes them.
     reply["hidden_elements"] = json!(g.elements.iter().filter(|(_, o)| o.hidden).filter_map(|(g, _)| m.elements.id(g)).collect::<Vec<_>>());
     reply["elements"] = json!(g.elements.iter().filter_map(|(g, o)| Some((m.elements.id(g)?.to_string(), o))).collect::<BTreeMap<_, _>>());
+    reply["links"] = json!(g.links.iter().filter_map(|(g, o)| Some((m.elements.id(g)?.to_string(), o))).collect::<BTreeMap<_, _>>());
     reply["template"] = json!(g.template);
     reply["controlled"] = json!(controlled);
     Ok(reply)
@@ -15459,6 +15714,7 @@ fn wall(s: &mut Session, p: &Value) -> R {
                 slant,
                 profile: Vec::new(),
                 framing_edits: Vec::new(),
+                stack: None,
                 imported: None,
             }))),
             _ => None,
@@ -16602,6 +16858,8 @@ fn curtain_grid(s: &mut Session, p: &Value) -> R {
         return Err(bad(c, format!("`at` {at} mm is too close to another grid line: leave more than {keep_clear} mm for a panel")));
     }
     let mine = line.and_then(|l| grids.iter().find(|g| is_mine(g, l)).cloned());
+    // A turned or staggered pattern's lines are kept from where it is laid.
+    let at = at - laid.from[usize::from(way == GridWay::Horizontal)];
     let number = match &mine {
         Some(g) => g.number,
         None => grids.iter().filter(|g| g.way == way).map(|g| g.number + 1).max().unwrap_or(0),
@@ -16628,6 +16886,34 @@ fn curtain_grid(s: &mut Session, p: &Value) -> R {
     let Some(Element::Wall(w)) = model.elements.get(id) else { return Err(bad(c, format!("no wall {id}"))) };
     let g = w.curtain.iter().flat_map(|e| &e.grids).find(|g| g.way == way && g.number == number);
     Ok(json!({"wall": id, "line": new_line, "at": at, "manual": true, "id": g.map(|g| g.id), "guid": g.map(|g| g.guid)}))
+}
+
+/// A turned or staggered pattern moved on, or turned, on one wall.
+fn curtain_pattern(s: &mut Session, p: &Value) -> R {
+    let c = "curtain_pattern";
+    only(c, p, &["wall", "columns", "rows", "angle", "reset"])?;
+    let m = &s.model;
+    let id = curtain_host(c, m, p)?;
+    let w = m.wall(id).ok_or_else(|| bad(c, format!("no wall {id}")))?;
+    if !crate::curtain::pattern(m, w).is_some_and(|l| l.is_free()) {
+        return Err(bad(c, "only a turned or staggered pattern is moved by itself; move this one's grid lines with `curtain_grid`"));
+    }
+    let mut now = w.curtain.as_ref().and_then(|e| e.pattern).unwrap_or_default();
+    if flag(c, p, "reset")? {
+        now = Default::default();
+    }
+    let within = |key: &str, most: f64| match num(c, p, key)? {
+        Some(v) if v.abs() > most => Err(bad(c, format!("`{key}` is within {most}, not {v}"))),
+        v => Ok(v),
+    };
+    now.columns = within("columns", crate::model::MAX_COORD)?.unwrap_or(now.columns);
+    now.rows = within("rows", crate::model::MAX_COORD)?.unwrap_or(now.rows);
+    now.angle = within("angle", 180.0)?.or(now.angle);
+    let Some(Element::Wall(w)) = s.model_mut().elements.get_mut(id) else { return Err(bad(c, format!("no wall {id}"))) };
+    let mut e = w.curtain.take().unwrap_or_default();
+    e.pattern = (now != Default::default()).then_some(now);
+    w.curtain = (e != Default::default()).then_some(e);
+    Ok(json!({"wall": id, "columns": now.columns, "rows": now.rows, "angle": now.angle}))
 }
 
 /// Revit's Add/Remove Segments: the segments of a wall's grid lines taken off, or put back.
@@ -20941,6 +21227,7 @@ pub fn runs_of(m: &Model, p: &Value, category: &str) -> Result<Vec<Element>, Str
     let system = string(c, p, "system")?.unwrap_or_default();
     // Upright, its turn about its line.
     let angle = angle_param(c, p, "angle")?.unwrap_or(0.0);
+    let roll = num(c, p, "roll")?.unwrap_or(0.0);
     pts.windows(2)
         .map(|seg| match seg {
             [a, b] => Element::of_run(category, {
@@ -20964,6 +21251,7 @@ pub fn runs_of(m: &Model, p: &Value, category: &str) -> Result<Vec<Element>, Str
                     join: true,
                     system: system.clone(),
                     angle,
+                    roll,
                     insulation: None,
                     params: Default::default(),
                 }
@@ -21591,6 +21879,7 @@ fn dormer(s: &mut Session, p: &Value) -> R {
             slant: 0.0,
             profile: Vec::new(),
             framing_edits: Vec::new(),
+            stack: None,
             imported: None,
         })
     };
@@ -23128,7 +23417,15 @@ fn new_sheet(s: &mut Session, p: &Value) -> R {
         Some(v) => field_values(c, "fields", v, &BTreeMap::new())?,
         None => BTreeMap::new(),
     };
-    let id = s.model_mut().insert(Element::Sheet(Sheet { number: number.clone(), name, size, orientation, title_block, fields }));
+    let id = s.model_mut().insert(Element::Sheet(Sheet {
+        number: number.clone(),
+        name,
+        size,
+        orientation,
+        title_block,
+        fields,
+        revisions: Vec::new(),
+    }));
     Ok(json!({"id": id, "number": number}))
 }
 
@@ -23250,6 +23547,7 @@ fn title_block(s: &mut Session, p: &Value) -> R {
             "logos",
             "texts",
             "fields",
+            "revisions",
         ],
     )?;
     // A starter, by name: a ready-made title block, its labels in the project's language, to start from.
@@ -23335,6 +23633,7 @@ fn title_block(s: &mut Session, p: &Value) -> R {
             template_border: t.template_border,
             sizes: t.sizes.clone(),
             logos: t.logos.clone(),
+            revisions: t.revisions.clone(),
             ..read
         };
         left_out = out;
@@ -23344,7 +23643,8 @@ fn title_block(s: &mut Session, p: &Value) -> R {
     // What's given goes over it, read as a file reads one: a key it hasn't is an error.
     let mut v = serde_json::to_value(&t).map_err(|e| bad(c, e))?;
     if let Some(o) = v.as_object_mut() {
-        for key in ["width", "height", "font", "drawing_area", "template_border", "sizes", "lines", "fills", "texts", "fields"] {
+        for key in ["width", "height", "font", "drawing_area", "template_border", "sizes", "lines", "fills", "texts", "fields", "revisions"]
+        {
             match p.get(key) {
                 None => {}
                 Some(Value::Null) => {
@@ -26000,7 +26300,19 @@ fn edit_type(s: &mut Session, p: &Value) -> R {
         "wall" => {
             let given = p.get("curtain").filter(|v| !v.is_null());
             let was = m.types.wall.get(&name).and_then(|t| t.curtain.clone());
-            let t = if given.is_some() || was.is_some() {
+            let stacked = m.types.wall.get(&name).is_some_and(|t| !t.stack.is_empty());
+            let t = if let Some(v) = p.get("stack").filter(|v| !v.is_null()) {
+                if was.is_some() || (m.types.wall.contains_key(&name) && !stacked) {
+                    return Err(bad(c, format!("`{name}` is a wall type of its own; give the stacked one another name")));
+                }
+                let stack: Vec<crate::stacks::StackPart> =
+                    serde_json::from_value(v.clone()).map_err(|e| bad(c, format!("`stack`: {e}")))?;
+                let t = WallType { thickness: 0.0, layers: Vec::new(), curtain: None, framing: None, sweeps: Vec::new(), stack };
+                crate::stacks::check_type(m, &name, &t).map_err(|e| bad(c, e))?;
+                t
+            } else if stacked {
+                return Err(bad(c, "a stacked wall type has its `stack`: its parts' types say the rest"));
+            } else if given.is_some() || was.is_some() {
                 if thickness.is_some() || p.get("layers").is_some_and(|v| !v.is_null()) {
                     return Err(bad(
                         c,
@@ -26012,7 +26324,7 @@ fn edit_type(s: &mut Session, p: &Value) -> R {
                     None => was.unwrap_or_default(),
                 };
                 let thickness = crate::curtain::envelope(m, &curtain).map_or(0.0, |(front, back)| front + back);
-                WallType { thickness, layers: Vec::new(), curtain: Some(curtain), framing: None, sweeps: Vec::new() }
+                WallType { thickness, layers: Vec::new(), curtain: Some(curtain), framing: None, sweeps: Vec::new(), stack: Vec::new() }
             } else {
                 let (thickness, layers) =
                     layered(c, p, m.types.wall.get(&name).map(|t| (t.thickness, t.layers.as_slice())), thickness, &need)?;
@@ -26036,13 +26348,14 @@ fn edit_type(s: &mut Session, p: &Value) -> R {
                     Some(Value::Null) => Vec::new(),
                     Some(v) => serde_json::from_value(v.clone()).map_err(|e| bad(c, format!("`sweeps`: {e}")))?,
                 };
-                WallType { thickness, layers, curtain: None, framing, sweeps }
+                WallType { thickness, layers, curtain: None, framing, sweeps, stack: Vec::new() }
             };
             m.types.wall.insert(name.clone(), t.clone());
             if t.framing.is_some() {
                 crate::framing::mark_framed(m, &name);
             }
             crate::framing::sync_wall_types(m);
+            crate::stacks::sync_types(m);
             json!(m.types.wall.get(&name).cloned().unwrap_or(t))
         }
         "framingsystem" => {
@@ -27431,6 +27744,9 @@ pub(crate) fn transform(c: &str, m: &Model, mut e: Element, id: Id, mo: &Motion,
         crate::model::run_arm!(r) => {
             let (a, b) = (r.start, r.end);
             (r.start, r.end) = (f(a), f(b));
+            if mo.mirror {
+                r.roll = -r.roll + 0.0;
+            }
             // An upright one turns about its line: a long arm, as the motion rounds where it puts points.
             if a.dist(b) <= TOL {
                 let d = f(a + crate::model::heading(r.angle) * 1e6) - f(a);
@@ -27526,6 +27842,7 @@ pub(crate) fn transform(c: &str, m: &Model, mut e: Element, id: Id, mo: &Motion,
         }
         Element::RoomSeparator(rs) => (rs.start, rs.end) = (f(rs.start), f(rs.end)),
         Element::PropertyLine(pl) => pl.points.iter_mut().for_each(|q| *q = f(*q)),
+        Element::Area(a) => a.points.iter_mut().chain(&mut a.boundary).for_each(|q| *q = f(*q)),
         // Its outline goes; what is on it keeps its own place and follows its new boundary (`scope_box::keep`).
         Element::ScopeBox(b) => {
             b.outline.iter_mut().for_each(|q| *q = micron(f(*q)));
@@ -28393,6 +28710,7 @@ fn duplicate(c: &str, s: &mut Session, ids: &[Id], mo: &Motion) -> R {
         match &mut e {
             Element::Grid(g) => g.name = next_grid_name(m),
             Element::ScopeBox(b) => b.name = crate::scope_box::free_name(m, &b.name),
+            Element::Link(l) => l.name = crate::link::free_name(m, &l.name),
             Element::Section(v) => v.name = m.free_view_name(m.language.word("Section"), true),
             Element::Elevation(v) => v.name = m.free_view_name(m.language.word("Elevation"), true),
             Element::Room(r) => {
@@ -30839,6 +31157,7 @@ fn delete_indexed(s: &mut Session, p: &Value) -> R {
                 Some(Element::Annotation(a)) => gone.contains(&a.view),
                 Some(Element::NorthArrow(n)) => gone.contains(&n.view),
                 Some(Element::DetailLine(l)) => gone.contains(&l.view),
+                Some(Element::Table(t)) => gone.contains(&t.view) || t.source.is_some_and(|v| gone.contains(&v)),
                 Some(Element::FilledRegion(r)) => gone.contains(&r.view),
                 Some(Element::DetailGroup(g)) => gone.contains(&g.view),
                 Some(Element::RepeatingDetail(r)) => gone.contains(&r.view),
@@ -30931,9 +31250,9 @@ fn delete_indexed(s: &mut Session, p: &Value) -> R {
         .filter(|id| !gone.contains(&m.guid(*id)))
         .filter(|id| {
             let e = m.elements.get(*id);
-            e.and_then(graphics::graphics_of_element)
-                .is_some_and(|g| g.elements.keys().any(|id| gone.contains(id)) || g.linework.iter().any(|l| gone.contains(&l.element)))
-                || e.and_then(crate::underlay::of_element).is_some_and(|u| gone.contains(&u.view))
+            e.and_then(graphics::graphics_of_element).is_some_and(|g| {
+                g.elements.keys().chain(g.links.keys()).any(|id| gone.contains(id)) || g.linework.iter().any(|l| gone.contains(&l.element))
+            }) || e.and_then(crate::underlay::of_element).is_some_and(|u| gone.contains(&u.view))
         })
         .collect();
     // A plan whose view range is measured from a level that goes is measured from its own level, at the height it was.
@@ -30947,6 +31266,7 @@ fn delete_indexed(s: &mut Session, p: &Value) -> R {
     for id in views {
         if let Some(g) = m.elements.get_mut(id).and_then(graphics::graphics_mut) {
             g.elements.retain(|id, _| !gone.contains(id));
+            g.links.retain(|id, _| !gone.contains(id));
             g.linework.retain(|l| !gone.contains(&l.element));
         }
         // A view whose underlay's view goes shows none.
@@ -31053,6 +31373,7 @@ fn delete_from_scratch(s: &mut Session, p: &Value) -> R {
                         Element::Annotation(a) => gone.contains(&a.view),
                         Element::NorthArrow(n) => gone.contains(&n.view),
                         Element::DetailLine(l) => gone.contains(&l.view),
+                        Element::Table(t) => gone.contains(&t.view) || t.source.is_some_and(|v| gone.contains(&v)),
                         Element::FilledRegion(r) => gone.contains(&r.view),
                         Element::DetailGroup(g) => gone.contains(&g.view),
                         Element::RepeatingDetail(r) => gone.contains(&r.view),
@@ -31144,6 +31465,7 @@ fn delete_from_scratch(s: &mut Session, p: &Value) -> R {
     // No view keeps an override for what isn't there.
     for g in m.elements.values_mut().filter_map(graphics::graphics_mut) {
         g.elements.retain(|id, _| !gone.contains(id));
+        g.links.retain(|id, _| !gone.contains(id));
         g.linework.retain(|l| !gone.contains(&l.element));
     }
     for slot in m.elements.values_mut().filter_map(crate::underlay::slot) {
@@ -32613,6 +32935,9 @@ fn detail_line(s: &mut Session, p: &Value) -> R {
             .ok_or_else(|| bad(c, "the project has no line style; make one first"))?,
     };
     let ceiling = ceiling_param(c, m, p, view)?;
+    if let Some(r) = revision.as_ref().filter(|r| m.revisions.get(*r).is_some_and(|r| r.issued)) {
+        return Err(bad(c, format!("revision {r} is issued: no cloud is added to it; `revision` starts the next")));
+    }
     let l = DetailLine { view: m.guid(view), ceiling, curve, style, insulation, centre_mark, cloud, revision };
     let id = s.model_mut().insert(Element::DetailLine(l));
     Ok(json!({"id": id}))

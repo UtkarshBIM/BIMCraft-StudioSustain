@@ -1,0 +1,42 @@
+{
+ "code": "duct-practice",
+ "discipline": "mechanical",
+ "name": "Duct sizing (common practice)",
+ "region": "International",
+ "references": [
+  "ASHRAE Handbook, Fundamentals, Duct Design (the equal friction method)",
+  "EN 1505:1997, sheet metal air ducts with rectangular cross-section: dimensions",
+  "EN 1506:2007, sheet metal air ducts with circular cross-section: dimensions"
+ ],
+ "note": "Where a designer starts for low pressure ducts in offices and homes. Practice, not a requirement: noise, leakage and the fan's pressure are the engineer's. Typed from common practice and unchecked; change them to your own.",
+ "sources": {
+  "duct_sizing.friction": "Common practice for low pressure ducts: about 0.8 to 1.0 Pa per metre",
+  "duct_sizing.speeds": "Common practice for quiet low pressure systems: mains, branches and the last duct to a terminal",
+  "duct_sizing.roughness": "Galvanised sheet steel with joints, as the ASHRAE Handbook's duct design gives it: 0.09 mm",
+  "duct_sizing.round": "EN 1506, nominal diameters",
+  "duct_sizing.sides": "EN 1505, side lengths",
+  "duct_sizing.max_aspect": "Common practice: no flatter than 4 to 1"
+ },
+ "kinds": {
+  "duct_sizing.friction": "practice",
+  "duct_sizing.speeds": "practice",
+  "duct_sizing.roughness": "practice",
+  "duct_sizing.round": "practice",
+  "duct_sizing.sides": "practice",
+  "duct_sizing.max_aspect": "practice"
+ },
+ "sections": {
+  "duct_sizing": {
+   "friction": 0.8,
+   "speeds": [
+    { "role": "main", "speed": 7.5 },
+    { "role": "branch", "speed": 5.0 },
+    { "role": "runout", "speed": 3.0 }
+   ],
+   "roughness": 0.09,
+   "round": [80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250],
+   "sides": [100, 150, 200, 250, 300, 400, 500, 600, 800, 1000, 1200, 1400, 1600, 1800, 2000],
+   "max_aspect": 4
+  }
+ }
+}

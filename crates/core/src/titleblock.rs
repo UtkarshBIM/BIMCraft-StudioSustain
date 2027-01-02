@@ -58,6 +58,8 @@ pub const AUTO: &[(&str, &str)] = &[
     ("SHEET_INDEX", "the sheet's place among the project's sheets, by number, from 1 (two digits)"),
     ("SHEET_COUNT", "how many sheets the project has (two digits)"),
     ("REVISION", "the latest revision of the revision clouds on the sheet and on the views placed on it"),
+    ("REVISION_DATE", "that revision's date, where it is one of the project's revisions"),
+    ("REVISION_DESCRIPTION", "and its description"),
     // The project's information (`project_info`, `crate::project_info::TITLE_KEYS`).
     ("CLIENT", "the project information's client"),
     ("PROJECT_NUMBER", "the project information's number"),
@@ -224,6 +226,9 @@ pub struct TitleBlock {
     pub texts: Vec<Text>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<Field>,
+    /// Where it prints its sheet's revisions; none, over its box, where it has one in the corner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revisions: Option<crate::revisions::RevisionTable>,
 }
 
 impl Default for TitleBlock {
@@ -288,6 +293,7 @@ impl Default for TitleBlock {
                 },
             ],
             fields: Vec::new(),
+            revisions: None,
         }
     }
 }
@@ -450,6 +456,9 @@ impl TitleBlock {
             if !f.rings.iter().flatten().all(near) {
                 return Err(format!("{who}: fill {i} has a point that isn't a number, or lies far past the title block"));
             }
+        }
+        if let Some(t) = &self.revisions {
+            t.check().map_err(|e| format!("{who}: {e}"))?;
         }
         if self.logos.len() > MAX_LOGOS {
             return Err(format!("{who}: it holds {} logos; up to {MAX_LOGOS}", self.logos.len()));
@@ -767,7 +776,13 @@ pub fn values(m: &Model, id: impl Key, scale: &str) -> BTreeMap<String, String> 
         Element::DetailLine(l) if l.cloud.is_some() && views.contains(&l.view) => l.revision.as_deref(),
         _ => None,
     }));
+    // Of the project's revisions, the last it carries.
+    let issued = crate::revisions::on_sheet(m, id).pop();
+    let (date, description) = issued.map_or_else(Default::default, |(_, r)| (r.date.clone(), r.description.clone()));
+    let revision = issued.map(|(n, _)| n).or(revision);
     for (k, v) in [
+        ("REVISION_DATE", date),
+        ("REVISION_DESCRIPTION", description),
         ("PROJECT", m.name.clone()),
         ("SHEET_NAME", sheet.name.clone()),
         ("SHEET_NUMBER", sheet.number.clone()),
@@ -800,7 +815,7 @@ pub fn values(m: &Model, id: impl Key, scale: &str) -> BTreeMap<String, String> 
 }
 
 /// Sheet numbers in the order people read them: `A2` before `A10`.
-fn natural(a: &str, b: &str) -> std::cmp::Ordering {
+pub(crate) fn natural(a: &str, b: &str) -> std::cmp::Ordering {
     let split = |s: &str| {
         let digits = s.trim_end_matches(|c: char| !c.is_ascii_digit());
         let start = digits.rfind(|c: char| !c.is_ascii_digit()).map_or(0, |i| i + 1);
@@ -926,6 +941,7 @@ pub fn from_dxf(dxf: &Dxf, mm: f64) -> (TitleBlock, BTreeMap<String, usize>) {
         logos: Vec::new(),
         texts: Vec::new(),
         fields: Vec::new(),
+        revisions: None,
     };
     let mut left_out: BTreeMap<String, usize> = BTreeMap::new();
     let mut attributes: BTreeMap<String, String> = BTreeMap::new();

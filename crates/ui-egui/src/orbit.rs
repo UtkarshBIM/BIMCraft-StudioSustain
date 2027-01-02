@@ -22,11 +22,14 @@
 //! alone. The project's tools (grips, the section box, shape editing, sketching, dimensions, the work plane) stay in
 //! `BimApp::view3d`, between them.
 
+mod lines;
 mod openings;
 mod placement;
 mod tools3d;
+use lines::Lines;
 use placement::PlacementDrag;
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use bimcraft_i18n::msg;
@@ -34,6 +37,7 @@ use bimcraft_i18n::msg;
 use bimcraft_core::dims3d;
 use bimcraft_core::geom::{self, P2};
 use bimcraft_core::graphics::{Look, VisualStyle};
+use bimcraft_core::guides3d::Guides;
 use bimcraft_core::handles::{self, Handle};
 use bimcraft_core::model::{Dimension3D, Element, Id, Model, Ref3, TOL, ViewCamera};
 use bimcraft_core::render::{self, Rgb};
@@ -2508,6 +2512,9 @@ impl BimApp {
         let (Some((_, scene)), Some(camera)) = (o.scene.as_ref(), o.camera) else { return };
         let scene = Arc::clone(scene);
         let scene: &Scene = &scene;
+        // What the guides line up with is what the view shows; made only where something is drawn or dragged.
+        let (guide_model, guide_view) = (Arc::clone(&model), o.view);
+        let guide_look = std::cell::LazyCell::new(move || Look::of_3d_view(&guide_model, guide_view));
         // Through the view's lens while it's in perspective: the eye stays where it stood as the lens or the picture changes.
         let mut cam = camera.sized(w, h, lens);
         // What the picture on screen shows at a point, as the view picks: its scene is this model's while it's of this model.
@@ -2649,23 +2656,34 @@ impl BimApp {
         // Where the held handle is now: an arrow at its height, up or down its plumb line and on a level within a few pixels; the
         // rest over its level's plane under the pointer, snapped as a plan snaps.
         let held_to = match (o.handle, latest) {
-            (Some((_, h, q, from)), Some(now)) if h.vertical() => cam.along(2, q, px(from), px(now)).map(|by| {
+            (Some((id, h, q, from)), Some(now)) if h.vertical() => cam.along(2, q, px(from), px(now)).map(|by| {
                 let reach = f64::from(crate::section_box::GRIP) / cam.scale.max(1e-9);
-                (P2(q[0], q[1]), handles::settled(&model, (q[2] + by).round(), reach))
+                let z = (q[2] + by).round();
+                let settled = handles::settled(&model, z, reach);
+                let at = [q[0], q[1], settled];
+                // On no level: in line with the top or the foot of what is near.
+                let guides = if (settled - z).abs() > TOL {
+                    [None; 3]
+                } else {
+                    Lines::with(Cow::Borrowed(&*guide_look), scene, &cam, ppp, &snaps, &[id]).align(&[], [at, at], [false, false, true])
+                };
+                (P2(q[0], q[1]), settled + bimcraft_core::guides3d::moved(&guides)[2], guides)
             }),
             (Some((id, _, q, _)), Some(now)) => cam.on_plane(px(now), q[2]).map(|at| {
                 let level = model.elements.get(id).and_then(|e| model.level_of(e)).and_then(|g| model.elements.id(g));
                 let landed = level.map(|level| {
                     let plane = CursorPlane { on: id, level, offset: 0.0, z: q[2] };
-                    snap3d(&model, &cam, px(now), ppp, at, plane, &[], shift, &snaps).at
+                    let f = snap3d(&model, &cam, px(now), ppp, at, plane, &[], shift, &snaps);
+                    Lines::with(Cow::Borrowed(&*guide_look), scene, &cam, ppp, &snaps, &[id]).drawn(f, q[2], &[], false)
                 });
-                (landed.unwrap_or(P2(at[0], at[1])), q[2])
+                let (to, guides) = landed.unwrap_or((at, [None; 3]));
+                (P2(to[0], to[1]), q[2], guides)
             }),
             _ => None,
         };
         let mut handled = None;
         if response.drag_stopped()
-            && let (Some((id, h, ..)), Some((to, z))) = (o.handle.take(), held_to)
+            && let (Some((id, h, ..)), Some((to, z, _))) = (o.handle.take(), held_to)
             && !self.canvas.quick()
         {
             handled = handles::command(&model, id, h, to, z);
@@ -2693,9 +2711,15 @@ impl BimApp {
             o.gizmo = Some((part, origin));
         }
         let gizmo_to = match (&gizmo, o.gizmo, latest) {
-            (Some(g), Some((part, from)), Some(now)) => g.change(&cam, part, px(from), px(now), shift),
+            (Some(g), Some((part, from)), Some(now)) => g.change(&cam, part, px(from), px(now), shift).map(|change| {
+                let lines = Lines::with(Cow::Borrowed(&*guide_look), scene, &cam, ppp, &snaps, &g.ids);
+                // Put back where it was, it is moved nowhere.
+                let still = change == crate::gizmo::Change::By([0.0; 3]);
+                if still { (change, [None; 3]) } else { g.lined_up(part, change, |what, free| lines.align(&[], what, free)) }
+            }),
             _ => None,
         };
+        let (gizmo_to, gizmo_lines) = gizmo_to.unzip();
         if response.drag_stopped() && o.gizmo.take().is_some() && !self.canvas.quick() {
             handled = gizmo.as_ref().zip(gizmo_to).and_then(|(g, to)| g.command(to));
         }
@@ -3250,7 +3274,8 @@ impl BimApp {
         // The others in a Co-Work session: what they selected, and where they look from.
         crate::cowork::paint_3d(&p, &self.cowork, &mut self.cowork_seen, &model, scene, &|q: P3| on_screen(&cam, rect, ppp, q));
         // The held handle's element as it would stand, and its height beside the arrow; then the handles, where they are now.
-        if let (Some((id, h, ..)), Some((to, z))) = (o.handle, held_to) {
+        if let (Some((id, h, ..)), Some((to, z, guides))) = (o.handle, held_to) {
+            lines::paint(&p, &model, &guides, [to.0, to.1, z], &screen);
             for ring in handles::preview(&model, id, h, to, z) {
                 let ring: Vec<Pos2> = ring.into_iter().map(&screen).filter(|q| q.is_finite()).collect();
                 p.add(egui::Shape::closed_line(ring, Stroke::new(1.5, pal().accent)));
@@ -3278,6 +3303,9 @@ impl BimApp {
             draw_handle(&p, &cam, *h, *q, arrow, o.handle.map(|(_, held, ..)| held), o.hot_handle, screen);
         }
         if let Some(g) = gizmo.as_ref().filter(|_| o.placement_drag.is_none()) {
+            if let (Some(crate::gizmo::Change::By(d)), Some(guides)) = (gizmo_to, &gizmo_lines) {
+                lines::paint(&p, &model, guides, std::array::from_fn(|k| g.at[k] + d[k]), &screen);
+            }
             g.draw(&p, &model, &cam, o.hot_gizmo, o.gizmo.map(|(part, _)| (part, gizmo_to)), screen);
         }
         // The drawing tools take their points on the face under the cursor (`workplane`), snapped as its level's plan snaps:
@@ -3287,16 +3315,18 @@ impl BimApp {
         let last3 = o.plane.filter(|(q, _)| base_point(&self.tool) == Some(*q));
         let held = last3.filter(|_| holds_plane(&self.tool)).map(|(_, p)| p);
         let fallback = last3.filter(|_| matches!(self.tool, Tool::Run(..))).map(|(_, p)| p);
-        let aimed = |picker: &Option<Picker>, at: Pos2| -> Option<(P3, CursorPlane, Found)> {
+        let aimed = |picker: &Option<Picker>, at: Pos2| -> Option<(P3, CursorPlane, Found, Guides)> {
             let under = picker.as_ref().and_then(|k| k.surface(Some(scene), &cam, px(at)));
             let (q, plane) = aim(&model, &cam, px(at), held, fallback, under)?;
             let f = snap3d(&model, &cam, px(at), ppp, q, plane, &from, shift, &snaps);
-            Some(([f.at.0, f.at.1, plane.z], plane, f))
+            let (to, guides) = Lines::with(Cow::Borrowed(&*guide_look), scene, &cam, ppp, &snaps, &[]).drawn(f, plane.z, &from, shift);
+            Some((to, plane, f, guides))
         };
-        if let Some((q, plane, found)) = hover.filter(|_| drawing && o.drag.is_none()).and_then(|at| aimed(&o.picker, at))
+        if let Some((q, plane, found, guides)) = hover.filter(|_| drawing && o.drag.is_none()).and_then(|at| aimed(&o.picker, at))
             && let at = screen(q)
             && at.is_finite()
         {
+            lines::paint(&p, &model, &guides, q, &screen);
             // What is drawn of a path, and the shape in hand as a click here would leave it.
             if let Some(shape) = &shaping_path {
                 for line in shape.lines(P2(q[0], q[1])) {
@@ -3594,7 +3624,7 @@ impl BimApp {
             },
             Some(_) if running && (run_end_hit.is_some() || self.run_from3d.is_some()) => self.connect_click(run_end_hit, run_free),
             Some(_) if drawing => match target {
-                Some((q, plane, _)) => self.draw3d(q, plane),
+                Some((q, plane, ..)) => self.draw3d(q, plane),
                 None => self.status = Status { text: self.needs_face(), error: true },
             },
             Some(_) if dimming || measuring || specifying || pasting => {}

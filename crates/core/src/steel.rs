@@ -209,30 +209,36 @@ enum Group {
 pub struct Bars {
     of: HashMap<Id, Group>,
     groups: HashMap<Group, Vec<Id>>,
+    /// What the meshes in each host weigh together, kg.
+    meshes: HashMap<Guid, f64>,
     marks: RefCell<HashMap<Group, Rc<BTreeMap<Id, usize>>>>,
 }
 
 impl Bars {
     pub fn new(m: &Model) -> Bars {
         let (mut of, mut groups): (HashMap<Id, Group>, HashMap<Group, Vec<Id>>) = (HashMap::new(), HashMap::new());
+        let mut meshes: HashMap<Guid, f64> = HashMap::new();
         for (id, e) in m.elements.iter() {
             if let Element::Rebar(rb) = e {
                 let group = rb.host.map_or(Group::Level(rb.level), Group::Host);
                 of.insert(*id, group);
                 groups.entry(group).or_default().push(*id);
+            } else if let Some(mesh) = Mesh::of(m, *id, e) {
+                *meshes.entry(mesh.host).or_default() += mesh.weight_kg;
             }
         }
-        Bars { of, groups, marks: RefCell::new(HashMap::new()) }
+        Bars { of, groups, meshes, marks: RefCell::new(HashMap::new()) }
     }
 
-    /// The weight in kg of the bars hosted by `host`, summed as the steel list sums them: each bar's diameter by its length along its points.
+    /// The weight in kg of the bars hosted by `host`, summed as the steel list sums them: each bar's diameter by its length along its
+    /// points, and of the meshes in it.
     pub fn weight(&self, m: &Model, host: Guid) -> f64 {
-        self.groups.get(&Group::Host(host)).map_or(0.0, |bars| weigh(m, bars))
+        self.groups.get(&Group::Host(host)).map_or(0.0, |bars| weigh(m, bars)) + self.meshes.get(&host).copied().unwrap_or(0.0)
     }
 
-    /// The weight in kg of every bar of the model, hosted or not.
+    /// The weight in kg of every bar of the model, hosted or not, and of every mesh.
     pub fn total(&self, m: &Model) -> f64 {
-        self.groups.values().map(|bars| weigh(m, bars)).sum()
+        self.groups.values().map(|bars| weigh(m, bars)).sum::<f64>() + self.meshes.values().sum::<f64>()
     }
 
     /// The weight in kg of the bars of `level` that have no host.
@@ -265,6 +271,60 @@ impl Bars {
     }
 }
 
+/// A welded mesh in a slab or a wall, as the steel list has it: its wires and how far apart they are, each way, the length of each
+/// way's wires together, and its weight. Its lengths and its weight are its family's, worked out when it was made.
+pub struct Mesh {
+    pub id: Id,
+    pub host: Guid,
+    pub wires: [f64; 2],
+    pub spacing: [f64; 2],
+    pub total_length: f64,
+    pub weight_kg: f64,
+}
+
+impl Mesh {
+    fn of(m: &Model, id: Id, e: &Element) -> Option<Mesh> {
+        let Element::Component(c) = e else { return None };
+        let Some(crate::made::Made::Mesh { host, mesh, .. }) = c.made.as_deref() else { return None };
+        let family = m.families.get(&c.family)?;
+        let number = |name: &str| {
+            let v = &family.parameters.iter().find(|p| p.name == name)?.value;
+            v.as_f64().filter(|v| v.is_finite() && *v >= 0.0)
+        };
+        let (total_length, weight_kg) = (number("Length")?, number("Weight kg")?);
+        Some(Mesh { id, host: *host, wires: mesh.wires, spacing: mesh.spacing, total_length, weight_kg })
+    }
+
+    /// What it is called: its spacings and its wires, `200 x 200 / 8 x 8`.
+    pub fn label(&self) -> String {
+        let n = |v: f64| format!("{}", (v * 100.0).round() / 100.0);
+        format!("{} x {} / {} x {}", n(self.spacing[0]), n(self.spacing[1]), n(self.wires[0]), n(self.wires[1]))
+    }
+
+    /// Each diameter's share of the length, mm: one line where both ways are of one.
+    pub fn by_diameter(&self) -> Vec<(f64, f64)> {
+        let [a, b] = self.wires;
+        let (wa, wb) = (rebar::weight_kg(a, 1.0), rebar::weight_kg(b, 1.0));
+        if (a - b).abs() < 1e-9 || (wa - wb).abs() < 1e-15 {
+            return vec![(a, self.total_length)];
+        }
+        // The two lengths add up to its length, and their weights to its weight.
+        let first = ((self.weight_kg - wb * self.total_length) / (wa - wb)).clamp(0.0, self.total_length);
+        vec![(a, first), (b, self.total_length - first)]
+    }
+}
+
+/// The meshes in `scope`, in order of id.
+pub fn meshes(m: &Model, scope: &Scope) -> Vec<Mesh> {
+    let on = |h: Guid| m.elements.get(h).and_then(|e| m.level_of(e));
+    m.elements
+        .iter()
+        .filter_map(|(id, e)| Mesh::of(m, *id, e))
+        .filter(|x| scope.level.is_none_or(|l| on(x.host) == Some(l)))
+        .filter(|x| scope.only.as_ref().is_none_or(|set| set.contains(&x.id) || m.elements.id(x.host).is_some_and(|h| set.contains(&h))))
+        .collect()
+}
+
 /// What bars `ids` weigh together, kg.
 fn weigh(m: &Model, ids: &[Id]) -> f64 {
     ids.iter()
@@ -277,8 +337,17 @@ fn weigh(m: &Model, ids: &[Id]) -> f64 {
 
 /// The host's `Mark` parameter, which is empty where the bar has no host or the host has none.
 pub fn host_mark(m: &Model, rb: &Rebar) -> String {
-    let host = rb.host.and_then(|h| m.elements.get(h));
-    host.and_then(Element::params).and_then(|p| p.get("Mark")).and_then(Value::as_str).unwrap_or_default().to_string()
+    mark_of(m, rb.host)
+}
+
+/// The `Mark` of `host`, empty where there is none.
+pub fn mark_of(m: &Model, host: Option<Guid>) -> String {
+    host.and_then(|h| m.elements.get(h))
+        .and_then(Element::params)
+        .and_then(|p| p.get("Mark"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// What a bar adds to its element JSON: its mark, its host's mark, its shape and the shape said.
@@ -348,7 +417,7 @@ pub struct Row {
     pub bars: Vec<Id>,
 }
 
-fn level_name(m: &Model, level: Guid) -> String {
+pub(crate) fn level_name(m: &Model, level: Guid) -> String {
     match m.elements.get(level) {
         Some(Element::Level(l)) => l.name.clone(),
         _ => String::new(),

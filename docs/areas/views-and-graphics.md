@@ -968,7 +968,49 @@ them without knowing: `Look::with` makes a linked id halftone, and picking never
 In the desktop, Link Model reads a big file (an IFC of 1 MB, a project of 16 MB) on a thread of its own with the box Open has, its stage,
 bar and Cancel (`opening::Then::Link`), and hands the model read to `link` in `Session::ready`, which `link`, `reload`, `reload_from`
 and `insert` take rather than read the file again (`engine::read_project` is the read they share).
-To do: a link's graphics overrides and visibility per view, hosting on a linked wall.
+To do: hosting on a linked wall.
+
+### A link in one view
+
+A view hides or redraws a link, or parts of it, on its own (`Graphics::links`, by the link's GUID: `LinkGraphics`, an override of the
+whole link, of its categories, and of its elements by their GUIDs in the linked file). `graphics {view, links: {link: {hidden?,
+halftone?, projection?, transparency?, categories?, elements?, hide?, show?} | null}}` sets it, the link named by its id, GUID or name;
+`hide: ["links"]` hides every link. The look (`LookOf::origins`) finds a linked element's link and its own GUID by what `seen` kept
+(`Model::origins`, outside the file). A colour or a pattern of the view's own wins over the halftone a link has by default.
+
+On the desktop: right-click a link, or an element picked in it with Tab, in a plan, a section or the 3D view, for Hide Element, Hide
+Category (of that link alone) and Override Graphics; Visibility/Graphics has a Links tab with every link, its categories and what is hidden of it; the
+Project Browser's links have Hide in View and Show in View. Reveal Hidden Elements shows hidden links and hidden parts of them, to be
+shown again from there: Unhide Element and Unhide Category, by the right-click menu, the Modify tab or EU and VU.
+
+## Area plans
+
+An `Area` element (`areas.rs`; `area`) is what a scheme measures on a level: points, each in a space walls or separators enclose, or a
+drawn `boundary`. The ring is worked out from the walls each time and never stored, so it follows them. A scheme
+(`Model::area_schemes`; `area_scheme`) says to where: `finish`, the walls' finish faces, with the walls between an area's own spaces
+counted or not (`partitions`); `centre`; `outer`, the outer face of an outside wall and the centre line of one shared; `building`, the
+whole building on the level. Three starters are made when first named: Carpet Area, Built-up Area and Gross Building. They are ways of
+measuring, not any law's definition: an authority's own goes in as a scheme of its own.
+
+A plan shows the areas of the one scheme its graphics name (`Graphics::area_scheme`); `area_plan` makes such a view, with an area for
+each room or one of them all. Schedules of areas list and total them. They aren't in 3D, and IFC export leaves them out.
+
+## Colour plans
+
+`Graphics::colours` (`colours.rs`; `colour_plan {view, by, colours?, bands?}`) fills a plan's rooms, or the areas it shows, by a field a
+schedule of them has: a colour for each value, chosen or the next of the palette in the order of the project's values, so a value has
+one colour on every level; a number may go in bands. A template that names colours or an area scheme gives both to its views; one that
+names neither leaves theirs. `colour_legend` is a table of the kind `colours`, whose rows are made as it is drawn. A plan with
+colours or areas is always drawn whole, never by what changed (`render/again.rs`).
+
+## Revisions
+
+`Model::revisions` (`revisions.rs`; `revision`): numbered, dated, described, issued to and by. A revision cloud names one by its number
+and is then marked with it in a triangle. A sheet carries those of its clouds and of its views' clouds, and those listed on it
+(`Sheet::revisions`). Its title block's `REVISION`, `REVISION_DATE` and `REVISION_DESCRIPTION` are the last of them. The revision table
+stands over a title box in the corner by itself; a title block with `revisions {at, width, rows, down}` says where its own goes, and
+one that borders the whole sheet has none until it does. `revision_table` puts one anywhere on a sheet. An issued revision
+isn't edited and takes no more clouds until that is taken back.
 
 ### Manage Links
 

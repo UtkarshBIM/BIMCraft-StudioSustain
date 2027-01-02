@@ -533,3 +533,29 @@ fn marks_cost_per_bar_at_two_sizes() {
         println!("{bars} bars: steel_list {list:?} ({:?} a bar), schedule {schedule:?} ({:?} a bar)", list / n, schedule / n);
     }
 }
+
+#[test]
+fn a_welded_mesh_is_in_the_steel_list_and_in_its_slabs_steel() {
+    let mut s = Session::new();
+    let slab = json!({"boundary": [[0, 0], [5000, 0], [5000, 4000], [0, 4000]], "structural": true});
+    let f = run(&mut s, "floor", slab)["id"].as_u64().unwrap();
+    run(&mut s, "parameter", json!({"name": "Mark", "categories": ["floor"]}));
+    run(&mut s, "modify", json!({"id": f, "params": {"Mark": "S1"}}));
+    run(&mut s, "reinforcement_mesh", json!({"ids": [f], "face": "both", "wires": [8, 6], "spacing": [200, 250], "cover": 30}));
+    let r = run(&mut s, "steel_list", json!({}));
+    let meshes = r["meshes"].as_array().unwrap();
+    assert_eq!((meshes.len(), &meshes[0]["count"], &meshes[0]["host_mark"]), (1, &json!(2), &json!("S1")), "{r}");
+    assert_eq!(meshes[0]["mesh"], "200 x 250 / 8 x 6");
+    // Each way's wires in both meshes, clear of the edges by the cover.
+    let across = |room: f64, d: f64, every: f64| ((room - 60.0 - d) / every).floor() + 1.0;
+    let (a, b) = (across(4000.0, 8.0, 200.0) * 4940.0 * 2.0, across(5000.0, 6.0, 250.0) * 3940.0 * 2.0);
+    let of = |i: usize| r["mesh_summary"][i]["total_length"].as_f64().unwrap();
+    assert!((of(1) - a).abs() < 60.0 && (of(0) - b).abs() < 60.0, "{r}, not {a} and {b}");
+    let kg = crate::rebar::weight_kg(8.0, a) + crate::rebar::weight_kg(6.0, b);
+    let all = r["totals"]["all_kg"].as_f64().unwrap();
+    assert!((all - kg).abs() < 0.05, "{all}, not {kg}");
+    let member = run(&mut s, "quantities", json!({}))["total"]["rebar_kg"].as_f64().unwrap();
+    assert!((member - kg).abs() < 0.05, "{member}, not {kg}");
+    let other = run(&mut s, "steel_list", json!({"ids": [f]}));
+    assert_eq!(other["totals"]["mesh_kg"], r["totals"]["mesh_kg"]);
+}

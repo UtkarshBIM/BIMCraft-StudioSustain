@@ -67,6 +67,8 @@ pub(crate) const REFERENCE_PLANE: Rgb = Rgb(70, 140, 90);
 const MASS: Rgb = Rgb(88, 112, 168);
 /// A scope box's outline and name: a muted violet, apart from the model's ink and the reference planes' green.
 pub(crate) const SCOPE_BOX: Rgb = Rgb(112, 80, 160);
+/// What an area's boundary is drawn in, a violet no other line of a plan has.
+const AREA: Rgb = Rgb(118, 62, 168);
 /// A scope box's dash-dot, its on and off lengths on paper as an annotation line's.
 const SCOPE_BOX_DASH: [f32; 4] = [12.0, 3.0, 2.0, 3.0];
 /// Room for grid bubbles and the view title around the drawing, px.
@@ -1362,7 +1364,7 @@ fn plan_filter<'a>(
     candidates
         .filter(|(id, e)| match e {
             Element::Wall(w) => m.base_z(w) <= r.cut && m.top_z(w) > r.depth - TOL,
-            Element::Door(o) | Element::Window(o) => m.wall(o.host).is_some_and(|w| m.spans(w, r.cut)),
+            Element::Door(o) | Element::Window(o) => crate::stacks::at_height(m, o.host, r.cut).is_some_and(|w| m.spans(w, r.cut)),
             Element::Component(c) => {
                 let (bottom, top) = components.heights_of(c);
                 // Its plan symbols are annotation of its level, whatever height its forms reach.
@@ -1373,6 +1375,7 @@ fn plan_filter<'a>(
             Element::Room(x) => x.level == level,
             Element::RoomSeparator(x) => x.level == level,
             Element::PropertyLine(pl) => pl.level == level,
+            Element::Area(a) => a.level == level,
             Element::Rebar(_) => m.level_of(e) == Some(level),
             Element::Ceiling(_) => false,
             // A 3D view's own dimension shows in no plan.
@@ -2191,6 +2194,7 @@ pub fn sketch(m: &Model, view: View, id: Id, e: &Element) -> Drawing {
             property_outline(&mut d, pl);
             property_label(&mut d, m, pl, &[]);
         }
+        Element::Area(a) => area_drawn(&mut d, m, a, &crate::areas::regions(m, &crate::rooms::Rooms::new(m), a)),
         Element::ScopeBox(b) => scope_box(&mut d, b, None),
         Element::Roof(r) => roof(&mut d, m, id, r, false),
         Element::Mass(ms) => d.dashed(&ms.boundary, Pen::MEDIUM, MASS, true),
@@ -2222,6 +2226,26 @@ fn scope_box(d: &mut Drawing, b: &crate::scope_box::ScopeBox, crop: Option<Crop>
         let (h, gap) = (d.px(10.0), d.px(6.0));
         d.text(&b.name, (x, y - gap - h / 2.0), h, SCOPE_BOX);
     }
+}
+
+/// An area's boundary, over the walls it runs along, and its name, number and size at its first point.
+fn area_drawn(d: &mut Drawing, m: &Model, a: &crate::areas::Area, regions: &[geom::Region]) {
+    for ring in regions.iter().flat_map(|g| std::iter::once(&g.outer).chain(&g.holes)) {
+        d.line(ring, BY_CATEGORY, AREA, true);
+    }
+    let Some(at) = a.points.first() else { return };
+    let size = if regions.is_empty() {
+        m.language.word(msg!("NOT ENCLOSED")).to_string()
+    } else {
+        let (area, unit) = m.area(regions.iter().map(geom::Region::area).sum());
+        format!("{area:.2} {unit}")
+    };
+    let (x, y) = d.view.px(*at);
+    let from = d.prims.len();
+    d.text(&a.name, (x, y - 16.0), 13.0, INK);
+    d.text(&a.number, (x, y), 10.0, INK);
+    d.text(&size, (x, y + 14.0), 10.0, INK);
+    d.grow(from, (x, y));
 }
 
 fn property_outline(d: &mut Drawing, pl: &crate::model::PropertyLine) {
@@ -5137,6 +5161,12 @@ pub(crate) fn plan_raw(
     // Revit's colour fill is: under whatever stands in the room and under a floor's lines, and over a floor's solid fill.
     let mut bounded: std::collections::BTreeMap<Id, (Option<geom::Region>, bool)> = std::collections::BTreeMap::new();
     let mut coloured_rooms = std::collections::BTreeSet::new();
+    // The plan's own colours, by what its rooms or areas say; and the areas it shows, each with what it covers.
+    let colouring = crate::colours::Colouring::of(m, key).filter(|_| !up);
+    let area_scheme = crate::graphics::graphics_of(m, key).and_then(|g| g.resolved(m).area_scheme.clone()).filter(|_| !up);
+    whole |= colouring.is_some() || area_scheme.is_some();
+    let plan_colours = colouring.as_ref().map(|c| c.on(m, level, &rooms).0);
+    let mut shown_areas: Vec<(Id, &crate::areas::Area, Vec<geom::Region>)> = Vec::new();
     d.stage(stage::ROOM_FILL);
     let under = d.prims.len();
     for (&id, e) in all().filter(|_| !up).filter(|(id, _)| shown(**id)) {
@@ -5154,13 +5184,35 @@ pub(crate) fn plan_raw(
                 g => (g, false),
             },
         };
-        if let (Some([red, green, blue]), Some(g)) = (m.room_colour(r), &region) {
+        // Coloured by a scheme, a room's own colour isn't in it.
+        let colour = match &plan_colours {
+            Some(c) if area_scheme.is_none() => c.get(&id).copied(),
+            _ => m.room_colour(r),
+        };
+        if let (Some([red, green, blue]), Some(g)) = (colour, &region) {
             let rings: Vec<Vec<P2>> = std::iter::once(g.outer.clone()).chain(g.holes.iter().cloned()).collect();
             d.owner = Some(id);
             d.fill(&rings, Rgb(red, green, blue));
             coloured_rooms.insert(id);
         }
         bounded.insert(id, (region, redundant));
+    }
+    for (&id, e) in all().filter(|(id, _)| shown(**id)) {
+        let Element::Area(a) = e else { continue };
+        if a.level != level || area_scheme.as_ref() != Some(&a.scheme) || !a.points.iter().any(|q| inside(*q)) {
+            continue;
+        }
+        d.drawing(Some(id));
+        d.owner = Some(id);
+        let regions = crate::areas::regions(m, &rooms, a);
+        if let Some([red, green, blue]) = plan_colours.as_ref().and_then(|c| c.get(&id)).copied() {
+            for g in &regions {
+                let rings: Vec<Vec<P2>> = std::iter::once(g.outer.clone()).chain(g.holes.iter().cloned()).collect();
+                d.fill(&rings, Rgb(red, green, blue));
+            }
+            coloured_rooms.insert(id);
+        }
+        shown_areas.push((id, a, regions));
     }
     let coloured = coloured_others || !coloured_rooms.is_empty();
     let room_boxes: std::collections::BTreeMap<Id, Option<[f64; 4]>> =
@@ -5549,7 +5601,7 @@ pub(crate) fn plan_raw(
         d.drawing(Some(id));
         // The opening is the wall's: with neither the wall nor the opening shown, there is nothing to leave a gap in.
         if let Element::Door(o) | Element::Window(o) = e
-            && let Some(w) = m.wall(o.host)
+            && let Some(w) = crate::stacks::at_height(m, o.host, range.cut)
             && m.spans(w, range.cut)
             && (shown(id) || m.elements.id(o.host).is_some_and(shown))
         {
@@ -5867,6 +5919,11 @@ pub(crate) fn plan_raw(
             d.owner = Some(id);
             property_label(&mut d, m, pl, &room_labels);
         }
+    }
+    for (id, a, regions) in &shown_areas {
+        d.drawing(Some(*id));
+        d.owner = Some(*id);
+        area_drawn(&mut d, m, a, regions);
     }
     // The images drawn in front of the model.
     d.stage(stage::FRONT);
@@ -7144,7 +7201,7 @@ fn outline_gaps(m: &Model, elements: &[(Id, &Element)], look: &Look, cut: f64, p
         let (host, wall, voids) = match e {
             Element::Door(o) | Element::Window(o) => {
                 let Some(host) = m.elements.id(o.host).filter(|id| look.no_fill(*id, true)) else { continue };
-                let Some(w) = m.wall(o.host).filter(|w| m.spans(w, cut)) else { continue };
+                let Some(w) = crate::stacks::at_height(m, o.host, cut).filter(|w| m.spans(w, cut)) else { continue };
                 let Some(h) = m.opening_hole(e, cut) else { continue };
                 let voids = if o.family.is_some() { m.opening_voids(e) } else { Vec::new() };
                 if voids.is_empty() {
@@ -8244,6 +8301,19 @@ pub(crate) fn detail_line(d: &mut Drawing, m: &Model, l: &DetailLine) {
         pts.pop();
     }
     let [r, g, b] = st.color;
+    // A cloud of one of the project's revisions is marked with its number in a triangle, off its top right corner.
+    if l.cloud.is_some()
+        && let Some(number) = l.revision.as_ref().filter(|r| m.revisions.contains_key(*r))
+    {
+        let (right, top) = pts.iter().fold((f32::MIN, f32::MAX), |(x, y), p| (x.max(p.0), y.min(p.1)));
+        let one = d.px(sheet::DENSITY as f32);
+        let mm = |v: f32| one * v;
+        let height = mm(2.0);
+        let half = (font::width(number, height) / 2.0 + mm(2.0)).max(mm(3.5));
+        let (x, base, tip) = (right + mm(1.0) + half, top + mm(1.0), top + mm(1.0) - half * 1.7);
+        d.stroke(vec![(x - half, base), (x + half, base), (x, tip)], Pen::MEDIUM, Rgb(r, g, b), None, true);
+        d.text(number, (x, base - mm(2.0)), height, Rgb(r, g, b));
+    }
     d.styled(m, st, pts, closed);
     // Its centre marks: a cross 3 mm across on paper, solid.
     if l.centre_mark {

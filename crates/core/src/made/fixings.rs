@@ -573,7 +573,7 @@ pub fn support(m: &Model, id: Id, p: P3, way: P3) -> Option<Id> {
 /// What a cope takes out of beam `beam` where beam `by` goes through it, `gap` mm clear all round: a box round its section, or one
 /// round each flange and one round the web of an I or a channel. An error where they don't meet.
 pub fn cope(m: &Model, beam: crate::ids::Guid, by: crate::ids::Guid, gap: f64) -> Result<Vec<Vec<Tri>>, String> {
-    let geom = |id| m.elements.get(id).and_then(|e| m.run_geom(e).map(|g| (g, m.run_type(e))));
+    let geom = |id| m.elements.get(id).and_then(|e| m.run_geom(e).map(|g| (g.own(), m.run_type(e))));
     let ((a, _), (g, t)) = geom(beam).zip(geom(by)).ok_or("a beam of the cope is gone")?;
     let (x, y) = (unit(sub(g.b, g.a)).ok_or("the beam has no length")?, g.across());
     let up = cross(x, y);

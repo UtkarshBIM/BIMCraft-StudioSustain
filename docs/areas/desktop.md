@@ -1362,3 +1362,11 @@ A pipe, a duct, a tray, a beam or another run being drawn says its angle from th
 that one carried on past the joint, dashed, an arc and the degrees (0 straight on, 45 and 90 the elbow it gets), beside the length
 at the cursor. Off the middle of a run it is measured from that main, 90 at most. The core's `runs::before` finds the run and
 `Before::turn` the angle; `BimApp::run_turn` is the plan's.
+
+## Guides in the 3D view
+
+What is drawn, dragged or moved in the 3D view lines up with what is near it along x, y and z (`guides3d.rs`; the window's part is
+`orbit/lines.rs`). An element lends its box: two sides and a middle across x and y, its foot and top up z. A drawing tool's point, a
+handle dragged over its level or up, the gizmo of a selection, and Move and Copy take them where nothing else snapped; a point held to
+an angle keeps its direction. The guide is dashed back to the element it came from, each leg in its axis's colour, with the element's
+name. Manage > Snaps' alignment guides turn them off with the plan's, and its tolerance is theirs.

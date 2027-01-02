@@ -150,6 +150,9 @@ file means the same thing to every version (there is no FORMAT step for it).
 - Weights are the circle's area at 7850 kg/m³ (`rebar::weight_kg`). A list that must equal a supplier's invoice needs NBR 7480's
   nominal masses, which are not in the project.
 
+Mesh is listed beside the bars: a row for each wire and spacing, with the sheets, their area and their weight. It isn't in the cut
+plan, which cuts bars.
+
 ## On the desktop
 
 `ui-egui/src/steel.rs`. The Structure tab's Quantities panel has Materials (QT), Steel List (BL) and Cut Plan (CU), and all three open one

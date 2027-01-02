@@ -13,7 +13,8 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use bimcraft_core::graphics::{
-    ANNOTATION, Applied, Dash, Detail, Graphics, Group, IMPORTED, MODEL, Override, PatternFill, SCANS, Style, VisualStyle,
+    ANNOTATION, Applied, Dash, Detail, Graphics, Group, IMPORTED, LINK, LinkGraphics, MODEL, Override, PatternFill, SCANS, Style,
+    VisualStyle,
 };
 use bimcraft_core::model::{Element, Guid, Id, Model};
 use bimcraft_core::pen::{MAX_PEN, Pen};
@@ -32,13 +33,21 @@ use crate::style::pal;
 use crate::{BimApp, Sheet, Status};
 
 /// Visibility/Graphics' tabs.
-const TABS: [&str; 6] =
-    [msg!("Model Categories"), msg!("Annotation Categories"), msg!("Imported Categories"), "Filters", "Elements", "Design Options"];
+const TABS: [&str; 7] = [
+    msg!("Model Categories"),
+    msg!("Annotation Categories"),
+    msg!("Imported Categories"),
+    "Filters",
+    "Elements",
+    "Design Options",
+    msg!("category-plural", "Linked Models"),
+];
 
 /// The Elements tab's place in [`TABS`], the Filters' and the Design Options'.
 pub(crate) const ELEMENTS_TAB: usize = 4;
 pub(crate) const FILTERS_TAB: usize = 3;
 pub(crate) const OPTIONS_TAB: usize = 5;
+pub(crate) const LINKS_TAB: usize = 6;
 
 /// What a list of the dialog has picked, to edit its override.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,6 +55,9 @@ enum Pick {
     Category(String),
     Filter(usize),
     Element(Id),
+    /// A link's category, and one element of it, by its GUID in the linked file.
+    LinkCategory(Id, String),
+    LinkElement(Id, Guid),
 }
 
 /// The Visibility/Graphics dialog: the view (as commands take it) and its name, its graphics as the
@@ -298,6 +310,17 @@ impl BimApp {
     pub(crate) fn override_selection(&mut self) {
         let m = Arc::clone(&self.session.model);
         let picked: Vec<Id> = self.drawn_selection(&m);
+        // A link has a tab of its own, and its elements are under it.
+        let linked = self.linked_pick();
+        let link = picked.iter().copied().find(|id| m.elements.get(id).is_some_and(|e| e.category() == LINK));
+        if let Some(link) = linked.map(|(link, _)| link).or(link) {
+            self.open_graphics(LINKS_TAB);
+            if let Some(d) = &mut self.vg_dialog {
+                d.pick = Some(linked.map_or(Pick::Element(link), |(link, guid)| Pick::LinkElement(link, guid)));
+                d.unfolded.insert(link_fold(link));
+            }
+            return;
+        }
         self.open_graphics(ELEMENTS_TAB);
         if let Some(d) = &mut self.vg_dialog {
             d.pick = picked.first().map(|id| Pick::Element(*id));
@@ -316,6 +339,9 @@ impl BimApp {
 
     /// Hide in View: the selected elements, or with `category`, all the selected elements' categories.
     pub(crate) fn hide_selection(&mut self, category: bool) {
+        if self.show_linked(category, false) {
+            return;
+        }
         let m = Arc::clone(&self.session.model);
         let (Some(view), picked) = (self.graphic_view(), self.drawn_selection(&m)) else {
             self.status = Status { text: t("This view has no graphics to override.").to_string(), error: true };
@@ -335,6 +361,34 @@ impl BimApp {
         if self.run("graphics", p).is_some() {
             self.selection.clear();
         }
+    }
+
+    /// Hide or show in the active view the element of a link Tab picked, or with `category`, its category in that link alone.
+    /// Whether one is picked.
+    fn show_linked(&mut self, category: bool, show: bool) -> bool {
+        let (Some((link, guid)), Some(view)) = (self.linked_pick(), self.graphic_view()) else { return false };
+        let what = if category { self.linked_category().map(str::to_string) } else { Some(guid.to_string()) };
+        if let Some(what) = what {
+            let key = if show { "show" } else { "hide" };
+            self.run("graphics", json!({"view": view, "links": {link.to_string(): {key: [what]}}}));
+        }
+        true
+    }
+
+    /// The category of the link's element Tab picked.
+    fn linked_category(&self) -> Option<&'static str> {
+        let id = self.picked_linked()?;
+        let seen = self.session.seen();
+        seen.elements.get(id).map(|e| bimcraft_core::graphics::category_of(&seen, e))
+    }
+
+    /// Whether the view hides the link's element Tab picked by itself, and its category in that link.
+    pub(crate) fn linked_hidden(&self) -> (bool, bool) {
+        let Some((link, guid)) = self.linked_pick() else { return (false, false) };
+        let g = self.graphics_shown();
+        let Some(l) = g.links.get(&self.session.model.guid(link)) else { return (false, false) };
+        let hidden = |o: Option<&Override>| o.is_some_and(|o| o.hidden);
+        (hidden(l.elements.get(&guid)), self.linked_category().is_some_and(|c| hidden(l.categories.get(c))))
     }
 
     /// What of the selection the active view hides: the elements hidden one by one, and the categories hidden whole. Only
@@ -357,6 +411,11 @@ impl BimApp {
     /// Unhide Element (EU) and Unhide Category (VU): what the selection hides in the view comes back. It stays selected.
     pub(crate) fn unhide_selection(&mut self, category: bool) {
         let Some(view) = self.graphic_view() else { return };
+        let (one, whole) = self.linked_hidden();
+        if if category { whole } else { one } {
+            self.show_linked(category, true);
+            return;
+        }
         let (elements, categories) = self.hidden_selection();
         if if category { categories.is_empty() } else { elements.is_empty() } {
             let text = t("Nothing selected is hidden in this view. Reveal Hidden Elements (RH) draws what is, to select it.");
@@ -375,6 +434,7 @@ impl BimApp {
         }
         let Some(mut d) = self.vg_dialog.take() else { return };
         let model = Arc::clone(&self.session.model);
+        let seen = self.session.seen();
         let followed = controls(&model, d.draft.template.as_ref());
         let (mut ok, mut cancel, mut apply, mut styles) = (false, false, false, false);
         // A cell's dialog over it has its own OK and Cancel.
@@ -409,7 +469,8 @@ impl BimApp {
                         // A family's views: the categories' tabs alone.
                         let shows = |i: usize| match &d.family {
                             Some(_) => i < 2,
-                            None => d.template.is_none() || i != ELEMENTS_TAB,
+                            None if i == ELEMENTS_TAB => d.template.is_none(),
+                            None => true,
                         };
                         for (i, label) in TABS.iter().enumerate().filter(|(i, _)| shows(*i)) {
                             if ui.selectable_label(d.tab == i, t(label)).clicked() {
@@ -446,6 +507,7 @@ impl BimApp {
                         }
                         3 => filters(ui, &mut d, &model, &shown, !followed.contains(&Group::Filters)),
                         ELEMENTS_TAB => elements(ui, &mut d, &model, &self.selection),
+                        LINKS_TAB => links(ui, &mut d, &model, &seen, &shown, !followed.contains(&Group::Categories)),
                         _ => design_options(ui, &mut d, &model, &shown, !followed.contains(&Group::Options)),
                     }
                 });
@@ -837,6 +899,12 @@ fn patch(d: &VgDialog, followed: &BTreeSet<Group>) -> Option<Value> {
     put("elements", json!(d.own.elements), json!(d.draft.elements), false);
     put("options", json!(d.own.options), json!(d.draft.options), followed.contains(&Group::Options));
     put("layers", json!(d.own.layers), json!(d.draft.layers), false);
+    // Each link's as a whole, none as an empty one: null would take its own override back too.
+    let links = |g: &Graphics| -> serde_json::Map<String, Value> {
+        let keys = d.own.links.keys().chain(d.draft.links.keys()).collect::<BTreeSet<_>>();
+        keys.into_iter().map(|k| (k.to_string(), json!(g.links.get(k).cloned().unwrap_or_default()))).collect()
+    };
+    put("links", links(&d.own).into(), links(&d.draft).into(), false);
     if !followed.contains(&Group::Filters) && d.own.filters != d.draft.filters {
         p.insert("filters".into(), json!(d.draft.filters));
     }
@@ -870,8 +938,111 @@ fn put(d: &mut VgDialog, model: &Model, pick: &Pick, o: Override) {
                 x.over = o;
             }
         }
-        Pick::Element(id) => put_element(d, model.guid(*id), o),
+        Pick::Element(id) => {
+            let guid = model.guid(*id);
+            // A link's halftone is there unless it is taken off.
+            if model.elements.get(id).is_some_and(|e| e.category() == LINK) {
+                of_link(d, guid, |l| l.full = !o.halftone);
+                put_element(d, guid, Override { halftone: false, ..o });
+            } else {
+                put_element(d, guid, o);
+            }
+        }
+        Pick::LinkCategory(id, cat) => of_link(d, model.guid(*id), |l| {
+            l.categories.insert(cat.clone(), o);
+        }),
+        Pick::LinkElement(id, guid) => of_link(d, model.guid(*id), |l| {
+            l.elements.insert(*guid, o);
+        }),
     }
+}
+
+/// Change what the draft says of `link`'s parts: nothing kept that says nothing.
+fn of_link(d: &mut VgDialog, link: Guid, change: impl FnOnce(&mut LinkGraphics)) {
+    let l = d.draft.links.entry(link).or_default();
+    change(l);
+    l.tidy();
+    if l.is_empty() {
+        d.draft.links.remove(&link);
+    }
+}
+
+/// What a link's row is unfolded by.
+fn link_fold(link: Id) -> String {
+    format!("link {link}")
+}
+
+/// The Linked Models tab: a row for all of them, one for each link, and under it while unfolded, one for each category it builds
+/// and each of its elements the view hides or paints.
+fn links(ui: &mut Ui, d: &mut VgDialog, model: &Model, seen: &Model, shown: &Graphics, all: bool) {
+    let row = |pick: Pick, name: String, over: Override, cat: &str, sub: bool, fold: Option<bool>| Row {
+        pick,
+        name,
+        over,
+        start: model.object_style(cat),
+        sub,
+        fold,
+    };
+    let every = [row(Pick::Category(LINK.into()), t("All Linked Models").to_string(), category_override(shown, LINK), LINK, false, None)];
+    for (pick, o) in table_of(ui, d, model, &every, &Columns { cells: &Cell::ALL, detail: false }, all, "vg-links-all") {
+        put(d, model, &pick, o);
+    }
+    // A template's are of every link: one link is the view's own.
+    if d.template.is_some() {
+        return;
+    }
+    ui.add_space(6.0);
+    let mut rows: Vec<Row> = Vec::new();
+    for id in model.rare(LINK) {
+        let Some(Element::Link(l)) = model.elements.get(id) else { continue };
+        let guid = model.guid(id);
+        let parts = d.draft.links.get(&guid).cloned().unwrap_or_default();
+        let whole = d.draft.elements.get(&guid).cloned().unwrap_or_default();
+        let mut cats: BTreeSet<&str> = (seen.origins.iter().filter(|(_, (link, _))| *link == id))
+            .filter_map(|(i, _)| seen.elements.get(*i))
+            .map(|e| bimcraft_core::graphics::category_of(seen, e))
+            .filter(|c| bimcraft_core::graphics::drawn(c))
+            .collect();
+        cats.extend(parts.categories.keys().map(String::as_str));
+        let open = d.unfolded.contains(&link_fold(id));
+        rows.push(row(Pick::Element(id), l.name.clone(), Override { halftone: !parts.full, ..whole }, LINK, false, Some(open)));
+        if !open {
+            continue;
+        }
+        let mut cats: Vec<(&str, String)> = cats.into_iter().map(|c| (c, lang::category(c, true))).collect();
+        cats.sort_by_cached_key(|(_, name)| lang::sort_key(name));
+        for (cat, name) in cats {
+            let over = parts.categories.get(cat).cloned().unwrap_or_default();
+            rows.push(row(Pick::LinkCategory(id, cat.to_string()), format!("{}: {name}", l.name), over, cat, true, None));
+        }
+        // Those the view says something of, and the one Tab picked.
+        let mut each: BTreeSet<Guid> = parts.elements.keys().copied().collect();
+        if let Some(Pick::LinkElement(link, guid)) = &d.pick
+            && *link == id
+        {
+            each.insert(*guid);
+        }
+        let file = model.loaded.get(&l.path);
+        for guid in each {
+            let e = file.and_then(|f| f.elements.get(guid));
+            let cat = e.map_or("element", Element::category);
+            let n = file.and_then(|f| f.elements.id(guid)).map_or_else(|| guid.to_string(), |id| id.to_string());
+            let name = format!("{}: {} {n}", l.name, lang::category(cat, false));
+            rows.push(row(Pick::LinkElement(id, guid), name, parts.elements.get(&guid).cloned().unwrap_or_default(), cat, true, None));
+        }
+    }
+    for (pick, o) in table(ui, d, model, &rows, &Columns { cells: &Cell::ALL, detail: false }, true) {
+        put(d, model, &pick, o);
+    }
+    if rows.is_empty() {
+        ui.label(RichText::new(t("The project links no model: Insert > Link BIMCraft or Link IFC brings one in.")).color(pal().muted));
+    }
+    ui.add_space(6.0);
+    ui.horizontal(|ui| highlight_buttons(ui, d, &rows, true));
+    ui.label(
+        RichText::new(t("To add one element of a link, pick it in the view with Tab, then Hide in View or Override Graphics."))
+            .color(pal().muted),
+    );
 }
 
 impl VgDialog {
@@ -1026,6 +1197,19 @@ fn child(ui: &mut Ui, r: Rect, layout: Layout) -> Ui {
 /// columns that opens its editor and shows what it overrides, Halftone, and Detail Level. A click on a row picks it,
 /// and its cells read Override…. The rows whose visibility or halftone changed, with their override as it is now.
 fn table(ui: &mut Ui, d: &mut VgDialog, model: &Model, rows: &[Row], cols: &Columns, enabled: bool) -> Vec<(Pick, Override)> {
+    table_of(ui, d, model, rows, cols, enabled, "vg-table")
+}
+
+/// [`table`], scrolled under a name of its own (`salt`), for a tab with two.
+fn table_of(
+    ui: &mut Ui,
+    d: &mut VgDialog,
+    model: &Model,
+    rows: &[Row],
+    cols: &Columns,
+    enabled: bool,
+    salt: &str,
+) -> Vec<(Pick, Override)> {
     // A 3D view's (or a 3D template's): rooms are off there unless shown.
     let three_d = d.view == json!("{3D}")
         || d.template
@@ -1074,7 +1258,7 @@ fn table(ui: &mut Ui, d: &mut VgDialog, model: &Model, rows: &[Row], cols: &Colu
     }
     p.hline(head.x_range(), head.bottom(), line);
     let mut edits = Vec::new();
-    ScrollArea::vertical().max_height(300.0).auto_shrink([false, true]).id_salt(("vg-table", d.tab)).show(ui, |ui| {
+    ScrollArea::vertical().max_height(300.0).auto_shrink([false, true]).id_salt((salt, d.tab)).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         for (n, row) in rows.iter().enumerate() {
             let (r, clicked) = ui.allocate_exact_size(vec2(total, ROW_H), Sense::click());
@@ -1104,7 +1288,12 @@ fn table(ui: &mut Ui, d: &mut VgDialog, model: &Model, rows: &[Row], cols: &Colu
             let mut c = child(ui, Rect::from_min_max(pos2(at.left() + indent, at.top()), at.max), Layout::left_to_right(Align::Center));
             // A category with subcategories folds them away, as Revit's tree.
             // A small triangle, pointing right while folded, turning 90° down as it opens.
-            if let (Some(open), Pick::Category(cat)) = (row.fold, &row.pick) {
+            let folds = match &row.pick {
+                Pick::Category(cat) => Some(cat.clone()),
+                Pick::Element(id) => Some(link_fold(*id)),
+                _ => None,
+            };
+            if let (Some(open), Some(cat)) = (row.fold, &folds) {
                 let arrow = c.add(Button::new("").frame(false).min_size(vec2(14.0, 14.0)));
                 let openness = c.ctx().animate_bool(c.id().with(("folding", cat)), open);
                 fold_arrow(c.painter(), arrow.rect.center(), openness);
@@ -1455,6 +1644,7 @@ fn scan_colours(ui: &mut Ui, d: &mut VgDialog, model: &Model, shown: &Graphics, 
 fn elements(ui: &mut Ui, d: &mut VgDialog, model: &Model, selection: &[Id]) {
     let rows: Vec<Row> = (d.listed.iter())
         .filter_map(|id| model.elements.get(id).map(|e| (*id, e.category())))
+        .filter(|(_, cat)| *cat != LINK)
         .map(|(id, cat)| Row {
             pick: Pick::Element(id),
             name: element_name(model, id),
@@ -1494,7 +1684,7 @@ fn elements(ui: &mut Ui, d: &mut VgDialog, model: &Model, selection: &[Id]) {
         let drawn: Vec<Id> = selection
             .iter()
             .copied()
-            .filter(|id| model.elements.get(id).is_some_and(|e| bimcraft_core::graphics::drawn(e.category())))
+            .filter(|id| model.elements.get(id).is_some_and(|e| e.category() != LINK && bimcraft_core::graphics::drawn(e.category())))
             .collect();
         if ui.add_enabled(!drawn.is_empty(), Button::new(t("Add Selected"))).clicked() {
             d.listed.extend(drawn);

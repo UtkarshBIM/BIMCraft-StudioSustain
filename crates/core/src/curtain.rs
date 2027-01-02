@@ -17,6 +17,7 @@ use crate::walls::Axis;
 
 mod shaped;
 mod surface;
+mod sweep;
 pub use shaped::Region;
 pub use surface::Surface;
 
@@ -218,9 +219,10 @@ pub(crate) fn starter_types(m: &mut Model) {
         );
         let l = CurtainLayout { corner: m.default_type("cornermullion").map(String::from), ..l };
         let thickness = thickness(m, &l);
-        m.types
-            .wall
-            .insert(CURTAIN_WALL.into(), WallType { thickness, layers: Vec::new(), curtain: Some(l), framing: None, sweeps: Vec::new() });
+        m.types.wall.insert(
+            CURTAIN_WALL.into(),
+            WallType { thickness, layers: Vec::new(), curtain: Some(l), framing: None, sweeps: Vec::new(), stack: Vec::new() },
+        );
     }
 }
 
@@ -518,6 +520,23 @@ pub struct CurtainEdits {
     /// [`Address::Horizontal`]): the cells either side make one panel. See [`Merged`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed: Vec<Address>,
+    /// Where this wall's turned or staggered pattern is laid apart from its type's; of no use to any other pattern.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<PatternMove>,
+}
+
+/// A turned or staggered pattern moved and turned on one wall.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PatternMove {
+    /// How far on its columns and its rows start, mm, along its own two ways.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub columns: f64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rows: f64,
+    /// The angle it is at, degrees, in place of its type's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub angle: Option<f64>,
 }
 
 impl CurtainEdits {
@@ -530,6 +549,7 @@ impl CurtainEdits {
             && self.grids.is_empty()
             && self.levels.is_empty()
             && self.removed.is_empty()
+            && self.pattern.is_none()
     }
 
     /// What's on column or row `from` of grid way `way`, moved to `to`: its edited parts and the cells walls stand in.
@@ -707,6 +727,8 @@ pub struct Shape {
     pub section: Option<Vec<[f64; 2]>>,
     /// Whether that section runs up the face, not along it.
     pub upright: bool,
+    /// A cut mullion's line on the wall's face, from its centre: a point on it and which way it runs ([`sweep`]).
+    pub run: Option<[[f64; 2]; 2]>,
 }
 
 /// Four corners on a wall's face.
@@ -753,6 +775,13 @@ impl Shape {
 
     /// Its triangles from its centre, as (along, across, up), turned outward: for a shape with a [`Shape::face`] or a [`Shape::plan`].
     pub fn tris(&self) -> Vec<[[f64; 3]; 3]> {
+        // Cut and of a section: that section run between its cut ends, where they can be told.
+        if self.section.is_some() && (self.plan.is_some() || self.face.is_some()) {
+            let swept = sweep::cut(self);
+            if !swept.is_empty() {
+                return swept;
+            }
+        }
         if let Some(q) = self.plan {
             let half = self.size[1] / 2.0;
             let (low, high) = (q.map(|c| [c[0], c[1], -half]), q.map(|c| [c[0], c[1], half]));
@@ -882,6 +911,10 @@ pub struct Layout {
     pub region: Vec<Region>,
     /// Whether its pattern is turned or staggered: its parts are picked by their faces, not by its columns and rows.
     pub free: bool,
+    /// Of a turned or staggered pattern, its angle, radians, and where its first row's columns and its rows are measured from, in its own
+    /// frame: a line's place by hand ([`Grid::at`]) is from there.
+    pub turn: f64,
+    pub from: [f64; 2],
     /// The places of a shaped wall that aren't found by its columns and rows: its region's edges and a turned or staggered
     /// pattern's cells and segments, each with a part there or none.
     pub places: HashSet<Address>,
@@ -1525,12 +1558,13 @@ impl<'a> Edits<'a> {
 }
 
 /// A mullion cut to `ring`, its corners on the wall's face: centred on what bounds them.
-fn cut_part(out: &mut Shapes, b: &Bar, ring: Quad, address: Address) -> Part {
+fn cut_part(out: &mut Shapes, b: &Bar, ring: Quad, address: Address, upright: bool) -> Part {
     let bound = |axis: usize| ring.iter().fold((f64::MAX, f64::MIN), |(lo, hi), c| (lo.min(c[axis]), hi.max(c[axis])));
     let ((u0, u1), (v0, v1)) = (bound(0), bound(1));
     let centre = [(u0 + u1) / 2.0, (v0 + v1) / 2.0];
     let face = ring.map(|c| [c[0] - centre[0], c[1] - centre[1]]).to_vec();
-    let shape = out.of(PartKind::Mullion, b.pick, [u1 - u0, v1 - v0, b.depth], Some(face));
+    let run = if upright { [[b.middle() - centre[0], 0.0], [0.0, 1.0]] } else { [[0.0, b.middle() - centre[1]], [1.0, 0.0]] };
+    let shape = out.put(PartKind::Mullion, b.pick, [u1 - u0, v1 - v0, b.depth], Some(face), Vec::new(), (None, Some(run)));
     Part { shape, centre: [centre[0], centre[1], b.offset], address, turn: 0.0 }
 }
 
@@ -1653,7 +1687,7 @@ fn build<'a>(
             let address = Address::Vertical { column: index(&columns, i), row: rows[r].index };
             if mitred {
                 let ring = [[b.lo, left.0], [b.hi, right.0], [b.hi, right.1], [b.lo, left.1]];
-                parts.push(cut_part(&mut out, b, ring, address));
+                parts.push(cut_part(&mut out, b, ring, address, true));
             } else if v1 - v0 > SAME {
                 let shape = out.of(PartKind::Mullion, b.pick, [b.hi - b.lo, v1 - v0, b.depth], None);
                 parts.push(Part { shape, centre: [b.middle(), (v0 + v1) / 2.0, b.offset], address, turn: 0.0 });
@@ -1709,7 +1743,7 @@ fn build<'a>(
                 parts.push(Part { shape, centre: [middle, b.middle(), b.offset], address, turn: 0.0 });
             } else if mitred {
                 let ring = [[under.0, b.lo], [under.1, b.lo], [over.1, b.hi], [over.0, b.hi]];
-                parts.push(cut_part(&mut out, b, ring, address));
+                parts.push(cut_part(&mut out, b, ring, address, false));
             } else if u1 - u0 > SAME {
                 let shape = out.of(PartKind::Mullion, b.pick, [u1 - u0, b.hi - b.lo, b.depth], None);
                 parts.push(Part { shape, centre: [(u0 + u1) / 2.0, b.middle(), b.offset], address, turn: 0.0 });
@@ -1805,7 +1839,7 @@ struct Built {
 }
 
 /// What makes two shapes one: kind, type, and size, face, its holes and outline to within [`SAME`].
-type ShapeKey = (PartKind, String, [i64; 3], Option<Vec<CutKey>>, Vec<Vec<CutKey>>, Option<[CutKey; 4]>);
+type ShapeKey = (PartKind, String, [i64; 3], Option<Vec<CutKey>>, Vec<Vec<CutKey>>, Option<[CutKey; 4]>, Option<[CutKey; 2]>);
 
 /// A cut shape's corner, to within [`SAME`].
 type CutKey = [i64; 2];
@@ -1819,11 +1853,11 @@ struct Shapes {
 
 impl Shapes {
     fn of(&mut self, kind: PartKind, name: &str, size: [f64; 3], face: Option<Vec<[f64; 2]>>) -> u32 {
-        self.put(kind, name, size, face, Vec::new(), None)
+        self.put(kind, name, size, face, Vec::new(), (None, None))
     }
 
     fn of_plan(&mut self, kind: PartKind, name: &str, size: [f64; 3], plan: Quad) -> u32 {
-        self.put(kind, name, size, None, Vec::new(), Some(plan))
+        self.put(kind, name, size, None, Vec::new(), (Some(plan), None))
     }
 
     fn put(
@@ -1833,7 +1867,8 @@ impl Shapes {
         size: [f64; 3],
         face: Option<Vec<[f64; 2]>>,
         holes: Vec<Vec<[f64; 2]>>,
-        plan: Option<Quad>,
+        // In plan where it is mitred, and the line it runs along where its face is a piece's.
+        (plan, run): (Option<Quad>, Option<[[f64; 2]; 2]>),
     ) -> u32 {
         let rounded = |x: f64| (x / SAME).round() as i64;
         let ring = |r: &[[f64; 2]]| r.iter().map(|c| c.map(rounded)).collect::<Vec<CutKey>>();
@@ -1844,6 +1879,7 @@ impl Shapes {
             face.as_deref().map(ring),
             holes.iter().map(|h| ring(h)).collect(),
             plan.map(|q| q.map(|c| c.map(rounded))),
+            run.map(|[p, d]| [p.map(rounded), d.map(|x| rounded(x * 1000.0))]),
         );
         if let Some(&s) = self.known.get(&key) {
             return s;
@@ -1859,6 +1895,7 @@ impl Shapes {
             corner: false,
             section: None,
             upright: false,
+            run,
         });
         self.known.insert(key, s);
         s
@@ -1899,11 +1936,19 @@ fn absorbed(spans: &mut Vec<Span>, short: &[usize]) -> bool {
 pub fn layout(m: &Model, w: &Wall) -> Layout {
     let (walled, doorways) = w.curtain.as_ref().map_or((&[][..], &[][..]), |e| (&e.walled[..], &e.doorways[..]));
     let mut l = layout_with(m, w, walled, doorways);
-    // The bars whose type isn't a rectangle take its section: those cut round a corner or by a wall's shape stay square.
-    for s in l.shapes.iter_mut().filter(|s| s.kind == PartKind::Mullion && s.face.is_none() && s.plan.is_none()) {
+    // The bars whose type isn't a rectangle take its section, those cut round a corner or by a wall's shape with their ends cut.
+    for s in l.shapes.iter_mut().filter(|s| s.kind == PartKind::Mullion) {
         let types = if s.corner { &m.types.corner_mullion } else { &m.types.mullion };
         let Some(t) = types.get(&s.type_name) else { continue };
         let Some(section) = t.section() else { continue };
+        if s.face.is_some() {
+            s.section = Some(section.ring(t.width(), s.size[2]));
+            continue;
+        }
+        if s.plan.is_some() {
+            s.section = Some(section.ring(s.size[1], s.size[2]));
+            continue;
+        }
         s.upright = s.corner || ((s.size[0] - t.width()).abs() < SAME && s.size[1] > s.size[0] - SAME);
         s.section = Some(section.ring(if s.upright { s.size[0] } else { s.size[1] }, s.size[2]));
     }
@@ -1924,7 +1969,7 @@ fn layout_with(m: &Model, w: &Wall, walled: &[(i64, i64)], doorways: &[(i64, i64
     let region = region_of(m, w, length, height);
     let mut edits = Edits::of(w.curtain.as_ref(), walled, doorways);
     if l.is_free() {
-        return free_layout(m, l, &edits, region, straight, length, height);
+        return free_layout(m, l, &edits, region, straight, length, height, w.curtain.as_ref());
     }
     edits.shaped = !region.is_empty();
     // A shaped wall's grid reaches as high as its region does, and from as low where that's under its base.
@@ -1991,6 +2036,7 @@ fn layout_with(m: &Model, w: &Wall, walled: &[(i64, i64)], doorways: &[(i64, i64
                 corner: true,
                 section: None,
                 upright: true,
+                run: None,
             });
             let (centre, turn) = (post.centre, post.turn);
             let address = Address::Corner { column: end as i64, row: 0 };
@@ -2012,6 +2058,8 @@ fn layout_with(m: &Model, w: &Wall, walled: &[(i64, i64)], doorways: &[(i64, i64
         merged: built.merged,
         region,
         free: false,
+        turn: 0.0,
+        from: [0.0; 2],
         places,
     }
 }
@@ -2072,6 +2120,8 @@ struct Raw {
     offset: f64,
     /// Whether it's a box, square to the wall, which stays one where the region leaves it whole.
     boxed: bool,
+    /// A mullion's line: a point on it and which way it runs.
+    run: Option<[P2; 2]>,
 }
 
 impl Raw {
@@ -2089,17 +2139,32 @@ impl Raw {
             }
         };
         let (kind, name, depth) = (s.kind, s.type_name.clone(), s.size[2]);
-        Some(Raw { address: p.address, kind, name, ring, depth, offset, boxed: s.face.is_none() })
+        // A bar laid square: up the face or along it.
+        let run = (kind == PartKind::Mullion).then(|| match (s.run, p.address) {
+            (Some([at, way]), _) => [P2(cu + at[0], cv + at[1]), P2(way[0], way[1])],
+            (None, Address::Vertical { .. }) => [P2(cu, cv), P2(0.0, 1.0)],
+            (None, _) => [P2(cu, cv), P2(1.0, 0.0)],
+        });
+        Some(Raw { address: p.address, kind, name, ring, depth, offset, boxed: s.face.is_none(), run })
     }
 }
 
 /// A part whose face is `piece`, round the middle of the box round it.
-fn placed(out: &mut Shapes, kind: PartKind, name: &str, piece: &Region, depth: f64, offset: f64, address: Address) -> Part {
+fn placed(
+    out: &mut Shapes,
+    kind: PartKind,
+    name: &str,
+    piece: &Region,
+    depth: f64,
+    offset: f64,
+    (address, run): (Address, Option<[P2; 2]>),
+) -> Part {
     let (lo, hi) = piece.bounds();
     let c = P2((lo.0 + hi.0) / 2.0, (lo.1 + hi.1) / 2.0);
     let rel = |r: &Vec<P2>| r.iter().map(|q| [q.0 - c.0, q.1 - c.1]).collect::<Vec<[f64; 2]>>();
     let holes = piece.holes.iter().map(rel).collect();
-    let shape = out.put(kind, name, [hi.0 - lo.0, hi.1 - lo.1, depth], Some(rel(&piece.outline)), holes, None);
+    let run = run.map(|[at, way]| [[at.0 - c.0, at.1 - c.1], [way.0, way.1]]);
+    let shape = out.put(kind, name, [hi.0 - lo.0, hi.1 - lo.1, depth], Some(rel(&piece.outline)), holes, (None, run));
     Part { shape, centre: [c.0, c.1, offset], address, turn: 0.0 }
 }
 
@@ -2138,8 +2203,20 @@ fn cut_to(
             let Some(name) = names.get(k).and_then(|x| x.get(i)).copied().flatten() else { continue };
             let Some(t) = m.types.mullion.get(name) else { continue };
             let at = Address::Edge { column: ring_no + k as i64, row: i as i64 };
+            // Its line: along its edge, half its width in.
+            let run = piece.rings().nth(k).and_then(|ring| {
+                let (a, b) = (*ring.get(i)?, *ring.get((i + 1) % ring.len())?);
+                let way = (b - a).unit();
+                let side = way.perp();
+                let mid = geom::centroid(&strip);
+                let inward = if (mid - a).dot(side) < 0.0 { side * -1.0 } else { side };
+                Some([
+                    (a + b) * 0.5 + inward * (t.width() / 2.0),
+                    if way.0 < -1e-9 || (way.0.abs() <= 1e-9 && way.1 < 0.0) { way * -1.0 } else { way },
+                ])
+            });
             let r = Region { outline: strip, holes: Vec::new() };
-            parts.push(placed(out, PartKind::Mullion, name, &r, t.depth(), t.offset_y, at));
+            parts.push(placed(out, PartKind::Mullion, name, &r, t.depth(), t.offset_y, (at, run)));
         }
         ring_no += piece.rings().count() as i64;
         if !inner.is_empty() {
@@ -2159,7 +2236,7 @@ fn cut_to(
                     let shape = out.of(x.kind, &x.name, [hi.0 - lo.0, hi.1 - lo.1, x.depth], None);
                     parts.push(Part { shape, centre: [(lo.0 + hi.0) / 2.0, (lo.1 + hi.1) / 2.0, x.offset], address: x.address, turn: 0.0 });
                 } else {
-                    parts.push(placed(out, x.kind, &x.name, &piece, x.depth, x.offset, x.address));
+                    parts.push(placed(out, x.kind, &x.name, &piece, x.depth, x.offset, (x.address, x.run)));
                 }
             }
         }
@@ -2169,9 +2246,21 @@ fn cut_to(
 
 /// A turned or staggered pattern's layout ([`shaped::free`]): laid in the pattern's own frame over the box round the region (the
 /// wall's whole face where it has none), turned onto the face and cut to the region.
-fn free_layout(m: &Model, l: &CurtainLayout, edits: &Edits, region: Vec<Region>, surface: Surface, length: f64, height: f64) -> Layout {
+#[allow(clippy::too_many_arguments)]
+fn free_layout(
+    m: &Model,
+    l: &CurtainLayout,
+    edits: &Edits,
+    region: Vec<Region>,
+    surface: Surface,
+    length: f64,
+    height: f64,
+    own: Option<&CurtainEdits>,
+) -> Layout {
     let region = if region.is_empty() { vec![Region::rect(0.0, length, 0.0, height)] } else { region };
-    let angle = l.angle.to_radians();
+    let moved = own.and_then(|e| e.pattern).unwrap_or_default();
+    let hand = shaped::Hand { shift: [moved.columns, moved.rows], edits: own, flipped: false };
+    let angle = moved.angle.unwrap_or(l.angle).to_radians();
     let (sin, cos) = (-angle).sin_cos();
     let back = |p: &P2| P2(p.0 * cos - p.1 * sin, p.0 * sin + p.1 * cos);
     let (lo, hi) = region
@@ -2184,7 +2273,7 @@ fn free_layout(m: &Model, l: &CurtainLayout, edits: &Edits, region: Vec<Region>,
         return Layout::default();
     }
     let width_of = |n: &str| m.types.mullion.get(n).map_or(0.0, MullionType::width);
-    let (rows, columns, laid, laid_at) = shaped::free(l, lo, hi, &width_of, &edits.parts);
+    let shaped::Laid { rows, columns, parts: laid, places: laid_at, from } = shaped::free(l, lo, hi, &width_of, &edits.parts, &hand);
     let raw = laid
         .into_iter()
         .filter_map(|x| {
@@ -2196,7 +2285,15 @@ fn free_layout(m: &Model, l: &CurtainLayout, edits: &Edits, region: Vec<Region>,
                 (PartKind::Panel, t.thickness, t.offset)
             };
             let ring = shaped::turned(x.rect, angle);
-            Some(Raw { address: x.address, kind, name: x.type_name, ring, depth, offset, boxed: angle == 0.0 })
+            let run = x.mullion.then(|| {
+                let way = if matches!(x.address, Address::Vertical { .. }) {
+                    P2(-angle.sin(), angle.cos())
+                } else {
+                    P2(angle.cos(), angle.sin())
+                };
+                [geom::centroid(&ring), way]
+            });
+            Some(Raw { address: x.address, kind, name: x.type_name, ring, depth, offset, boxed: angle == 0.0, run })
         })
         .collect();
     let mut out = Shapes::default();
@@ -2210,6 +2307,8 @@ fn free_layout(m: &Model, l: &CurtainLayout, edits: &Edits, region: Vec<Region>,
         parts,
         region,
         free: true,
+        turn: angle,
+        from,
         places,
         ..Layout::default()
     }
@@ -3533,6 +3632,12 @@ fn check_wall(m: &Model, id: u64, w: &Wall, l: &CurtainLayout) -> Result<(), Str
     if grids.len() > MAX_GRIDS {
         return Err(format!("curtain wall {id}: it has {} grids by hand; a wall has at most {MAX_GRIDS}", grids.len()));
     }
+    if let Some(p) = w.curtain.as_ref().and_then(|e| e.pattern)
+        && !([p.columns, p.rows].iter().all(|x| x.is_finite() && x.abs() <= MAX_COORD)
+            && p.angle.is_none_or(|a| a.is_finite() && a.abs() <= 180.0))
+    {
+        return Err(format!("curtain wall {id}: its pattern is moved within {MAX_COORD} mm and turned within 180 degrees"));
+    }
     let mut numbers = BTreeSet::new();
     for g in grids {
         if !(g.at.is_finite() && g.at.abs() <= MAX_COORD) {
@@ -3568,9 +3673,7 @@ fn check_wall(m: &Model, id: u64, w: &Wall, l: &CurtainLayout) -> Result<(), Str
                 "curtain wall {id}: a curved wall's pattern can't be turned or staggered (its type's angle, or its rows' or columns' offsets); give it another type"
             ));
         }
-        let what = if e.is_some_and(|e| !e.grids.is_empty()) {
-            Some("grids added by hand")
-        } else if e.is_some_and(|e| !e.removed.is_empty()) {
+        let what = if e.is_some_and(|e| !e.removed.is_empty()) {
             Some("merged panels")
         } else if e.is_some_and(|e| !e.walled.is_empty()) {
             Some("walls or doors in its cells")

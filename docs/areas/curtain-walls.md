@@ -275,6 +275,10 @@ A slanted curtain wall (`slant`) leans its grid with the wall: its rows measure 
 the face (`Surface::height`), a level it restarts at is as far up the face, and every part tilts with it: a mesh in the processor's
 scene, a tilted copy on the graphics card, a tilted placement in IFC, and in a plan what the cut plane slices of it.
 
+A free-pattern curtain wall, turned or staggered, has points to drag in 3D as a plain one has: its columns moved along, its rows moved up, the whole
+turned, and each line by itself (`handles.rs`; `curtain_pattern {wall, columns?, rows?, angle?, reset?}`), kept as the wall's own over its type's
+(`CurtainEdits::pattern`).
+
 Neither has corner mullions or mitred horizontals with its neighbour yet, nor walls in its cells (`check` refuses those).
 
 ## Shaped: profile, and attached top and base

@@ -797,11 +797,12 @@ pub(crate) fn wall_lines(m: &Model, id: Id, exterior: bool, z: f64, reach: (f64,
     // Along the face from its own start, which a mitre moves.
     let scale = axis.radius().map_or(1.0, |_| total / length.max(1.0));
     let shift = if scale == 1.0 { (first - start).dot(axis.tangent(0.0)) } else { 0.0 };
+    let host = walls::host_of(m, id);
     let gaps: Vec<(f64, f64)> = m
         .elements
         .values()
         .filter_map(|e| match e {
-            Element::Door(o) | Element::Window(o) if m.same(o.host, id) => walls::hole(m, w, e, o),
+            Element::Door(o) | Element::Window(o) if o.host == host => walls::hole(m, w, e, o),
             _ => None,
         })
         .filter(|h| h.bottom < z + reach.1 - 0.1 && h.top > z + reach.0 + 0.1)
@@ -1210,7 +1211,7 @@ impl Made {
             return Some(out);
         }
         let Made::Hanger { run, at, .. } = &mut out else { return None };
-        let g = m.elements.get(*run).and_then(|e| m.run_geom(e))?;
+        let g = m.elements.get(*run).and_then(|e| m.run_geom(e).map(|g| g.own()))?;
         let d = unit(sub(g.b, g.a))?;
         let level = m.elevation(c.level) + c.offset;
         *at = hundredth(dot(sub([c.at.0, c.at.1, level], g.a), d).clamp(0.0, g.length()));
@@ -1486,7 +1487,7 @@ impl Made {
                 Ok(Built { name: None, family, at: o, angle: 0.0, tilt: None })
             }
             Made::Hanger { run, at, shape, rod, top, material } => {
-                let g = m.elements.get(*run).and_then(|e| m.run_geom(e)).ok_or("the run it hangs is gone")?;
+                let g = m.elements.get(*run).and_then(|e| m.run_geom(e).map(|g| g.own())).ok_or("the run it hangs is gone")?;
                 let (l, d) = (g.length(), unit(sub(g.b, g.a)).ok_or("the run it hangs has no length")?);
                 if *at > l + NEAR {
                     return Err("the run it hangs no longer reaches it".into());
@@ -1785,7 +1786,7 @@ impl Made {
                 Ok(Built { name: None, family, at: add(p, mul(x, by)), angle, tilt })
             }
             Made::Plates { beam, ends, spacing, thickness, past, material } => {
-                let g = m.elements.get(*beam).and_then(|e| m.run_geom(e)).ok_or("the beam it is on is gone")?;
+                let g = m.elements.get(*beam).and_then(|e| m.run_geom(e).map(|g| g.own())).ok_or("the beam it is on is gone")?;
                 let (l, x) = (g.length(), unit(sub(g.b, g.a)).ok_or("the beam it is on has no length")?);
                 if l < thickness * 2.0 + 10.0 {
                     return Err("the beam is too short for plates".into());
@@ -2020,7 +2021,7 @@ fn moved(m: &Model, old: &Component, c: &mut Component) {
     match made {
         Made::Sweep { height, .. } => *height = hundredth(*height + dz),
         Made::Hanger { run, at, .. } => {
-            if let Some(g) = m.elements.get(*run).and_then(|e| m.run_geom(e))
+            if let Some(g) = m.elements.get(*run).and_then(|e| m.run_geom(e).map(|g| g.own()))
                 && let Some(d) = unit(sub(g.b, g.a))
             {
                 *at = hundredth((*at + by.0 * d[0] + by.1 * d[1]).clamp(0.0, g.length()));

@@ -108,6 +108,34 @@ pub(super) fn steel_list(s: &mut Session, p: &Value) -> R {
         summary.push(line);
     }
     notes.truncate(rebar::MAX_NOTES);
+    // The meshes: a row for each host and make, and each diameter of wire in all.
+    let meshes = steel::meshes(m, &of);
+    let mut made: BTreeMap<(Id, String), Vec<&steel::Mesh>> = BTreeMap::new();
+    let mut wire: BTreeMap<i64, (f64, f64)> = BTreeMap::new();
+    for x in &meshes {
+        made.entry((m.elements.id(x.host).unwrap_or(0), x.label())).or_default().push(x);
+        for (d, length) in x.by_diameter() {
+            let sum = wire.entry((d * 100.0).round() as i64).or_insert((d, 0.0));
+            sum.1 += length;
+        }
+    }
+    let mesh_rows: Vec<Value> = made
+        .iter()
+        .filter_map(|((host, label), list)| {
+            let first = list.first()?;
+            let level = m.elements.get(*host).and_then(|e| m.level_of(e)).map(|l| steel::level_name(m, l)).unwrap_or_default();
+            Some(json!({
+                "host": host, "host_mark": steel::mark_of(m, Some(first.host)), "level": level, "mesh": label, "wires": first.wires,
+                "spacing": first.spacing, "count": list.len(), "total_length": r2(list.iter().map(|x| x.total_length).sum()),
+                "weight_kg": r3(list.iter().map(|x| x.weight_kg).sum()), "ids": list.iter().map(|x| x.id).collect::<Vec<_>>(),
+            }))
+        })
+        .collect();
+    let mesh_weight: f64 = meshes.iter().map(|x| x.weight_kg).sum();
+    let mesh_length: f64 = meshes.iter().map(|x| x.total_length).sum();
+    let mesh_summary: Vec<Value> = (wire.values())
+        .map(|(d, length)| json!({"diameter": d, "total_length": r2(*length), "weight_kg": r3(rebar::weight_kg(*d, *length))}))
+        .collect();
     let weight: f64 = rows.iter().map(|r| r.weight_kg).sum();
     let total_length: f64 = rows.iter().map(|r| r.total_length).sum();
     let mut reply = json!({
@@ -115,6 +143,17 @@ pub(super) fn steel_list(s: &mut Session, p: &Value) -> R {
         "totals": {"bars": items.len(), "rows": rows.len(), "total_length": r2(total_length), "weight_kg": r3(weight)},
         "notes": notes,
     });
+    if !meshes.is_empty()
+        && let Some(reply) = reply.as_object_mut()
+    {
+        reply.insert("meshes".into(), json!(mesh_rows));
+        reply.insert("mesh_summary".into(), json!(mesh_summary));
+        if let Some(totals) = reply.get_mut("totals").and_then(Value::as_object_mut) {
+            totals.insert("meshes".into(), json!(meshes.len()));
+            totals.insert("mesh_kg".into(), json!(r3(mesh_weight)));
+            totals.insert("all_kg".into(), json!(r3(weight + mesh_weight)));
+        }
+    }
     if let Some(path) = string(c, p, "path")? {
         use schedule::Kind as K;
         let columns = [
@@ -128,12 +167,26 @@ pub(super) fn steel_list(s: &mut Session, p: &Value) -> R {
             ("Total Length", K::Length),
             ("Weight", K::Number),
         ];
+        let text = |t: &str| if t.is_empty() { Value::Null } else { json!(t) };
+        // A mesh's row: its make under Shape, and no length of one bar.
+        let of_mesh = |r: &Value| {
+            vec![
+                text(r["host_mark"].as_str().unwrap_or_default()),
+                json!("Mesh"),
+                Value::Null,
+                Value::Null,
+                r["mesh"].clone(),
+                r["count"].clone(),
+                Value::Null,
+                r["total_length"].clone(),
+                r["weight_kg"].clone(),
+            ]
+        };
         let table = schedule::Table {
             columns: columns.iter().map(|(h, k)| column(h, *k)).collect(),
             rows: rows
                 .iter()
                 .map(|r| {
-                    let text = |t: &str| if t.is_empty() { Value::Null } else { json!(t) };
                     vec![
                         text(&r.host_mark),
                         json!(r.mark),
@@ -146,18 +199,19 @@ pub(super) fn steel_list(s: &mut Session, p: &Value) -> R {
                         json!(r3(r.weight_kg)),
                     ]
                 })
+                .chain(mesh_rows.iter().map(of_mesh))
                 .collect(),
-            ids: rows.iter().map(|r| r.bars.clone()).collect(),
+            ids: rows.iter().map(|r| r.bars.clone()).chain(made.values().map(|l| l.iter().map(|x| x.id).collect())).collect(),
             totals: Some(vec![
                 Value::Null,
                 Value::Null,
                 Value::Null,
                 Value::Null,
                 Value::Null,
-                json!(items.len()),
+                json!(items.len() + meshes.len()),
                 Value::Null,
-                json!(r2(total_length)),
-                json!(r3(weight)),
+                json!(r2(total_length + mesh_length)),
+                json!(r3(weight + mesh_weight)),
             ]),
         };
         write_table(c, &path, &table, "Steel List")?;

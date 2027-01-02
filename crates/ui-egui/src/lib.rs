@@ -37,6 +37,7 @@ mod dimtypes;
 mod display;
 mod dock;
 mod draw;
+mod drawings;
 mod editor;
 mod electrical;
 mod export;
@@ -1548,6 +1549,8 @@ pub struct BimApp {
     export_dialog: Option<export::Dialog>,
     /// Print Sets, while it is open.
     print_sets: Option<printsets::Dialog>,
+    /// Area plans, colour plans and revisions.
+    pub(crate) drawings: drawings::Drawings,
     /// The Publisher, while it is open.
     publisher: Option<publisher::Dialog>,
     /// The name asked for a print set of the views picked in the Project Browser.
@@ -2101,7 +2104,7 @@ const TABS: [(Tab, &str, Icon); 17] = [
 /// keeps what it draws, and these make the list complete before a tab is opened. A panel a tool, a script or a plugin adds still
 /// comes from the drawing; `Tab::Modify` lists the panels it always draws, the tool in hand adding the rest.
 const PANELS: [(Tab, &[&str]); 17] = [
-    (Tab::Architecture, &["Select", "Build", "Circulation", "Room & Area", "Opening", "Datum"]),
+    (Tab::Architecture, &["Select", "Build", "Circulation", "Room & Area", "Areas & Colours", "Opening", "Datum"]),
     (Tab::Structure, &["Select", "Structure", "Reinforcement", "Quantities", "Framing", "Foundation"]),
     (Tab::Plumbing, &["Select", "Plumbing & Piping"]),
     (Tab::Hvac, &["Select", "HVAC", "Mechanical"]),
@@ -2586,6 +2589,7 @@ impl BimApp {
             swapping: swap::Swapping::default(),
             export_dialog: None,
             print_sets: None,
+            drawings: drawings::Drawings::default(),
             publisher: None,
             name_set: None,
             browser_picked: Vec::new(),
@@ -6301,6 +6305,10 @@ impl BimApp {
                 ),
             ],
         );
+        panel(ui, msg!("Areas & Colours"), |ui| {
+            self.modelling_buttons(ui, &["area"]);
+            self.area_buttons(ui);
+        });
         panel(ui, msg!("Opening"), |ui| {
             let shaft = Tool::Shaft(None);
             let tip = msg!("Shaft Opening: click two opposite corners; it cuts the floors, ceilings and roofs it passes through");
@@ -6705,6 +6713,8 @@ impl BimApp {
                     }
                 });
             }
+            // Last, so a narrow window hands it to the panel's list before Place View.
+            self.revisions_button(ui);
         });
         panel(ui, "Windows", |ui| {
             if big_button(ui, Icon::CloseInactive, "Close Inactive", false, "Close every view but this one").clicked() {
@@ -7117,7 +7127,8 @@ impl BimApp {
         }
         // Hide in View, and Override Graphics: what the selection does in the view on screen.
         // Kept whole while the ribbon makes room: what it offers depends on the selection (Unhide only for what's hidden).
-        if !self.selection.is_empty() && self.graphic_view().is_some() {
+        // So does the one element of a link Tab picked.
+        if (!self.selection.is_empty() || self.linked_pick().is_some()) && self.graphic_view().is_some() {
             ribbon::kept(ui, "View", |ui| {
                 let tip = msg!("Hide Element (EH): leave the selected elements out of this view");
                 if big_button(ui, Icon::Visibility, "Hide Element", false, tip).clicked() {
@@ -7133,13 +7144,14 @@ impl BimApp {
                 }
                 // What can be picked while hidden is what Reveal Hidden Elements draws: its selection can be brought back.
                 let (elements, categories) = self.hidden_selection();
-                if !elements.is_empty() {
+                let (one, whole) = self.linked_hidden();
+                if one || !elements.is_empty() {
                     let tip = msg!("Unhide Element (EU): bring back the selected elements this view hides");
                     if big_button(ui, Icon::Visibility, "Unhide Element", false, tip).clicked() {
                         self.unhide_selection(false);
                     }
                 }
-                if !categories.is_empty() {
+                if whole || !categories.is_empty() {
                     let tip = msg!("Unhide Category (VU): bring back every category the selection is of that this view hides");
                     if big_button(ui, Icon::Visibility, "Unhide Category", false, tip).clicked() {
                         self.unhide_selection(true);
@@ -9175,6 +9187,7 @@ impl BimApp {
         self.export_window(ctx);
         self.publisher_window(ctx);
         self.print_sets_window(ctx);
+        self.drawings_windows(ctx);
         self.name_set_window(ctx);
         if self.pending.is_none() {
             self.recovery_window(ctx);

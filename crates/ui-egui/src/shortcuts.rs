@@ -483,6 +483,10 @@ const TOOL_COMMANDS: &[&str] = &[
 ];
 
 const DIALOG_COMMANDS: &[&str] = &[
+    "area",
+    "area_plan",
+    "colour_plan",
+    "revision",
     "parallel_runs",
     "hanger",
     "run_openings",
@@ -503,6 +507,8 @@ const DIALOG_COMMANDS: &[&str] = &[
     "beams_on_grids",
     "soffit",
     "insulation",
+    "air_flow",
+    "duct_size",
     "wall_sweep",
     "slab_edge",
     "fascia",
@@ -890,7 +896,14 @@ fn command_category(id: &str, menu: Option<&str>) -> Category {
         | "phase"
         | "phase_filter"
         | "option"
-        | "title_block" => Category::View,
+        | "title_block"
+        | "area"
+        | "area_plan"
+        | "area_scheme"
+        | "colour_plan"
+        | "colour_legend"
+        | "revision"
+        | "revision_table" => Category::View,
         "material"
         | "favorite"
         | "parameter"
@@ -955,6 +968,8 @@ fn command_category(id: &str, menu: Option<&str>) -> Category {
         | "route_around"
         | "lay_out"
         | "insulation"
+        | "air_flow"
+        | "duct_size"
         | "flex_duct"
         | "flex_pipe" => Category::Mep,
         "dimension"
@@ -2919,6 +2934,18 @@ impl BimApp {
                 self.open_rebar_detail();
                 true
             }
+            "area_plan" => {
+                self.open_area_plan();
+                true
+            }
+            "colour_plan" => {
+                self.open_colour_plan();
+                true
+            }
+            "revision" => {
+                self.open_revisions();
+                true
+            }
             "title_block" => {
                 self.open_title_blocks(None);
                 true
@@ -3031,7 +3058,7 @@ impl BimApp {
             "Reset Temporary Hide/Isolate" => self.temp_reset(),
             "Reveal Hidden Elements" => self.temp_reveal(),
             "Unhide Elements" => {
-                if self.hidden_selection().0.is_empty() {
+                if self.hidden_selection().0.is_empty() && !self.linked_hidden().0 {
                     self.open_graphics(graphics::ELEMENTS_TAB);
                 } else {
                     self.unhide_selection(false);

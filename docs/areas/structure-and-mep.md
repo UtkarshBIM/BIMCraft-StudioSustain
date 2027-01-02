@@ -814,6 +814,20 @@ section; the CLI/MCP `type` command is the entry point for profile authoring. IF
 parameterized extruded Body representations; mapped or otherwise unsupported representations retain the existing import
 fallback. Columns retain steel metadata when IFC marks them load-bearing.
 
+## A member's roll
+
+`modify {id, roll}` turns a beam's or a brace's section about its own length, in degrees (`Run::roll`, Cross-Section Rotation in
+Properties; an upright column turns by its `angle`); in 3D the section
+turns with it, and plans, sections, IFC and the handles follow. Its weight and length don't change.
+
+## Duct sizing
+
+`air_flow {ids, flow | total}` gives air terminals their air, l/s. `duct_size` adds it up through the connected ducts from the terminals
+to the source (the mechanical equipment, or the element given), and sizes each by the friction and the speeds of the mechanical code's
+duct practice (`data/codes/mechanical/duct-practice.json`), rectangular or round, no deeper than `max_depth`; without `apply` it
+only says what each should be. `ducts.rs` has the physics (Darcy, Colebrook, the equivalent diameter). It sizes by friction: fittings' losses, noise and
+balancing aren't worked out, so an engineer checks the result.
+
 ## Check measured cable carrier fill
 
 Use `carrier_fill` with a conduit or cable tray element ID or GUID and the measured

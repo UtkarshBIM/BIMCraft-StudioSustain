@@ -300,6 +300,13 @@ fn rows(category: &str) -> &'static [Row] {
             ("Extents", "start_offset", "Start Offset", Length),
             ("Extents", "end_offset", "End Offset", Length),
         ],
+        "area" => &[
+            ("Constraints", "level", "Level", Level),
+            ("Identity Data", "number", "Number", Text),
+            ("Identity Data", "name", "Name", Text),
+            ("Identity Data", "scheme", msg!("Area Scheme"), Text),
+            ("Dimensions", "area_m2", "Area", AreaShown),
+        ],
         "propertyline" => &[
             ("Constraints", "level", "Level", Level),
             ("Identity Data", "name", "Name", Text),
@@ -465,7 +472,22 @@ fn rows(category: &str) -> &'static [Row] {
             ("Quantities", "rebar_ratio", msg!("Rebar Ratio"), Ratio),
         ],
         // A beam and a strip footing are runs with their quantities too, which a pipe has none of.
-        "beam" | "stripfooting" => &[
+        "beam" => &[
+            ("Constraints", "level", msg!("Reference Level"), Level),
+            ("Constraints", "offset", msg!("Start Level Offset"), Length),
+            ("Constraints", "end_offset", msg!("End Level Offset"), Limit(msg!("Same as start"))),
+            ("Constraints", "justify", msg!("Z Justification"), Justification),
+            ("Constraints", "roll", msg!("Cross-Section Rotation"), Angle),
+            ("Dimensions", "length", "Length", LengthShown),
+            ("Identity Data", "system", "System", Text),
+            ("Other", "start", "Start", Point),
+            ("Other", "end", "End", Point),
+            ("Dimensions", "volume_m3", "Volume", VolumeShown),
+            ("Dimensions", "formwork_m2", msg!("Formwork Area"), AreaShown),
+            ("Quantities", "rebar_kg", msg!("Rebar Weight"), Weight),
+            ("Quantities", "rebar_ratio", msg!("Rebar Ratio"), Ratio),
+        ],
+        "stripfooting" => &[
             ("Constraints", "level", msg!("Reference Level"), Level),
             ("Constraints", "offset", msg!("Start Level Offset"), Length),
             ("Constraints", "end_offset", msg!("End Level Offset"), Limit(msg!("Same as start"))),
@@ -818,6 +840,7 @@ fn icon(category: &str) -> Icon {
         "door" => Icon::Door,
         "window" => Icon::Window,
         "room" => Icon::Room,
+        "area" => Icon::Area,
         "level" => Icon::Level,
         "grid" => Icon::Grid,
         "dimension" => Icon::Dimension,
@@ -1579,6 +1602,8 @@ pub(crate) struct TypeDialog {
     naming: Naming,
     /// What stopped OK, Apply, Duplicate or Rename.
     pub(crate) error: Option<String>,
+    /// A stacked wall type's parts, from the top down: each one's type and its height as typed, empty where it takes what is left.
+    pub(crate) stack: Option<Vec<(String, String)>>,
     /// A layered type's layers, exterior or top first, as typed, and as they were: changed, they
     /// make it.
     layers: Vec<LayerRow>,
@@ -2195,6 +2220,48 @@ fn section_place(s: Option<&bimcraft_core::curtain::Section>) -> usize {
     }
 }
 
+/// A stacked wall type's parts, the top one first as the wall stands: each one's type and height.
+fn stack_editor(ui: &mut Ui, stack: &mut Vec<(String, String)>, m: &Model) {
+    let types: Vec<String> =
+        m.types.wall.iter().filter(|(_, t)| t.curtain.is_none() && t.stack.is_empty()).map(|(n, _)| n.clone()).collect();
+    let many = stack.len();
+    let (mut gone, mut up) = (None, None);
+    ui.label(RichText::new(t(msg!("Its parts from the top down. The one without a height takes what the wall's height leaves."))).weak());
+    Grid::new("stack-parts").num_columns(4).spacing(vec2(6.0, 4.0)).show(ui, |ui| {
+        for (i, (of, height)) in stack.iter_mut().enumerate() {
+            let n = (many - i).to_string();
+            let l = ui.label(&n).id;
+            ui.allocate_ui(vec2(220.0, ui.spacing().interact_size.y), |ui| {
+                if let Some(x) = combo(ui, (i as Id, "stack-part"), l, of, &types) {
+                    *of = x;
+                }
+            });
+            let field = TextEdit::singleline(height).desired_width(80.0).hint_text(t(msg!("Variable")));
+            let r = ui.add(field);
+            r.widget_info(|| WidgetInfo::labeled(WidgetType::TextEdit, true, tf(msg!("Height of Part {}"), &[&n])));
+            ui.horizontal(|ui| {
+                if ui.add_enabled(i > 0, Button::new("↑")).on_hover_text(t(msg!("Move Up"))).clicked() {
+                    up = Some(i);
+                }
+                if ui.add_enabled(many > 2, Button::new("×")).on_hover_text(t(msg!("Remove"))).clicked() {
+                    gone = Some(i);
+                }
+            });
+            ui.end_row();
+        }
+    });
+    if let Some(i) = up {
+        stack.swap(i, i - 1);
+    }
+    if let Some(i) = gone {
+        stack.remove(i);
+    }
+    if stack.len() < bimcraft_core::stacks::MOST && ui.button(t(msg!("Add Part"))).clicked() {
+        let of = stack.first().map(|x| x.0.clone()).unwrap_or_default();
+        stack.insert(0, (of, m.field(600.0)));
+    }
+}
+
 fn t_solid() -> String {
     t(msg!("Solid Box")).to_string()
 }
@@ -2231,7 +2298,12 @@ impl TypeDialog {
         let curtain =
             (category == "wall").then(|| m.types.wall.get(&name)).flatten().and_then(|t| t.curtain.clone().map(|l| (l, t.thickness)));
         let railing = (category == "railing").then(|| m.types.railing.get(&name).cloned()).flatten();
-        let fields = if curtain.is_some() || railing.is_some() { Vec::new() } else { fields };
+        let stack = (category == "wall").then(|| m.types.wall.get(&name)).flatten().filter(|t| !t.stack.is_empty()).map(|t| {
+            let typed = |p: &bimcraft_core::stacks::StackPart| (p.type_name.clone(), p.height.map(|h| m.field(h)).unwrap_or_default());
+            t.stack.iter().rev().map(typed).collect::<Vec<_>>()
+        });
+        let layers = if stack.is_some() { Vec::new() } else { layers };
+        let fields = if curtain.is_some() || railing.is_some() || stack.is_some() { Vec::new() } else { fields };
         let name_of = name.clone();
         let project = type_values(m, category, m.library.guid(&LibKind::Type(category.to_string()), &name), show_units);
         let stair = (category == "stair").then(|| crate::stairtype::StairDraft::new(m, &name_of));
@@ -2255,7 +2327,7 @@ impl TypeDialog {
             framing_for: None,
             system: (category == "framingsystem").then(|| SystemRows::new(m, &name_of)),
             back: None,
-            wall_framing: (matches!(category, "wall" | "floor" | "roof") && curtain.is_none()).then(|| {
+            wall_framing: (matches!(category, "wall" | "floor" | "roof") && curtain.is_none() && stack.is_none()).then(|| {
                 let now = match category {
                     "wall" => m.types.wall.get(&name_of).and_then(|t| t.framing.clone()),
                     "floor" => m.types.floor.get(&name_of).and_then(|t| t.framing.clone()),
@@ -2268,6 +2340,7 @@ impl TypeDialog {
             stair,
             ramp,
             curtain,
+            stack,
             railing_rows: railing.as_ref().map(|t| crate::railingtype::RailingRows::new(m, t)),
             railing,
         }
@@ -2351,6 +2424,18 @@ impl TypeDialog {
     /// layers make the type, and how thick it is; `copy` sends them anyway, as a duplicate has them.
     fn params(&self, name: &str, units: Units, copy: bool) -> Result<Value, String> {
         let mut p = json!({"category": self.category, "name": name});
+        // A stacked wall type is its parts.
+        if let Some(stack) = &self.stack {
+            let part = |(of, typed): &(String, String)| match typed.trim() {
+                "" => Ok(json!({"type": of})),
+                typed => match units.parse(typed) {
+                    Some(h) => Ok(json!({"type": of, "height": h})),
+                    None => Err(tf("{}: `{}` is not a length", &[t("Height"), typed])),
+                },
+            };
+            p["stack"] = Value::Array(stack.iter().rev().map(part).collect::<Result<_, String>>()?);
+            return Ok(p);
+        }
         if let Some(on) = self.auto_rotation {
             p["auto_rotation"] = json!(on);
         }
@@ -5120,12 +5205,12 @@ impl BimApp {
                 asked = typeprops::head(ui, "type", &family, &names, &d.name, &mut d.naming, true, true);
                 let below = typeprops::foot_height(ui, d.error.is_some());
                 let materials: Vec<String> = model.materials.keys().cloned().collect();
-                let layered = LAYERED.contains(&d.category) && d.curtain.is_none();
+                let layered = LAYERED.contains(&d.category) && d.curtain.is_none() && d.stack.is_none();
                 let round = d.shape.as_ref().is_some_and(|(round, _)| *round);
                 // The groups in the order their first row comes; a run's roundness is a dimension, its material its own group.
                 let mut groups: Vec<&str> = Vec::new();
                 let extra = [
-                    (layered || d.curtain.is_some() || d.system.is_some() || d.railing.is_some(), "Construction"),
+                    (layered || d.stack.is_some() || d.curtain.is_some() || d.system.is_some() || d.railing.is_some(), "Construction"),
                     (d.shape.is_some(), "Dimensions"),
                     (d.shape.is_some(), msg!("Materials and Finishes")),
                     (d.room.is_some(), ROOM_FINISHES),
@@ -5306,6 +5391,11 @@ impl BimApp {
                         }
                         if let Some(rows) = &mut d.railing_rows {
                             rows.rows(tb, g, &model);
+                        }
+                        if g == "Construction"
+                            && let Some(stack) = &mut d.stack
+                        {
+                            tb.full(|ui| stack_editor(ui, stack, &model));
                         }
                         if g == "Construction" && layered {
                             let (out, inward) = if d.category == "wall" { (msg!("Out"), msg!("In")) } else { ("Up", "Down") };

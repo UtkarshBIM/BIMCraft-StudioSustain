@@ -119,7 +119,7 @@ pub(super) fn through(s: &mut Session, category: Category, a: (Id, f64), b: (Id,
 }
 
 /// Whether family `name` is a tap.
-pub(super) fn is_tap(name: &str) -> bool {
+pub(crate) fn is_tap(name: &str) -> bool {
     made_here(name) && name.contains(" Tap ")
 }
 

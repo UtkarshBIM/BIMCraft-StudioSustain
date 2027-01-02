@@ -433,6 +433,8 @@ impl BimApp {
                 "connect_into",
                 "cap_open_ends",
                 "cut_to_lengths",
+                "air_flow",
+                "duct_size",
                 "insulation",
                 "hanger",
                 "run_openings",

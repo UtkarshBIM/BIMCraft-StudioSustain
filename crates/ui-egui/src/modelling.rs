@@ -189,6 +189,45 @@ pub(crate) const ITEMS: &[Item] = &[
         ],
     },
     Item {
+        command: "area",
+        label: "Area",
+        tip: msg!("Area: click inside walls to measure that space, as the area plan's scheme says; two clicks in two rooms make two areas"),
+        icon: Icon::Area,
+        takes: Takes::Clicks(1),
+        fields: &[
+            Field { key: "name", label: msg!("Name"), kind: Kind::Text("Area") },
+            Field { key: "scheme", label: msg!("Area Scheme"), kind: Kind::Text("") },
+        ],
+    },
+    Item {
+        command: "air_flow",
+        label: "Air Flow",
+        tip: msg!("Air Flow: the air each of the selected air terminals takes or gives; Duct Sizing sizes the ducts by it"),
+        icon: Icon::Diffuser,
+        takes: Takes::Selection(&["component"], 1),
+        fields: &[number("flow", msg!("Air Flow Each (l/s)"), ""), number("total", msg!("Or in All (l/s)"), "")],
+    },
+    Item {
+        command: "duct_size",
+        label: "Duct Sizing",
+        tip: msg!(
+            "Duct Sizing: the ducts of the project, or the selected ones, sized by the air of the terminals they serve, with their fittings made again"
+        ),
+        icon: Icon::Duct,
+        takes: Takes::Selection(&[], 0),
+        fields: &[
+            choice(
+                "shape",
+                msg!("Shape"),
+                &[("as_drawn", msg!("As Drawn")), ("rectangular", msg!("Rectangular")), ("round", msg!("Round"))],
+            ),
+            open("max_depth", msg!("Deepest")),
+            number("friction", msg!("Friction (Pa/m)"), ""),
+            number("speed", msg!("Fastest Air (m/s)"), ""),
+            choice("apply", msg!("Do"), &[("true", msg!("Size the Ducts")), ("false", msg!("Only Check"))]),
+        ],
+    },
+    Item {
         command: "insulation",
         label: "Insulation",
         tip: msg!(
@@ -593,6 +632,7 @@ pub(crate) const ITEMS: &[Item] = &[
             length("lower_height", msg!("Lower Height"), 900.0),
             Field { key: "upper", label: msg!("Upper Type"), kind: Kind::Type("wall") },
             open("upper_height", msg!("Upper Height")),
+            Field { key: "one", label: msg!("One Wall Type"), kind: Kind::Flag },
             GROUP,
         ],
     },
@@ -1528,6 +1568,19 @@ impl BimApp {
                     p["heights"] = json!("3*3000");
                 }
             }
+            "duct_size" => {
+                p["apply"] = json!(p["apply"].as_str() != Some("false"));
+                let m = &self.session.model;
+                let (ducts, others): (Vec<Id>, Vec<Id>) =
+                    ids.iter().partition(|id| m.elements.get(**id).is_some_and(|e| e.category() == "duct"));
+                if !ducts.is_empty() {
+                    p["ids"] = json!(ducts);
+                }
+                // One thing selected besides is where the air comes from.
+                if let [source] = others.as_slice() {
+                    p["source"] = json!(source);
+                }
+            }
             "run_openings" if ids.is_empty() => {}
             "beam_system" => p["floor"] = json!(ids.first()),
             _ => p["ids"] = json!(ids),
@@ -1560,11 +1613,23 @@ impl BimApp {
             self.status = Status { text, error: false };
             return;
         }
+        if item.command == "duct_size" {
+            let (all, changed) = (made["ducts"].as_array().map_or(0, Vec::len), made["changed"].as_array().map_or(0, Vec::len));
+            let words = if made["applied"] == json!(true) {
+                msg!("{} ducts carry air; {} resized. {}")
+            } else {
+                msg!("{} ducts carry air; {} are not the size they need. {}")
+            };
+            let notes: Vec<&str> = made["notes"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+            self.selection = made["changed"].as_array().into_iter().flatten().filter_map(Value::as_u64).collect();
+            self.status = Status { text: tf(words, &[&all.to_string(), &changed.to_string(), &notes.join(" ")]), error: false };
+            return;
+        }
         if item.command == "voids_in" && made["ids"].as_array().is_none_or(Vec::is_empty) {
             self.status = Status { text: t(msg!("Nothing cuts the selection.")).into(), error: false };
             return;
         }
-        if !matches!(item.command, "insulation" | "join_geometry" | "edit_array" | "selection_set") {
+        if !matches!(item.command, "insulation" | "join_geometry" | "edit_array" | "selection_set" | "air_flow") {
             let ids: Vec<Id> = made["ids"].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
             let group = made["group"].as_u64();
             if item.command != "array" && (group.is_some() || !ids.is_empty()) {
@@ -1740,6 +1805,15 @@ impl BimApp {
                         p["ids"] = json!(self.modelling.on);
                     }
                 }
+                "area" => {
+                    p["at"] = at(first);
+                    // On an area plan, of the scheme it shows unless another is typed.
+                    let view = self.plan_key().and_then(|v| self.session.model.plan_level(v).map(|_| v));
+                    if let (Some(view), Some(o)) = (view, p.as_object_mut()) {
+                        o.remove("level");
+                        o.insert("view".into(), json!(view));
+                    }
+                }
                 "cut_openings" => {
                     p["ids"] = json!(self.modelling.on);
                     p["boundary"] = json!(all);
@@ -1869,6 +1943,7 @@ impl BimApp {
             (_, "wall_niche", _) => msg!("Click a wall where the niche goes, on the side it opens to."),
             (_, "slanted_column", 0) => msg!("Click the column's foot."),
             (_, "slanted_column", _) => msg!("Click where its head stands. Esc cancels."),
+            (Some(Takes::Clicks(1)), "area", _) => msg!("Click inside walls: the area they enclose is measured."),
             (Some(Takes::Clicks(1)), "downpipe", _) => msg!("Click where the pipe comes down."),
             (_, "downpipe", 0) => msg!("Click the gutter's outlet."),
             (_, "downpipe", _) => msg!("Click where the pipe comes down. Esc cancels."),

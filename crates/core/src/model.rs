@@ -278,7 +278,10 @@ pub const MAX_SLOPE: f64 = 75.0;
 /// 23: a component may be made of a form drawn in the project, a wall embedded in another, a curtain system, a region of a face, a
 /// column's capital or a beam's plates (`Made`); a build that reads up to 22 would leave it out as a field it doesn't know, and with
 /// it what follows its host and what a void cuts. A file of 22 needs no step: it holds none of them.
-pub const FORMAT: u32 = 23;
+/// 24: areas and their schemes, a plan's colours and the area scheme it shows, revisions and the tables of them, colour legends, a
+/// title block's revision table, a wall type stacked of others, a run's roll, what a view hides or redraws of a link, and a curtain
+/// wall's free pattern; a build that reads up to 23 would leave them out. A file of 23 needs no step: it holds none of them.
+pub const FORMAT: u32 = 24;
 /// How far past the model a level reaches without an extent of its own, mm.
 pub const LEVEL_PAST: f64 = 1000.0;
 
@@ -534,6 +537,9 @@ pub struct Wall {
     /// Its framing members edited by hand ([`crate::framing::edit`]): each by its key, given another size or left out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub framing_edits: Vec<crate::framing::edit::MemberEdit>,
+    /// What it is of a stacked wall ([`crate::stacks`]); its `type` is then that part's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stack: Option<crate::stacks::StackOf>,
     /// Its values of the project's parameters, by name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub params: BTreeMap<String, serde_json::Value>,
@@ -2440,6 +2446,10 @@ pub struct Run {
     /// reads it of one that runs along, whose width is level, square to its line.
     #[serde(default, skip_serializing_if = "crate::scope_box::is_zero")]
     pub angle: f64,
+    /// A beam's or a brace's Cross-Section Rotation: its section's turn about its line, degrees, clockwise as seen looking from
+    /// its start to its end. Its top, middle or bottom, as `justify` says, stays at its heights.
+    #[serde(default, skip_serializing_if = "crate::scope_box::is_zero")]
+    pub roll: f64,
     /// What a pipe or a duct is insulated and lined with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub insulation: Option<Insulation>,
@@ -3191,6 +3201,9 @@ pub struct Sheet {
     /// Its values of its title block's sheet fields (and of an automatic field it gives one to), by uppercase key.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub fields: BTreeMap<String, String>,
+    /// The revisions it lists whatever clouds it has, by number ([`crate::revisions`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub revisions: Vec<String>,
 }
 
 impl Sheet {
@@ -3388,6 +3401,7 @@ macro_rules! visit_refs {
                 if let Some(g) = & $($m)? w.attach_top { f(g) }
                 if let Some(g) = & $($m)? w.attach_base { f(g) }
                 if let Some(p) = & $($m)? w.panel_of { f(& $($m)? p.host) }
+                if let Some(crate::stacks::StackOf { of: Some(g), .. }) = & $($m)? w.stack { f(g) }
             }
             Element::Floor(Floor { level, .. }) | Element::Ceiling(Ceiling { level, .. }) => f(level),
             Element::Room(Room { level, top_level, floor, ceiling, .. }) => {
@@ -3471,7 +3485,10 @@ macro_rules! visit_refs {
             }
             Element::Text(n) => f(& $($m)? n.view),
             Element::Annotation(a) => f(& $($m)? a.view),
-            Element::Table(t) => f(& $($m)? t.view),
+            Element::Table(t) => {
+                f(& $($m)? t.view);
+                if let Some(g) = & $($m)? t.source { f(g) }
+            }
             Element::NorthArrow(n) => f(& $($m)? n.view),
             Element::DetailLine(l) => f(& $($m)? l.view),
             Element::FilledRegion(r) => f(& $($m)? r.view),
@@ -3506,6 +3523,7 @@ macro_rules! visit_refs {
             }
             Element::RoomSeparator(rs) => f(& $($m)? rs.level),
             Element::PropertyLine(pl) => f(& $($m)? pl.level),
+            Element::Area(a) => f(& $($m)? a.level),
             Element::Toposolid(t) => f(& $($m)? t.level),
             Element::Circuit(c) => {
                 f(& $($m)? c.panel);
@@ -3869,6 +3887,7 @@ pub enum Element {
     #[serde(rename = "roomseparator")]
     RoomSeparator(RoomSeparator),
     PropertyLine(PropertyLine),
+    Area(crate::areas::Area),
     Dimension(Dimension),
     /// A dimension in a 3D view, between points or edges of the model.
     Dimension3D(Dimension3D),
@@ -3968,6 +3987,7 @@ impl Element {
             | Element::Door(Opening { params, .. })
             | Element::Window(Opening { params, .. })
             | Element::Room(Room { params, .. })
+            | Element::Area(crate::areas::Area { params, .. })
             | Element::Column(Column { params, .. })
             | Element::StructuralColumn(Column { params, .. })
             | Element::Footing(Column { params, .. })
@@ -3995,6 +4015,7 @@ impl Element {
             | Element::Door(Opening { params, .. })
             | Element::Window(Opening { params, .. })
             | Element::Room(Room { params, .. })
+            | Element::Area(crate::areas::Area { params, .. })
             | Element::Column(Column { params, .. })
             | Element::StructuralColumn(Column { params, .. })
             | Element::Footing(Column { params, .. })
@@ -4021,6 +4042,13 @@ impl Element {
         if let Some(g) = graphics::graphics_mut(self) {
             // Its keys: taken out, each given to `f`, and put back.
             g.elements = std::mem::take(&mut g.elements)
+                .into_iter()
+                .map(|(mut k, v)| {
+                    f(&mut k);
+                    (k, v)
+                })
+                .collect();
+            g.links = std::mem::take(&mut g.links)
                 .into_iter()
                 .map(|(mut k, v)| {
                     f(&mut k);
@@ -4066,7 +4094,7 @@ impl Element {
             out.extend(crate::massing::refs(params));
         }
         if let Some(g) = graphics::graphics_of_element(self) {
-            out.extend(g.elements.keys());
+            out.extend(g.elements.keys().chain(g.links.keys().filter(|k| !g.elements.contains_key(k))));
         }
         out
     }
@@ -4077,7 +4105,7 @@ impl Element {
         let mut f = |g: &Guid| hit = hit || set.contains(g);
         visit_refs!(self, &mut f,);
         hit || self.params().is_some_and(|p| crate::massing::refs(p).iter().any(|g| set.contains(g)))
-            || graphics::graphics_of_element(self).is_some_and(|g| g.elements.keys().any(|k| set.contains(k)))
+            || graphics::graphics_of_element(self).is_some_and(|g| g.elements.keys().chain(g.links.keys()).any(|k| set.contains(k)))
     }
 
     /// The family a component or a family's door or window is of, and its type.
@@ -4195,6 +4223,7 @@ impl Element {
             Element::Room(_) => "room",
             Element::RoomSeparator(_) => "roomseparator",
             Element::PropertyLine(_) => "propertyline",
+            Element::Area(_) => crate::areas::CATEGORY,
             Element::Rebar(_) => "rebar",
             Element::Dimension(_) => "dimension",
             Element::Dimension3D(_) => "dimension3d",
@@ -4249,6 +4278,9 @@ pub struct WallType {
     /// The sweeps and reveals every wall of it has: [`crate::made`] runs one along the walls of it on each level.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sweeps: Vec<crate::made::TypeSweep>,
+    /// A stacked wall's parts, from the bottom up, each of another wall type ([`crate::stacks`]); its `thickness` is the thickest's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stack: Vec<crate::stacks::StackPart>,
 }
 
 /// A floor type: how thick its floors are and, a compound one, its layers from the top down.
@@ -5928,6 +5960,12 @@ pub struct Model {
     /// Its print sets, by name: the views and sheets printed or exported together.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub print_sets: BTreeMap<String, crate::printset::PrintSet>,
+    /// Its revisions, by number ([`crate::revisions`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub revisions: BTreeMap<String, crate::revisions::Revision>,
+    /// Its area schemes, by name ([`crate::areas`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub area_schemes: BTreeMap<String, crate::areas::AreaScheme>,
     /// Its publishing sets, by name: print sets in folders, each written as a format, published together.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub publish_sets: BTreeMap<String, crate::publish::PublishSet>,
@@ -5981,6 +6019,9 @@ pub struct Model {
     /// not loaded, and draws nothing.
     #[serde(skip)]
     pub loaded: BTreeMap<String, Arc<Model>>,
+    /// Where each element a link builds comes from, in the model the views draw ([`crate::link::seen`]): empty in a project.
+    #[serde(skip)]
+    pub origins: Arc<crate::link::Origins>,
     /// What its elements point at, looked up the other way (`Model::lookup`): no part of the model, never in a file.
     #[serde(skip)]
     pub derived: crate::derived::Derived,
@@ -6577,6 +6618,8 @@ impl Model {
             run_openings: BTreeSet::new(),
             reinforcement: BTreeMap::new(),
             print_sets: BTreeMap::new(),
+            revisions: BTreeMap::new(),
+            area_schemes: BTreeMap::new(),
             publish_sets: BTreeMap::new(),
             voltages: crate::electrical::voltages(),
             distribution_systems: crate::electrical::distribution_systems(),
@@ -6588,6 +6631,7 @@ impl Model {
             elements: Elements::new(),
             library: crate::library::Library::default(),
             loaded: BTreeMap::new(),
+            origins: Default::default(),
             derived: Default::default(),
             code_cache: Default::default(),
         };
@@ -6695,7 +6739,10 @@ impl Model {
         }
         m.families = crate::family::library(language).into();
         for (n, t) in [("Generic - 200mm", 200.0), ("Interior - 100mm", 100.0)] {
-            m.types.wall.insert(n.into(), WallType { thickness: t, layers: Vec::new(), curtain: None, framing: None, sweeps: Vec::new() });
+            m.types.wall.insert(
+                n.into(),
+                WallType { thickness: t, layers: Vec::new(), curtain: None, framing: None, sweeps: Vec::new(), stack: Vec::new() },
+            );
         }
         // An exterior wall's layers, outside in: brick, insulation, a block core, plaster.
         let layer = |function, material: &str, thickness| Layer {
@@ -6710,9 +6757,10 @@ impl Model {
             layer(Function::Structure, "Concrete block", 140.0),
             layer(Function::Finish, "Plaster", 10.0),
         ];
-        m.types
-            .wall
-            .insert("Exterior - 300mm".into(), WallType { thickness: 300.0, layers, curtain: None, framing: None, sweeps: Vec::new() });
+        m.types.wall.insert(
+            "Exterior - 300mm".into(),
+            WallType { thickness: 300.0, layers, curtain: None, framing: None, sweeps: Vec::new(), stack: Vec::new() },
+        );
         // Timber frame walls, siding outside, gypsum board each side of a stud layer of pine, framed: 89 mm of 2x4s, 160 of
         // KVH 60x160.
         let pine = language.word(msg!("Pine")).to_string();
@@ -6726,9 +6774,10 @@ impl Model {
                 layer(Function::Finish, msg!("Gypsum board"), 12.5),
             ];
             let thickness = SIDING + studs + 25.0;
-            m.types
-                .wall
-                .insert(name.into(), WallType { thickness, layers, curtain: None, framing: Some(framing.into()), sweeps: Vec::new() });
+            m.types.wall.insert(
+                name.into(),
+                WallType { thickness, layers, curtain: None, framing: Some(framing.into()), sweeps: Vec::new(), stack: Vec::new() },
+            );
         }
         // A framed exterior wall, outside in: siding on rigid insulation over OSB sheathing on 2x6 studs, gypsum board inside.
         let exterior = vec![
@@ -6741,7 +6790,7 @@ impl Model {
         let framing = Some(crate::framing::EXTERIOR_TYPE.into());
         m.types.wall.insert(
             "Timber Frame Exterior - 235mm".into(),
-            WallType { thickness: 235.0, layers: exterior, curtain: None, framing, sweeps: Vec::new() },
+            WallType { thickness: 235.0, layers: exterior, curtain: None, framing, sweeps: Vec::new(), stack: Vec::new() },
         );
         // The framing types a new project starts with: North American 2x4s and 2x6s 16" on centre, and German KVH 60x160 at 625.
         m.types.framing.insert(crate::framing::DEFAULT_TYPE.into(), crate::framing::FramingType::american(Some(pine.clone())));
@@ -8290,6 +8339,15 @@ impl Model {
     /// Its top by its top constraint, whatever it's attached to: its top level and its top offset above that, or its base and its
     /// height. Everything that reads a wall's top, its 3D solid, sections, IFC and what is attached to it, comes here.
     pub fn own_top(&self, w: &Wall) -> f64 {
+        // A stacked wall's lowest part has the whole's top, and stops where the next begins.
+        match w.stack.as_ref().and_then(|s| s.height) {
+            Some(h) => self.own_base(w) + h,
+            None => self.whole_top(w),
+        }
+    }
+
+    /// [`Model::own_top`], of a stacked wall's lowest part the whole's.
+    pub fn whole_top(&self, w: &Wall) -> f64 {
         match w.top_level {
             Some(t) => self.elevation(t) + w.top_offset,
             None => self.own_base(w) + w.height,
@@ -8646,7 +8704,7 @@ impl Model {
         };
         let names = self.type_names(category);
         // A wall that names no type is a plain one, whatever curtain wall sorts first.
-        let plain = |n: &&&str| !self.types.wall.get(**n).is_some_and(|t| t.curtain.is_some());
+        let plain = |n: &&&str| !self.types.wall.get(**n).is_some_and(|t| t.curtain.is_some() || !t.stack.is_empty());
         names.iter().find(|n| **n == preferred).or(names.iter().find(plain)).or(names.first()).copied()
     }
 
@@ -9083,6 +9141,7 @@ impl Model {
             Element::Room(r) => Some(r.level),
             Element::RoomSeparator(rs) => Some(rs.level),
             Element::PropertyLine(pl) => Some(pl.level),
+            Element::Area(a) => Some(a.level),
             Element::Rebar(rb) => Some(rb.level),
             Element::Dimension(d) => Some(d.level),
             Element::Column(c) | Element::StructuralColumn(c) | Element::Footing(c) => Some(c.level),
@@ -10453,6 +10512,7 @@ impl Model {
             Element::Room(r) => Some(r.point),
             Element::NorthArrow(n) => Some(n.at),
             Element::PropertyLine(pl) => Some(geom::centroid(&pl.points)),
+            Element::Area(a) => a.points.first().copied(),
             run_arm!(r) => middle(r.start, r.end),
             Element::Stair(s) => Some(s.start),
             Element::Ramp(r) => Some(r.start),
@@ -12094,6 +12154,19 @@ impl Model {
         for (n, p) in &self.print_sets {
             p.check(n)?;
         }
+        if self.revisions.len() > crate::revisions::MAX_REVISIONS || self.area_schemes.len() > crate::areas::MAX_SCHEMES {
+            return Err(format!(
+                "a project holds up to {} revisions and {} area schemes",
+                crate::revisions::MAX_REVISIONS,
+                crate::areas::MAX_SCHEMES
+            ));
+        }
+        for (n, r) in &self.revisions {
+            r.check(n)?;
+        }
+        for (n, a) in &self.area_schemes {
+            a.check(n)?;
+        }
         if self.publish_sets.len() > crate::publish::MAX_SETS {
             return Err(format!(
                 "the project has {} publishing sets; it holds up to {}",
@@ -12530,6 +12603,7 @@ impl Model {
         }
         for (n, t) in self.types.wall.iter() {
             crate::framing::check_wall_type(self, n, t)?;
+            crate::stacks::check_type(self, n, t)?;
             if t.sweeps.len() > crate::made::MOST_TYPE_SWEEPS || (t.curtain.is_some() && !t.sweeps.is_empty()) {
                 return Err(format!("wall type `{n}` has at most {} sweeps, a curtain wall's none", crate::made::MOST_TYPE_SWEEPS));
             }
@@ -13018,6 +13092,24 @@ impl Model {
                 }
                 crate::site::check(&who, &pl.points)?;
             }
+            Element::Area(a) => {
+                level_ok(a.level)?;
+                if !self.area_schemes.contains_key(&a.scheme) {
+                    return Err(format!("{who}: there's no area scheme `{}`; `area_scheme` makes one", a.scheme));
+                }
+                text(&who, "name", &a.name)?;
+                text(&who, "number", &a.number)?;
+                if a.points.is_empty() || a.points.len() > crate::areas::MAX_SPACES {
+                    return Err(format!("{who}: an area covers 1 to {} spaces, not {}", crate::areas::MAX_SPACES, a.points.len()));
+                }
+                for q in &a.points {
+                    point(&who, *q)?;
+                }
+                if !a.boundary.is_empty() {
+                    boundary(&who, &a.boundary)?;
+                    crate::site::check(&who, &a.boundary)?;
+                }
+            }
             Element::Toposolid(t) => {
                 point(&format!("{who} pattern origin"), t.pattern_origin)?;
                 coord(&format!("{who} pattern angle"), t.pattern_angle)?;
@@ -13084,6 +13176,7 @@ impl Model {
             }
             Element::Wall(w) => {
                 known(&who, &w.type_name, &self.types.wall)?;
+                crate::stacks::check_wall(self, &who, w)?;
                 level_ok(w.level)?;
                 line(&who, w.start, w.end)?;
                 coord(&format!("{who} base_offset"), w.base_offset)?;
@@ -13267,8 +13360,11 @@ impl Model {
                 if sill < 0.0 {
                     return Err(format!("{who}: sill {} is under wall {}'s base; give it a sill of 0 or more", sill, self.shown(o.host)));
                 }
-                let top =
-                    [a, middle, b].map(|s| crate::walls::top_at(self, w, s)).into_iter().fold(f64::INFINITY, f64::min) - self.own_base(w);
+                let top = match &w.stack {
+                    // A stacked wall's is the whole's.
+                    Some(_) => self.whole_top(w),
+                    None => [a, middle, b].map(|s| crate::walls::top_at(self, w, s)).into_iter().fold(f64::INFINITY, f64::min),
+                } - self.own_base(w);
                 if sill > top - TOL {
                     return Err(format!(
                         "{who}: sill {} is at or over the top of wall {}, {} mm up from its base there, so nothing of it is in the \
@@ -14119,6 +14215,12 @@ impl Model {
                     coord(&format!("{who} end_offset"), o)?;
                 }
                 text(&who, "system", &r.system)?;
+                if r.roll != 0.0 && category != "beam" {
+                    return Err(format!("{who}: only a beam's or a brace's section is turned (`roll`)"));
+                }
+                if !(-360.0..=360.0).contains(&r.roll) {
+                    return Err(format!("{who}: its `roll` is -360 to 360 degrees, not {}", r.roll));
+                }
                 crate::runs::check(&who, category, &crate::runs::Geom::of(self, r, t))?;
             }
             Element::Stair(st) => {
@@ -14805,6 +14907,8 @@ impl Model {
             title_values,
             reinforcement,
             print_sets,
+            revisions,
+            area_schemes,
             publish_sets,
             voltages,
             distribution_systems,
@@ -14822,6 +14926,7 @@ impl Model {
             elements: _,
             library,
             loaded,
+            origins: _,
             derived: _,
             code_cache: _,
         } = self;
@@ -14876,6 +14981,8 @@ impl Model {
             && *title_values == o.title_values
             && *reinforcement == o.reinforcement
             && *print_sets == o.print_sets
+            && *revisions == o.revisions
+            && *area_schemes == o.area_schemes
             && *publish_sets == o.publish_sets
             && *voltages == o.voltages
             && *distribution_systems == o.distribution_systems
@@ -15505,6 +15612,7 @@ mod tests {
             slant: 0.0,
             profile: Vec::new(),
             framing_edits: Vec::new(),
+            stack: None,
             imported: None,
         })
     }

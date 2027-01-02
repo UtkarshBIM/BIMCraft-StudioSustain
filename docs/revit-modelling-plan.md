@@ -40,5 +40,5 @@ A row is ticked when its command, its tests and its button are in.
 
 The second round, for 1.5.0, is listed in [shaping](areas/shaping.md).
 
-Not built: assemblies with views of their own, stacked walls as one type, steel connections checked for strength, parts that
-follow what they were made of (Create Parts replaces it), and 3D snapping to the same guides a plan has.
+Not built: assemblies with views of their own, steel connections checked for strength, and parts that follow what they were made of
+(Create Parts replaces it).

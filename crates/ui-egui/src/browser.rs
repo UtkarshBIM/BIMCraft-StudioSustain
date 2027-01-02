@@ -1425,6 +1425,8 @@ impl BimApp {
                     bimcraft_core::table::TableKind::Table => t("TextTable"),
                     bimcraft_core::table::TableKind::Legend => t("Legend"),
                     bimcraft_core::table::TableKind::Notes => t("Note Block"),
+                    bimcraft_core::table::TableKind::Colours => t("Colour Legend"),
+                    bimcraft_core::table::TableKind::Revisions => t("Revisions"),
                 };
                 let title = if tb.title.trim().is_empty() { kind.to_string() } else { format!("{kind}: {}", tb.title) };
                 Some((*id, title, sheet))
@@ -1651,20 +1653,33 @@ impl BimApp {
     /// The linked models, each with a menu to read it again or take it out; none where the project links nothing.
     fn links_node(&self) -> Option<Node> {
         let m = &self.session.model;
+        let (view, shown) = (self.graphic_view(), self.graphics_shown());
         let kids: Vec<Node> = m
             .rare("link")
             .into_iter()
             .filter_map(|id| match m.elements.get(id) {
                 Some(Element::Link(l)) => {
                     let label = if m.loaded.contains_key(&l.path) { l.name.clone() } else { tf("{} (not loaded)", &[&l.name]) };
-                    let menu = vec![(msg!("Reload"), Act::Do("reload", serde_json::json!({"id": id})))];
+                    let mut menu = vec![(msg!("Reload"), Act::Do("reload", serde_json::json!({"id": id})))];
+                    if let Some(view) = &view {
+                        let hidden = shown.elements.get(&m.guid(id)).is_some_and(|o| o.hidden);
+                        let (word, key) =
+                            if hidden { (msg!("Show in View"), "show_elements") } else { (msg!("Hide in View"), "hide_elements") };
+                        menu.push((word, Act::Do("graphics", serde_json::json!({"view": view, key: [id]}))));
+                    }
                     Some(Node::leaf(&label, Act::Select(id), self.selection == [id]).with_menu(menu))
                 }
                 _ => None,
             })
             .collect();
         (!kids.is_empty()).then(|| {
-            Node::group(t("Linked Models"), true, kids).with_menu(vec![(msg!("Reload All"), Act::Do("reload", serde_json::json!({})))])
+            let mut menu = vec![(msg!("Reload All"), Act::Do("reload", serde_json::json!({})))];
+            if let Some(view) = &view {
+                let hidden = shown.categories.get(bimcraft_core::graphics::LINK).is_some_and(|o| o.hidden);
+                let (word, key) = if hidden { (msg!("Show All in View"), "show") } else { (msg!("Hide All in View"), "hide") };
+                menu.push((word, Act::Do("graphics", serde_json::json!({"view": view, key: [bimcraft_core::graphics::LINK]}))));
+            }
+            Node::group(t("Linked Models"), true, kids).with_menu(menu)
         })
     }
 

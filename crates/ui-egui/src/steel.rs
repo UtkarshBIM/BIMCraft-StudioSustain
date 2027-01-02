@@ -221,6 +221,31 @@ fn list_view(ui: &mut Ui, r: &Value, units: Units) {
         &[msg!("Grade"), msg!("Diameter"), msg!("Count"), msg!("Total Length"), msg!("Weight"), msg!("Stock bars")],
         &summary,
     );
+    let listed = |key: &str| r[key].as_array().map_or(&[][..], Vec::as_slice);
+    if !listed("meshes").is_empty() {
+        ui.add_space(8.0);
+        ui.label(RichText::new(t("Welded Mesh")).strong());
+        ui.label(tf("{} kg of mesh, {} kg with the bars.", &[&kg(num(totals, "mesh_kg")), &kg(num(totals, "all_kg"))]));
+        let rows: Vec<Vec<String>> = (listed("meshes").iter().take(SHOWN))
+            .map(|row| {
+                vec![
+                    text(row, "host_mark"),
+                    text(row, "level"),
+                    text(row, "mesh"),
+                    whole(row, "count"),
+                    units.length(num(row, "total_length")),
+                    kg(num(row, "weight_kg")),
+                ]
+            })
+            .collect();
+        let heads = [msg!("Host Mark"), msg!("Level"), msg!("Mesh"), msg!("Count"), msg!("Total Length"), msg!("Weight")];
+        grid(ui, "steel-meshes", &heads, &rows);
+        ui.add_space(4.0);
+        let wires: Vec<Vec<String>> = (listed("mesh_summary").iter())
+            .map(|w| vec![size(num(w, "diameter")), units.length(num(w, "total_length")), kg(num(w, "weight_kg"))])
+            .collect();
+        grid(ui, "steel-wires", &[msg!("Wire"), msg!("Total Length"), msg!("Weight")], &wires);
+    }
     notes(ui, r);
 }
 

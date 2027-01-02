@@ -37,6 +37,10 @@ icon_names! {
     Window,
     Room,
     RoomSeparator,
+    Area,
+    AreaPlan,
+    ColourPlan,
+    Revisions,
     Level,
     Grid,
     BackgroundGrid,
@@ -1077,6 +1081,30 @@ pub fn outlines(icon: Icon, compact: bool) -> Vec<Outline> {
             for (a, b) in [(4.5, 7.5), (10.5, 13.5), (16.5, 19.5)] {
                 g.line(&[(12.0, a), (12.0, b)]);
             }
+        }
+        Icon::Area => {
+            // A space crossed corner to corner, as an area is marked.
+            g.closed(&[(3.0, 5.0), (21.0, 5.0), (21.0, 19.0), (3.0, 19.0)]);
+            g.line(&[(8.0, 9.0), (16.0, 15.0)]);
+            g.line(&[(16.0, 9.0), (8.0, 15.0)]);
+        }
+        Icon::AreaPlan => {
+            // A plan of three areas.
+            g.closed(&[(3.0, 4.0), (21.0, 4.0), (21.0, 20.0), (3.0, 20.0)]);
+            g.line(&[(3.0, 12.0), (12.0, 12.0)]);
+            g.line(&[(12.0, 4.0), (12.0, 20.0)]);
+        }
+        Icon::ColourPlan => {
+            // Two rooms, and the legend's swatches beside them.
+            g.closed(&[(3.0, 4.0), (15.0, 4.0), (15.0, 16.0), (3.0, 16.0)]);
+            g.line(&[(9.0, 4.0), (9.0, 16.0)]);
+            g.closed(&[(17.0, 8.0), (21.0, 8.0), (21.0, 12.0), (17.0, 12.0)]);
+            g.closed(&[(17.0, 15.0), (21.0, 15.0), (21.0, 19.0), (17.0, 19.0)]);
+        }
+        Icon::Revisions => {
+            // A revision's numbered triangle.
+            g.closed(&[(12.0, 4.0), (21.0, 19.0), (3.0, 19.0)]);
+            g.line(&[(12.0, 10.0), (12.0, 15.0)]);
         }
         Icon::Level => {
             // The level head is clear of the datum until its tip, with a balanced line.

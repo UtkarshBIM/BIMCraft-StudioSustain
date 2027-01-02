@@ -179,6 +179,7 @@ pub(super) fn title_block() -> TitleBlock {
         lines,
         fills: Vec::new(),
         logos: Vec::new(),
+        revisions: None,
         texts,
         fields: vec![
             field("STAGE", "Стадія", "Р"),

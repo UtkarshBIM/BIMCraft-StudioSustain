@@ -301,6 +301,19 @@ const SHARED: (&str, usize, &[Own]) = (
 /// Each category's own fields, and how many of them, from the first, its schedule shows unless it
 /// chooses.
 const OWN: &[(&str, usize, &[Own])] = &[
+    (
+        "area",
+        5,
+        &[
+            (msg!("Number"), Kind::Text, From::Key("number")),
+            NAME,
+            (msg!("Area Scheme"), Kind::Text, From::Key("scheme")),
+            LEVEL,
+            AREA,
+            (msg!("Perimeter"), Kind::Length, From::Metres("perimeter_m")),
+            COUNT,
+        ],
+    ),
     ("propertyline", 4, &[NAME, LEVEL, AREA, (msg!("Perimeter"), Kind::Length, From::Metres("perimeter_m")), COUNT]),
     (
         "room",
@@ -788,7 +801,7 @@ pub fn all_categories() -> Vec<&'static str> {
 pub fn built() -> Vec<&'static str> {
     categories()
         .into_iter()
-        .filter(|c| !matches!(*c, "room" | "level" | "mass" | "massfloor" | "framingmember" | "propertyline" | "sheet"))
+        .filter(|c| !matches!(*c, "room" | "level" | "mass" | "massfloor" | "framingmember" | "propertyline" | "area" | "sheet"))
         .collect()
 }
 

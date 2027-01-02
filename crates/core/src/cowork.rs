@@ -123,12 +123,12 @@ settings!(
         format, name, uid, units, decimals, language, room_area, halftone, types, materials, parameters, dictionaries, parameter_map, classification, view_filters, view_templates, phases, phase_filters,
         phase_overrides, option_sets, line_weights, standard, codes, object_styles, line_patterns, line_styles, fill_patterns,
         region_types, text_types, dimension_types, spot_coordinate_types, grid_types, detail_groups, model_groups, title_blocks,
-        title_values, reinforcement, print_sets, publish_sets, voltages, distribution_systems, wire_types, georeference,
+        title_values, reinforcement, print_sets, revisions, area_schemes, publish_sets, voltages, distribution_systems, wire_types, georeference,
         spatial_guids, pinned, cuts, arrays, selection_sets, run_openings, demand_factors, coordinates, library, signs, rounding, display, standards, adopt_dimension_types,
         spot_elevation_types, level_types, section_types, elevation_types,
     ],
     heavy [images, pdfs, clouds, cads, families],
-    not [next_id, building_code, stair_rules, building_codes, elements, loaded, derived, code_cache]
+    not [next_id, building_code, stair_rules, building_codes, elements, loaded, origins, derived, code_cache]
 );
 
 /// Whether what `s`'s last command changed from `before` is anyone else's for the moment: an element another person is editing

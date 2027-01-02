@@ -163,6 +163,7 @@ fn inert(e: &Element) -> bool {
             | Element::Grid(_)
             | Element::RefPlane(_)
             | Element::Room(_)
+            | Element::Area(_)
             | Element::PointCloud(_)
             | Element::CadImport(_)
             | Element::Image(_)

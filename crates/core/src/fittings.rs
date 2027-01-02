@@ -9,6 +9,8 @@ mod follow;
 mod join;
 mod tap;
 
+pub(crate) use tap::is_tap;
+
 pub(crate) use follow::{follow, retaper};
 pub(crate) use join::{join, on_run};
 

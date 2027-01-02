@@ -3,7 +3,7 @@
 //! Physical constants and the safety caps stay in Rust.
 
 /// The modules that read a code's rules: none may hold a numeric constant or table of its own, but those `ALLOWED` names.
-const READERS: [&str; 19] = [
+const READERS: [&str; 20] = [
     "codes.rs",
     "codes/stairs.rs",
     "codes/checks.rs",
@@ -23,10 +23,11 @@ const READERS: [&str; 19] = [
     "conduit.rs",
     "dps.rs",
     "demand.rs",
+    "ducts.rs",
 ];
 
 /// What a reader may keep: caps on what it takes, tolerances, and physics.
-const ALLOWED: [&str; 16] = [
+const ALLOWED: [&str; 21] = [
     "MAX_OWN",
     "MAX_NAME",
     // How many names of rooms a row may hold in each list.
@@ -37,9 +38,16 @@ const ALLOWED: [&str; 16] = [
     "MAX_RULE",
     "MAX_NOTES",
     "EPS",
+    "EPS_CELL",
     // Physics: a metre of water in kPa, water's kinematic viscosity at 20 °C, the acceleration of gravity.
     "KPA_PER_M",
     "NU",
+    // Air's density and viscosity at 20 °C, and the Reynolds number under which a flow is laminar.
+    "AIR_DENSITY",
+    "AIR_VISCOSITY",
+    "LAMINAR",
+    // How big a square of the plan nodes are looked up by.
+    "SQUARE",
     "G",
     // Copper's temperature coefficient of resistance.
     "COPPER_ALPHA",

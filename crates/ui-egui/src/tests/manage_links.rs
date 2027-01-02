@@ -237,3 +237,96 @@ fn a_pdf_snaps_to_its_lines_when_its_box_is_ticked_and_a_picture_has_no_box() {
     let (h, _) = with_image("no-snaps");
     assert!(h.query_by_label("Snap to Its Lines").is_none(), "a picture has no lines to snap to");
 }
+
+/// How many of a view's linked walls it shows, as it is drawn now.
+fn linked_walls_shown(h: &mut Harness<BimApp>) -> usize {
+    let Sheet::Plan(plan) = h.state().sheet else { panic!("a plan") };
+    let m = h.state_mut().view_model();
+    let look = bimcraft_core::graphics::Look::of(&m, plan);
+    m.origins.keys().filter(|id| look.shows(**id) && m.elements.get(**id).is_some_and(|e| e.category() == "wall")).count()
+}
+
+#[test]
+fn a_link_is_hidden_revealed_and_shown_again_in_the_window() {
+    let path = shell("hide");
+    let mut h = app("");
+    h.state_mut().link_path(&path);
+    h.run();
+    let link = h.state().session.model.rare("link")[0];
+    assert_eq!(linked_walls_shown(&mut h), 4);
+    // Hide Element on the whole link.
+    h.state_mut().selection = vec![link];
+    h.run();
+    shortcut(&mut h, "EH");
+    assert_eq!(linked_walls_shown(&mut h), 0, "{}", h.state().status.text);
+    // Reveal Hidden Elements draws it, and what is picked there comes back.
+    shortcut(&mut h, "RH");
+    assert_eq!(linked_walls_shown(&mut h), 4);
+    h.state_mut().selection = vec![link];
+    h.run();
+    shortcut(&mut h, "EU");
+    shortcut(&mut h, "RH");
+    assert_eq!(linked_walls_shown(&mut h), 4, "{}", h.state().status.text);
+    // One element of it, picked with Tab, and its category in the link.
+    let wall = *h.state().link_members(link).iter().min().unwrap();
+    for (keys, back, left) in [("EH", "EU", 3), ("VH", "VU", 0)] {
+        h.state_mut().linked_pick_up(&mut vec![wall], false);
+        h.run();
+        shortcut(&mut h, keys);
+        assert_eq!(linked_walls_shown(&mut h), left, "{keys}: {}", h.state().status.text);
+        // What is hidden is picked, and unhidden, while the view reveals it.
+        shortcut(&mut h, "RH");
+        h.state_mut().linked_pick_up(&mut vec![wall], false);
+        h.run();
+        shortcut(&mut h, back);
+        shortcut(&mut h, "RH");
+        assert!(h.state().vg_dialog.is_none(), "{back} opens nothing");
+        assert_eq!(linked_walls_shown(&mut h), 4, "{back}: {}", h.state().status.text);
+    }
+    // The Modify tab's View panel does the same for it, and the right-click menu.
+    h.state_mut().linked_pick_up(&mut vec![wall], false);
+    h.state_mut().tab = Tab::Modify;
+    h.run();
+    press(&mut h, "Hide Element");
+    assert_eq!(linked_walls_shown(&mut h), 3, "{}", h.state().status.text);
+    shortcut(&mut h, "RH");
+    h.state_mut().linked_pick_up(&mut vec![wall], false);
+    h.run();
+    let offered = h.state().context_items().into_iter().flatten().any(|i| i.action == crate::context::Action::UnhideElement);
+    assert!(offered, "the right-click menu brings it back too");
+    press(&mut h, "Unhide Element");
+    shortcut(&mut h, "RH");
+    assert_eq!(linked_walls_shown(&mut h), 4, "{}", h.state().status.text);
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn visibility_graphics_lists_links_and_their_categories() {
+    let path = shell("vg");
+    let mut h = app("");
+    h.state_mut().link_path(&path);
+    h.state_mut().open_graphics(crate::graphics::LINKS_TAB);
+    h.run();
+    let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+    assert!(h.query_by_label("All Linked Models").is_some());
+    press(&mut h, &format!("{name}: Unfold"));
+    press(&mut h, &format!("{name}: Walls"));
+    press_near(&mut h, "Apply", "Cancel");
+    assert_eq!(linked_walls_shown(&mut h), 0, "{}", h.state().status.text);
+    press(&mut h, &format!("{name}: Walls"));
+    press(&mut h, "All Linked Models");
+    press_near(&mut h, "Apply", "Cancel");
+    assert_eq!(linked_walls_shown(&mut h), 0);
+    press(&mut h, "All Linked Models");
+    press(&mut h, &format!("{name}: Halftone"));
+    press(&mut h, "OK");
+    assert_eq!(linked_walls_shown(&mut h), 4, "{}", h.state().status.text);
+    let m = &h.state().session.model;
+    let plan = match h.state().sheet {
+        Sheet::Plan(p) => p,
+        _ => panic!(),
+    };
+    let g = bimcraft_core::graphics::graphics_of(m, plan).unwrap();
+    assert!(g.links.values().all(|l| l.full && l.categories.is_empty()) && g.links.len() == 1, "{:?}", g.links);
+    let _ = std::fs::remove_file(&path);
+}

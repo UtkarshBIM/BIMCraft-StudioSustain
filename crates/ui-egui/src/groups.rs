@@ -33,11 +33,18 @@ pub(crate) enum GroupPick {
 /// may join it; else a member's group first ([`core_groups::group_picks`]), or for a box ([`core_groups::as_picked`]) in its
 /// place.
 pub(crate) fn picks(m: &Model, ids: &[Id], scope: Option<&Scope>, mode: Option<GroupPick>, boxed: bool) -> Vec<Id> {
-    match (mode, scope) {
+    let mut out = match (mode, scope) {
         (Some(GroupPick::Add), Some(sc)) => sc.addable(m, ids),
         _ if boxed => core_groups::as_picked(m, ids, scope),
         _ => core_groups::group_picks(m, ids, scope),
+    };
+    // A stacked wall's parts are one wall, its lowest.
+    if bimcraft_core::stacks::any(m) {
+        let mut seen = std::collections::BTreeSet::new();
+        out.iter_mut().for_each(|id| *id = bimcraft_core::stacks::whole(m, *id));
+        out.retain(|id| seen.insert(*id));
     }
+    out
 }
 
 /// What the element under the pointer (`raw`, as the picture picks it) lights: what a click would take ([`picks`]), and if that is a

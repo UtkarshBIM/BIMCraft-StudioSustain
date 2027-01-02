@@ -84,9 +84,15 @@ pub(crate) fn insert_as(to: &mut Model, from: &Model, ids: &[Id], linked: bool, 
     for &id in &take {
         let Some(g) = from.elements.guid(id) else { continue };
         if to.elements.contains_key(g) {
-            let mut fresh = to.elements.fresh();
-            while instead.values().any(|v| *v == fresh) {
-                fresh = to.elements.fresh();
+            // A link's the same each time the views' model is made, so what follows a copy of a file linked twice finds it again.
+            let (n, mut tries) = (g.as_u128(), 0_u64);
+            let mut another = || {
+                tries += 1;
+                if linked { Guid::seeded((n >> 64) as u64 ^ tries, n as u64) } else { to.elements.fresh() }
+            };
+            let mut fresh = another();
+            while to.elements.contains_key(fresh) || instead.values().any(|v| *v == fresh) {
+                fresh = another();
             }
             instead.insert(g, fresh);
         }
@@ -171,7 +177,8 @@ pub(crate) fn insert_as(to: &mut Model, from: &Model, ids: &[Id], linked: bool, 
 
 /// What `e` can't be without: what it points at, but the elements its view's graphics override, which are left behind.
 fn needs(e: &Element) -> Vec<Guid> {
-    let overridden: BTreeSet<Guid> = graphics::graphics_of_element(e).map(|g| g.elements.keys().copied().collect()).unwrap_or_default();
+    let overridden: BTreeSet<Guid> =
+        graphics::graphics_of_element(e).map(|g| g.elements.keys().chain(g.links.keys()).copied().collect()).unwrap_or_default();
     e.refs().into_iter().filter(|g| !overridden.contains(g)).collect()
 }
 
@@ -608,6 +615,8 @@ fn copy_definition(to: &mut Model, from: &Model, kind: &Kind, name: &str, as_nam
             None => false,
         },
         Kind::PrintSet => one(&mut to.print_sets, Some(&from.print_sets), name),
+        Kind::Revision => one(&mut to.revisions, Some(&from.revisions), name),
+        Kind::AreaScheme => one(&mut to.area_schemes, Some(&from.area_schemes), name),
         Kind::PublishSet => one(&mut to.publish_sets, Some(&from.publish_sets), name),
         Kind::Dictionary => one(&mut to.dictionaries, Some(&from.dictionaries), name),
         Kind::Classification => one(&mut to.classification.tables, Some(&from.classification.tables), name),
@@ -639,16 +648,19 @@ struct Names {
     grids: BTreeSet<String>,
     sheets: BTreeSet<String>,
     scope_boxes: BTreeSet<String>,
+    links: BTreeSet<String>,
 }
 
 impl Names {
     fn of(m: &Model) -> Names {
-        let mut n = Names { views: BTreeSet::new(), grids: BTreeSet::new(), sheets: BTreeSet::new(), scope_boxes: BTreeSet::new() };
+        let none = BTreeSet::new;
+        let mut n = Names { views: none(), grids: none(), sheets: none(), scope_boxes: none(), links: none() };
         for (id, e) in &m.elements {
             match e {
                 Element::Grid(g) => n.grids.insert(g.name.clone()),
                 Element::ScopeBox(b) => n.scope_boxes.insert(b.name.clone()),
                 Element::Sheet(sh) => n.sheets.insert(sh.number.clone()),
+                Element::Link(l) => n.links.insert(l.name.clone()),
                 _ => m.view_name(*id).is_some_and(|v| n.views.insert(v.to_string())),
             };
         }
@@ -669,6 +681,7 @@ impl Names {
             Element::Grid(g) => (&mut g.name, &mut self.grids),
             Element::ScopeBox(b) => (&mut b.name, &mut self.scope_boxes),
             Element::Sheet(sh) => (&mut sh.number, &mut self.sheets),
+            Element::Link(l) => (&mut l.name, &mut self.links),
             _ => return,
         };
         if taken.contains(name.as_str()) {
@@ -684,6 +697,7 @@ fn tidy_graphics(m: &mut Model) {
     let known: BTreeSet<Guid> = m.elements.with_guids().map(|(_, g, _)| g).collect();
     for g in m.elements.values_mut().filter_map(graphics::graphics_mut) {
         g.elements.retain(|k, _| known.contains(k));
+        g.links.retain(|k, _| known.contains(k));
         g.linework.retain(|l| known.contains(&l.element));
     }
 }

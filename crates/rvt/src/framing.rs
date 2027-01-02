@@ -361,6 +361,7 @@ fn beam(
         join: true,
         system: String::new(),
         angle: 0.0,
+        roll: 0.0,
         params: Default::default(),
     };
     let Some(made) = Element::of_run("beam", run) else { return };

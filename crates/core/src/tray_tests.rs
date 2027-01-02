@@ -26,7 +26,7 @@ fn reach(tris: &[Tri]) -> [P3; 2] {
 }
 
 fn straight(w: f64, d: f64, l: f64) -> Geom {
-    Geom { a: [0.0, 0.0, 1000.0], b: [l, 0.0, 1000.0], width: w, depth: d, round: false, turn: 0.0 }
+    Geom { a: [0.0, 0.0, 1000.0], b: [l, 0.0, 1000.0], width: w, depth: d, round: false, turn: 0.0, roll: None }
 }
 
 #[test]

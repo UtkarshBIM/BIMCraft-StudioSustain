@@ -2314,6 +2314,14 @@ fn solids_uncut(
                         let [start, end] = [false, true].map(|at_end| crate::runs::joined_cap(m, id, at_end, &g, index));
                         g.swept(&p.pieces(t.width, t.depth), [start.as_deref(), end.as_deref()])
                     });
+                    // A rectangle turned about its line, by other than quarters, is swept as a section is.
+                    let swept = if t.profile.is_none() && !g.upright_section() {
+                        let [start, end] = [false, true].map(|at_end| crate::runs::joined_cap(m, id, at_end, &g, index));
+                        let half = P2(t.width / 2.0, t.depth / 2.0);
+                        g.swept(&[crate::profiles::Piece::Rect(half * -1.0, half)], [start.as_deref(), end.as_deref()])
+                    } else {
+                        swept
+                    };
                     // A ladder or a perforated tray: a mesh, and where it is mitred its sides as prisms.
                     let swept = match &t.tray {
                         Some(tray) if !g.round => {
@@ -3885,6 +3893,11 @@ impl Scene {
         Some(spans.fold((first[0], first[1]), |(lo, hi), [a, b]| {
             (std::array::from_fn(|i| lo[i].min(a[i])), std::array::from_fn(|i| hi[i].max(b[i])))
         }))
+    }
+
+    /// Every element the scene draws that `look` shows, as the box its shape takes: what [`crate::guides3d`] lines up with.
+    pub fn guide_boxes<'a>(&'a self, look: &'a Look) -> impl Iterator<Item = (Option<Id>, [P3; 2])> + 'a {
+        self.spans.iter().filter(|s| look.shows(s.id)).map(|s| (Some(s.id), s.bounds))
     }
 
     /// The elements the scene draws, each once: what a 3D view may offer as a candidate.
@@ -9075,7 +9088,7 @@ mod tests {
     fn a_section_cuts_a_tube_in_its_ring_an_oblique_one_in_an_ellipse_and_leaves_other_meshes_whole() {
         use crate::runs::Geom;
         // A pipe 200 across along east at 500 up, from x = 0 to 4000, and a section 2000 along it, level and then at 45°.
-        let g = Geom { a: [0.0, 0.0, 500.0], b: [4000.0, 0.0, 500.0], width: 200.0, depth: 200.0, round: true, turn: 0.0 };
+        let g = Geom { a: [0.0, 0.0, 500.0], b: [4000.0, 0.0, 500.0], width: 200.0, depth: 200.0, round: true, turn: 0.0, roll: None };
         let (tris, caps) = g.tube();
         let tube =
             |cut| Solid::Mesh { owner: 1, color: EDGE, tex: 0, tris: tris.clone(), caps, round: true, shared: false, cut, vis: 0, part: 0 };

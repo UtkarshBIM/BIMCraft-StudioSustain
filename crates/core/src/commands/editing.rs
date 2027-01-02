@@ -683,8 +683,14 @@ pub(super) fn create_parts(s: &mut Session, p: &Value) -> R {
             if !s.model.types.wall.contains_key(&name) {
                 let mut one = l.clone();
                 (one.id, one.guid, one.variable, one.framed) = (Default::default(), Default::default(), false, false);
-                let of =
-                    crate::model::WallType { thickness: l.thickness, layers: vec![one], curtain: None, framing: None, sweeps: Vec::new() };
+                let of = crate::model::WallType {
+                    thickness: l.thickness,
+                    layers: vec![one],
+                    curtain: None,
+                    framing: None,
+                    sweeps: Vec::new(),
+                    stack: Vec::new(),
+                };
                 s.model_mut().types.wall.insert(name.clone(), of);
             }
             let mut part = w.clone();

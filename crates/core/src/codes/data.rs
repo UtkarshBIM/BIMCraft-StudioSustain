@@ -41,6 +41,7 @@ files! {
     "electrical/nec.json",
     "mechanical/generic.json",
     "mechanical/ashrae-62-1.json",
+    "mechanical/duct-practice.json",
     "plumbing/generic.json",
     "plumbing/nbr.json",
     "plumbing/cbpmesp-it22.json",

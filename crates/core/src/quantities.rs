@@ -146,8 +146,8 @@ fn run_take(m: &Model, ix: &Index, e: &Element) -> Option<Take> {
     if is_steel(m, t) {
         return None;
     }
-    let (area, perimeter) = section(g.width, g.depth, g.round, t.profile.as_ref());
-    let rect = !g.round && t.profile.is_none();
+    let (area, perimeter) = section(g.own().width, g.own().depth, g.round, t.profile.as_ref());
+    let rect = !g.round && t.profile.is_none() && g.upright_section();
     let counted = matches!(e, Element::Beam(_)) && !g.vertical();
     let parts = if counted { clear_parts(&g, ix) } else { Vec::new() };
     let slope = if g.vertical() { 1.0 } else { g.length() / g.plan_length() };

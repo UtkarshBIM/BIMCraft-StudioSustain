@@ -15,6 +15,7 @@ use crate::language::Language;
 use crate::model::{Element, Guid, Id, Key, Model, Schedule, Sheet, Viewport};
 use crate::pen::Pen;
 use crate::render::{self, Drawing, PAPER, Part, Prim, Rgb, View};
+use crate::revisions::RevisionTable;
 use crate::{font, schedule, table, view3d};
 
 pub(crate) mod detail;
@@ -474,6 +475,14 @@ fn title_block(d: &mut Drawing, m: &Model, id: impl Key, paper: P2, views: &[&Vi
         let at = P2(paper.0 - margins.right - tb.width, margins.bottom);
         let scale = scale_value(views, m.language, m.units);
         crate::titleblock::draw(d, tb, at, &crate::titleblock::values(m, id, &scale), &m.images);
+        match &tb.revisions {
+            Some(t) => revision_rows(d, m, id, t.at + at, t),
+            // One in the corner has them over it; one round the whole sheet says where.
+            None if !tb.template_border && tb.width <= paper.0 * 0.75 && tb.height <= paper.1 * 0.75 => {
+                revision_rows(d, m, id, at + P2(0.0, tb.height), &over(tb.width));
+            }
+            None => {}
+        }
         if margins.folding_marks {
             draw_folding_marks(d, paper, &sheet.size, margins);
         }
@@ -507,10 +516,56 @@ fn title_block(d: &mut Drawing, m: &Model, id: impl Key, paper: P2, views: &[&Vi
     let number_height = (fitted_height(&number, 7.0, 42.0) * DENSITY) as f32;
     let at = d.view.px(P2(x1 - 25.0, y0 + 13.0));
     d.text(&number, at, number_height, INK);
+    revision_rows(d, m, id, P2(x0, y1), &over(width));
 
     if margins.folding_marks {
         draw_folding_marks(d, paper, &sheet.size, margins);
     }
+}
+
+/// The revision table a title box `width` wide has over it.
+fn over(width: f64) -> RevisionTable {
+    RevisionTable { at: P2(0.0, 0.0), width: width.clamp(40.0, 180.0), rows: 5, down: false }
+}
+
+/// A revision table's rows, mm.
+const REVISION_ROW: f64 = 5.0;
+
+/// Sheet `id`'s revisions, the latest nearest the headings, as table `t` has them from `at`: nothing where it has none.
+fn revision_rows(d: &mut Drawing, m: &Model, id: impl Key, at: P2, t: &RevisionTable) {
+    let all = crate::revisions::on_sheet(m, id);
+    if all.is_empty() {
+        return;
+    }
+    let (from, first) = (all.len().saturating_sub(t.rows), REVISION_ROW);
+    let word = |w: &str| m.language.word(w).to_uppercase();
+    let by = all.iter().any(|(_, r)| !r.issued_by.trim().is_empty()) && t.width >= 90.0;
+    let mut rows = vec![[word(msg!("No.")), word(msg!("Description")), word(msg!("Date")), word(msg!("Issued by"))]];
+    // Read down the page in order of issue either way: up from its headings, the first stands over them.
+    rows.extend(all[from..].iter().map(|(n, r)| [*n, &r.description, &r.date, &r.issued_by].map(str::to_uppercase)));
+    // Left edges: the number, what changed, the date, who issued it.
+    let number = 12.0;
+    let date = (t.width * 0.2).clamp(18.0, 26.0);
+    let issuer = if by { date } else { 0.0 };
+    let edges = [0.0, number, t.width - date - issuer, t.width - issuer, t.width];
+    let sign = if t.down { -1.0 } else { 1.0 };
+    let height = first * rows.len() as f64;
+    let corner = |x: f64, y: f64| at + P2(x, sign * y);
+    for (i, row) in rows.iter().enumerate() {
+        let middle = first * (i as f64 + 0.5);
+        for (k, text) in row.iter().enumerate().take(if by { 4 } else { 3 }) {
+            let room = edges[k + 1] - edges[k] - 3.0;
+            left(d, text, corner(edges[k] + 1.5, middle), fitted_height(text, 1.8, room));
+        }
+        if i > 0 {
+            let y = first * i as f64;
+            d.line(&[corner(0.0, y), corner(t.width, y)], if i == 1 { Pen::MEDIUM } else { Pen::FINE }, INK, false);
+        }
+    }
+    for x in edges.iter().skip(1).take(if by { 3 } else { 2 }) {
+        d.line(&[corner(*x, 0.0), corner(*x, height)], Pen::FINE, INK, false);
+    }
+    d.line(&[corner(0.0, 0.0), corner(t.width, 0.0), corner(t.width, height), corner(0.0, height)], Pen::PROJECTION, INK, true);
 }
 
 /// A schedule's table: its headings; its rows' cells as shown, its totals' last; each column's

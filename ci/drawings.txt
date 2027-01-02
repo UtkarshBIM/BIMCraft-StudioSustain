@@ -1,0 +1,29 @@
+# What 1.6.0 makes: area and colour plans, revisions, a stacked wall type, turned members, a turned curtain pattern and duct sizing.
+# Built on Windows by studio-sustain.yml before the installer is made, and saved as a project and as IFC.
+wall {"points":[[0,0],[14000,0],[14000,9000],[0,9000]],"closed":true}
+wall {"points":[[6000,0],[6000,9000]]}
+wall {"points":[[6000,4500],[14000,4500]]}
+room {"point":[1000,1000],"name":"Living"}
+room {"point":[8000,1000],"name":"Kitchen"}
+room {"point":[8000,7000],"name":"Bedroom"}
+colour_plan {"view":"Level 1","by":"Name"}
+colour_legend {"view":"Level 1","at":[16000,9000]}
+revision {"description":"For approval","date":"2027-01-04"}
+revision {"description":"Kitchen moved","issued_by":"AB","date":"2027-01-09"}
+detail_line {"view":"Level 1","cloud":400,"revision":"2","points":[[6500,500],[13500,500],[13500,4000],[6500,4000],[6500,500]]}
+area_plan {"scheme":"Built-up Area","areas":"rooms","colours":true}
+sheet {"name":"Plans","size":"A1"}
+place {"sheet":"A101","view":"Level 1"}
+revision {"number":"1","sheet":"A101"}
+type {"category":"wall","name":"Brick Base","thickness":300}
+type {"category":"wall","name":"Plaster","thickness":200}
+type {"category":"wall","name":"Base and Plaster","stack":[{"type":"Brick Base","height":900},{"type":"Plaster"}]}
+@k = wall {"points":[[0,14000],[8000,14000]],"type":"Base and Plaster"}
+door {"wall":"@k.ids.0","offset":2000}
+window {"wall":"@k.ids.0","offset":5000,"sill":900}
+type {"category":"beam","name":"IPE","profile":"IPE 300"}
+beam {"points":[[0,18000],[6000,18000]],"type":"IPE","offset":3000,"roll":30}
+wall {"points":[[20000,0],[26000,0],[26000,6000]],"type":"Curtain Wall","height":4000}
+type {"category":"wall","name":"Turned","curtain":{"columns":{"segments":[1000]},"rows":{"segments":[1000]},"angle":30}}
+@c = wall {"points":[[20000,12000],[29000,12000]],"type":"Turned","height":6000}
+curtain_pattern {"wall":"@c.ids.0","columns":200,"angle":45}

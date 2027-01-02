@@ -565,6 +565,16 @@ struct Found {
     round: bool,
 }
 
+/// A beam read with its section turned about its line: how far, degrees, the section's own size and shape, and its centre line.
+struct Turned {
+    angle: f64,
+    width: f64,
+    depth: f64,
+    profile: Option<crate::model::Profile>,
+    start: P3,
+    end: P3,
+}
+
 /// The run `pts` make: its centre line along `axis`, if the body says which way it runs, else the direction they spread
 /// furthest in (the covariance's dominant axis, by power iteration), its section the box round them across it, square to it,
 /// with `width` level and `depth` square to that; round where the section's corners are many and all as far out. An axis that
@@ -1519,6 +1529,47 @@ impl<'a> Reader<'a> {
         let axes = f.then(self.axes(reference(solid.args.get(1)))).then(self.axes(reference(a(2))));
         profile.turned = axes.y[2] < -0.5;
         Some((profile, width, depth, axes.x))
+    }
+
+    /// A beam's section where it is turned about its line, by its profile's own axes: what [`Turned`] says. None for one that
+    /// stands square (a rectangle turned by quarters is one the other way up, unless `said` the file says it is turned).
+    fn turned_section(&self, product: &Entity, found: &Found, said: bool) -> Option<Turned> {
+        let (_, items) = self.reps(product).into_iter().find(|(i, _)| i.eq_ignore_ascii_case("Body"))?;
+        let [item] = items.as_slice() else { return None };
+        let solid = self.get(*item).filter(|e| e.name == "IFCEXTRUDEDAREASOLID")?;
+        let p = self.at(solid.args.first())?;
+        let of = self.frame(product).then(self.axes(reference(solid.args.get(1))));
+        let (profile, width, depth, x) = match p.name.as_str() {
+            "IFCRECTANGLEPROFILEDEF" => {
+                let size = |i: usize| self.len(p.args.get(i)).filter(|x| x.is_finite() && *x > 0.0).map(|x| (x * 1000.0).round() / 1000.0);
+                (None, size(3)?, size(4)?, of.then(self.axes(reference(p.args.get(2)))).x)
+            }
+            _ => self.section(product).map(|(s, w, d, x)| (Some(s), w, d, x))?,
+        };
+        if found.round || profile.as_ref().is_some_and(|s| s.shape == crate::profiles::Shape::Chs) {
+            return None;
+        }
+        let way = unit(sub(found.end, found.start));
+        let left = unit([-way[1], way[0], 0.0]);
+        let up = cross(way, left);
+        let mut angle = dot(x, up).atan2(dot(x, left)).to_degrees();
+        // Seen from its other end, its y runs the other way.
+        let back = dot(of.z, way) < 0.0;
+        let same_both_ways = profile.as_ref().is_none_or(|s| matches!(s.shape, crate::profiles::Shape::I | crate::profiles::Shape::Rhs));
+        if same_both_ways {
+            angle = (angle + 90.0).rem_euclid(180.0) - 90.0;
+        } else if back && profile.as_ref().is_some_and(|s| s.shape == crate::profiles::Shape::T) {
+            angle = (angle + 180.0).rem_euclid(360.0);
+        }
+        let angle = (angle * 1e4).round() / 1e4 + 0.0;
+        let by = |step: f64| (angle / step - (angle / step).round()).abs() * step < 0.01;
+        if by(180.0) || (by(90.0) && profile.is_none() && !said) {
+            return None;
+        }
+        // Its centre line goes through its profile's middle, which the box round a turned angle's or channel's corners hasn't.
+        let on = |p: P3| add(of.o, mul(way, dot(sub(p, of.o), way)));
+        let profile = profile.map(|s| crate::model::Profile { turned: false, ..s });
+        Some(Turned { angle, width, depth, profile, start: on(found.start), end: on(found.end) })
     }
 
     /// The line a product's body sweeps along: its points in the world and the radius of the section, mm. A disk swept along
@@ -2662,6 +2713,7 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
 
     // What BIMCraft's property set on a run says: its justification and its category, by product.
     let mut run_props: HashMap<u64, (Option<Justify>, Option<String>)> = HashMap::new();
+    let mut rolled_runs: HashSet<u64> = HashSet::new();
     let mut insulated: HashMap<u64, crate::model::Insulation> = HashMap::new();
     let mut tray_props: HashMap<u64, crate::trays::Tray> = HashMap::new();
     for rel in named(&["IFCRELDEFINESBYPROPERTIES"]).into_iter().filter_map(e) {
@@ -2701,6 +2753,9 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
         });
         for product in refs(rel.args.get(4)) {
             run_props.insert(product, (justify, category.clone()));
+            if said("Cross-Section Rotation").is_some() {
+                rolled_runs.insert(product);
+            }
             if let Some(i) = &wrap {
                 insulated.insert(product, i.clone());
             }
@@ -2825,7 +2880,7 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
                 &mut m.types.wall,
                 &base,
                 |k| (k.thickness - t).abs() < 0.05 && k.layers == layers,
-                WallType { thickness: t, layers: layers.clone(), curtain: None, framing: None, sweeps: Vec::new() },
+                WallType { thickness: t, layers: layers.clone(), curtain: None, framing: None, sweeps: Vec::new(), stack: Vec::new() },
             );
             let location = located(id).filter(|_| !turned);
             let on = |x: P2| micron(if location.is_some() { x } else { c + (x - c).unit() * ((r0 + r1) / 2.0) });
@@ -2887,7 +2942,7 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
             &mut m.types.wall,
             &base,
             |k| (k.thickness - t).abs() < 0.05 && k.layers == layers,
-            WallType { thickness: t, layers: layers.clone(), curtain: None, framing: None, sweeps: Vec::new() },
+            WallType { thickness: t, layers: layers.clone(), curtain: None, framing: None, sweeps: Vec::new(), stack: Vec::new() },
         );
         raw.push(RawWall {
             ifc: id,
@@ -2932,6 +2987,7 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
             slant: 0.0,
             profile: Vec::new(),
             framing_edits: Vec::new(),
+            stack: None,
             imported: None,
         };
         let id = m.insert(Element::Wall(wall));
@@ -3636,8 +3692,15 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
         // may be shallower than it is deep); one extruded up is read by its shape, as a strip footing's outline stood up is.
         let along = r.extrusion(b).filter(|d| d[0].hypot(d[1]) > 1e-6);
         let found = run_in(&pts, along);
-        let geom =
-            found.as_ref().map(|f| crate::runs::Geom { a: f.start, b: f.end, width: f.width, depth: f.depth, round: f.round, turn: 0.0 });
+        let geom = found.as_ref().map(|f| crate::runs::Geom {
+            a: f.start,
+            b: f.end,
+            width: f.width,
+            depth: f.depth,
+            round: f.round,
+            turn: 0.0,
+            roll: None,
+        });
         let ruled = geom.map(|g| crate::runs::check(&who(id), category, &g));
         // A member that is no beam's line is left for the generic components.
         if member && !matches!(ruled, Some(Ok(()))) {
@@ -3652,7 +3715,8 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
             continue;
         }
         let level = level_for(id, found.start[2].min(found.end[2]));
-        let (w, d) = (found.width, found.depth);
+        let rolled = (category == "beam").then(|| r.turned_section(b, &found, rolled_runs.contains(&id))).flatten();
+        let (w, d) = rolled.as_ref().map_or((found.width, found.depth), |t| (t.width, t.depth));
         let base = label(id).unwrap_or_else(|| {
             if found.round { format!("Imported Round {}", num(w)) } else { format!("Imported {} x {}", num(w), num(d)) }
         });
@@ -3661,7 +3725,10 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
         let material = element_material(&r, &l, id).filter(|n| m.materials.contains_key(n.as_str())).unwrap_or_default();
         let profile = r.section(b).filter(|(_, sw, sd, _)| category == "beam" && (sw - w).abs() < 0.05 && (sd - d).abs() < 0.05);
         let (w, d) = profile.as_ref().map_or((w, d), |(_, sw, sd, _)| (*sw, *sd));
-        let profile = profile.map(|(p, ..)| p);
+        let profile = match &rolled {
+            Some(t) => t.profile.clone(),
+            None => profile.map(|(p, ..)| p),
+        };
         let round = profile.as_ref().map_or(found.round, |p| p.shape == crate::profiles::Shape::Chs);
         let tray = tray_props.get(&id).copied().filter(|t| t.check("", category, w, d, round).is_ok());
         let same = |k: &RunType| {
@@ -3682,13 +3749,15 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
         let height = |z: f64| ((z - elevation(level)) * 1000.0).round() / 1000.0 + 0.0;
         // The body is the centre line; the justification BIMCraft wrote puts the heights back on the line they were typed at.
         let justify = run_props.get(&id).and_then(|(j, _)| *j).unwrap_or(Justify::Centre);
-        let g = crate::runs::Geom { a: found.start, b: found.end, width: w, depth: d, round: found.round, turn: 0.0 };
+        let (from_at, to_at, roll) = rolled.as_ref().map_or((found.start, found.end, 0.0), |t| (t.start, t.end, t.angle));
+        let mut g = crate::runs::Geom { a: from_at, b: to_at, width: w, depth: d, round: found.round, turn: 0.0, roll: None };
+        g.turned(roll);
         let shift = match justify {
             Justify::Top => g.half(),
             Justify::Centre => 0.0,
             Justify::Bottom => -g.half(),
         };
-        let (z0, z1) = (height(found.start[2] + shift), height(found.end[2] + shift));
+        let (z0, z1) = (height(from_at[2] + shift), height(to_at[2] + shift));
         let system = l
             .group
             .get(&id)
@@ -3701,14 +3770,15 @@ fn from_file(file: &File, name: &str, seed: u64, budget: &Budget) -> Result<Impo
             imported: None,
             type_name,
             level,
-            start: micron(r.flat(found.start)),
-            end: micron(r.flat(found.end)),
+            start: micron(r.flat(from_at)),
+            end: micron(r.flat(to_at)),
             offset: z0,
             end_offset: ((z1 - z0).abs() > 1e-6).then_some(z1),
             justify,
             join: true,
             system,
             angle: 0.0,
+            roll,
             insulation: insulated.get(&id).cloned().map(|mut i| {
                 if !m.materials.contains_key(&i.material) {
                     i.material.clear();

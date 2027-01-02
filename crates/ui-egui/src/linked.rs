@@ -133,6 +133,11 @@ impl BimApp {
         true
     }
 
+    /// The linked element picked: its link, and its GUID in the linked file.
+    pub(crate) fn linked_pick(&self) -> Option<(Id, Guid)> {
+        self.linked.picked.filter(|_| self.selection.is_empty())
+    }
+
     /// The linked element picked, by its id in the views; none once anything is selected, or its link is gone.
     pub(crate) fn picked_linked(&self) -> Option<Id> {
         let (link, guid) = self.linked.picked.filter(|_| self.selection.is_empty())?;

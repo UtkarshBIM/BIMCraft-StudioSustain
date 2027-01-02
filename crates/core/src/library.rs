@@ -87,6 +87,10 @@ pub enum Kind {
     CoordinatePoint,
     /// A print set: views and sheets printed together.
     PrintSet,
+    /// A revision, by its number.
+    Revision,
+    /// A way of measuring areas.
+    AreaScheme,
     /// A publishing set: print sets in folders, each written as a format.
     PublishSet,
     /// A classification table loaded into the project.
@@ -136,6 +140,8 @@ impl Kind {
             Kind::Location => ui_msg!("location").into(),
             Kind::CoordinatePoint => "coordinate point".into(),
             Kind::PrintSet => ui_msg!("print set").into(),
+            Kind::Revision => ui_msg!("revision").into(),
+            Kind::AreaScheme => ui_msg!("area scheme").into(),
             Kind::PublishSet => ui_msg!("publishing set").into(),
             Kind::Classification => "classification table".into(),
         }
@@ -182,6 +188,8 @@ impl Kind {
             "location" => Kind::Location,
             "coordinate-point" => Kind::CoordinatePoint,
             "print-set" => Kind::PrintSet,
+            "revision" => Kind::Revision,
+            "area-scheme" => Kind::AreaScheme,
             "publish-set" => Kind::PublishSet,
             _ => Kind::Type(s.strip_prefix("type:")?.to_string()),
         })
@@ -230,6 +238,8 @@ impl fmt::Display for Kind {
             Kind::Location => f.write_str("location"),
             Kind::CoordinatePoint => f.write_str("coordinate-point"),
             Kind::PrintSet => f.write_str("print-set"),
+            Kind::Revision => f.write_str("revision"),
+            Kind::AreaScheme => f.write_str("area-scheme"),
             Kind::PublishSet => f.write_str("publish-set"),
             Kind::Classification => f.write_str("classification"),
         }
@@ -963,6 +973,8 @@ impl Model {
         let points = crate::coordinates::Point::ALL.map(|p| p.name().to_string());
         add(Kind::CoordinatePoint, &mut points.iter());
         add(Kind::PrintSet, &mut self.print_sets.keys());
+        add(Kind::Revision, &mut self.revisions.keys());
+        add(Kind::AreaScheme, &mut self.area_schemes.keys());
         add(Kind::PublishSet, &mut self.publish_sets.keys());
         out
     }
@@ -1519,7 +1531,13 @@ impl Model {
 /// Each name `g` holds of a library entry, given to `f` with what it names, which may put another in its place: a view's
 /// template, filters, phase, phase filter, design options, its linework's line styles and the CAD drawings whose layers it hides.
 pub(crate) fn graphics_refs(g: &mut crate::graphics::Graphics, f: &mut dyn FnMut(&Kind, &mut String)) {
-    for o in g.categories.values_mut().chain(g.elements.values_mut()).chain(g.filters.iter_mut().map(|a| &mut a.over)) {
+    for o in g
+        .categories
+        .values_mut()
+        .chain(g.elements.values_mut())
+        .chain(g.filters.iter_mut().map(|a| &mut a.over))
+        .chain(g.links.values_mut().flat_map(crate::graphics::LinkGraphics::overrides_mut))
+    {
         for name in o.patterns_mut() {
             f(&Kind::FillPattern, name);
         }
@@ -1529,6 +1547,12 @@ pub(crate) fn graphics_refs(g: &mut crate::graphics::Graphics, f: &mut dyn FnMut
     }
     for a in &mut g.filters {
         f(&Kind::ViewFilter, &mut a.filter);
+    }
+    if let Some(s) = &mut g.area_scheme {
+        f(&Kind::AreaScheme, s);
+    }
+    if let Some(k) = &mut g.colours {
+        f(&Kind::Parameter, &mut k.by);
     }
     if let Some(p) = &mut g.phase {
         f(&Kind::Phase, p);
@@ -1621,6 +1645,9 @@ impl crate::model::Element {
         }
         match self {
             Element::Wall(w) => {
+                if let Some(s) = &mut w.stack {
+                    f(&Kind::Type(category.clone()), &mut s.type_name);
+                }
                 f(&Kind::Type(category), &mut w.type_name);
                 if let Some(c) = &mut w.curtain {
                     c.names_mut(f);
@@ -1682,7 +1709,14 @@ impl crate::model::Element {
                     f(&Kind::Parameter, label);
                 }
             }
-            Element::DetailLine(l) => f(&Kind::LineStyle, &mut l.style),
+            Element::DetailLine(l) => {
+                f(&Kind::LineStyle, &mut l.style);
+                // One typed that is no revision of the project's stays as typed.
+                if let Some(r) = &mut l.revision {
+                    f(&Kind::Revision, r);
+                }
+            }
+            Element::Area(a) => f(&Kind::AreaScheme, &mut a.scheme),
             Element::DetailGroup(g) => f(&Kind::DetailGroup, &mut g.type_name),
             Element::ModelGroup(g) => f(&Kind::ModelGroup, &mut g.type_name),
             Element::RepeatingDetail(r) => f(&Kind::DetailGroup, &mut r.type_name),
@@ -1717,7 +1751,14 @@ impl crate::model::Element {
                 }
             }
             // Neither the built-in one nor none is an entry of the library.
-            Element::Sheet(sh) if !sh.title_block.is_empty() && !sh.has_no_title_block() => f(&Kind::TitleBlock, &mut sh.title_block),
+            Element::Sheet(sh) => {
+                if !sh.title_block.is_empty() && !sh.has_no_title_block() {
+                    f(&Kind::TitleBlock, &mut sh.title_block);
+                }
+                for r in &mut sh.revisions {
+                    f(&Kind::Revision, r);
+                }
+            }
             Element::Spot(sp) => {
                 if let Some(t) = &mut sp.type_name {
                     f(if sp.coordinate { &Kind::SpotCoordinateType } else { &Kind::SpotElevationType }, t);
@@ -1833,6 +1874,10 @@ impl Model {
         }
         for l in t.wall.values_mut().filter_map(|x| x.curtain.as_mut()) {
             l.names_mut(f);
+        }
+        // A stacked wall type's parts.
+        for part in t.wall.values_mut().flat_map(|x| x.stack.iter_mut()) {
+            f(&Kind::Type("wall".into()), &mut part.type_name);
         }
         // A wall type's framing type, and a floor's or a roof's.
         for framing in t.wall.values_mut().filter_map(|x| x.framing.as_mut()) {

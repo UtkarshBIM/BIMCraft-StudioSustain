@@ -19,6 +19,8 @@ pub(crate) struct EditPoint {
     pub(crate) at: P3,
     pub(crate) plane: Option<CursorPlane>,
     pub(crate) snap: Option<&'static str>,
+    /// What it is in line with.
+    pub(crate) guides: bimcraft_core::guides3d::Guides,
 }
 
 /// The shadow of an element: its outline in plan between two heights.
@@ -68,7 +70,7 @@ impl BimApp {
         let under = o.picker.as_ref().and_then(|p| p.surface(scene, &cam, at));
         // Level, away from a side: the height of the surface under the cursor.
         if self.tool == Tool::Level {
-            return under.map(|u| EditPoint { at: u.at.map(|v| v.round() + 0.0), plane: None, snap: None });
+            return under.map(|u| EditPoint { at: u.at.map(|v| v.round() + 0.0), plane: None, snap: None, guides: [None; 3] });
         }
         let first = self.edit_first();
         let held = first.and_then(|f| o.plane.filter(|(q, _)| *q == f)).map(|(_, p)| p);
@@ -83,7 +85,15 @@ impl BimApp {
         let from: Vec<P2> = first.into_iter().collect();
         let f = snap3d(base, &cam, at, o.ppp, q, plane, &from, square, &self.snaps_now());
         let snap = (!matches!(f.kind, Kind::Free)).then(|| f.kind.name());
-        Some(EditPoint { at: [f.at.0, f.at.1, plane.z], plane: Some(plane), snap })
+        // What is moved is still where it was: it lends nothing. A turn's ray lines up with nothing either.
+        let (at, guides) = match scene.filter(|_| self.vertical_tool()) {
+            Some(scene) => {
+                let g = Lines::of(base, scene, &cam, o, &self.snaps_now(), &self.selection);
+                g.drawn(f, plane.z, &from, square)
+            }
+            None => ([f.at.0, f.at.1, plane.z], [None; 3]),
+        };
+        Some(EditPoint { at, plane: Some(plane), snap, guides })
     }
 
     /// The point on the plane facing the camera, through `origin` square to `normal`, at pixel `at`: a corner the view shows
@@ -139,7 +149,23 @@ impl BimApp {
             q = if ds.abs() >= dz.abs() { at_plane(s_of(q), b[2]) } else { at_plane(s_of(b), q[2]) };
             snap = Some(bimcraft_i18n::msg!("Constrained"));
         }
-        Some(EditPoint { at: q.map(|v| (v * 1e3).round() / 1e3 + 0.0), plane: None, snap })
+        // Nothing there to snap to: in line with what is near, along the side and up, or the one way Shift leaves.
+        let mut guides = [None; 3];
+        let constrained = snap == Some(bimcraft_i18n::msg!("Constrained"));
+        if let Some(scene) = scene.filter(|_| snap.is_none() || constrained) {
+            let k = usize::from(along[1].abs() > along[0].abs());
+            let mut free = [false, false, true];
+            free[k] = true;
+            if let (true, Some(b)) = (constrained, self.orbit.base3) {
+                let up = (q[2] - b[2]).abs() > TOL;
+                (free[k], free[2]) = (!up, up);
+            }
+            let lines = Lines::of(base, scene, cam, o, &self.snaps_now(), &self.selection);
+            guides = lines.align(self.orbit.base3.into_iter().collect::<Vec<_>>().as_slice(), [q, q], free);
+            let by = bimcraft_core::guides3d::moved(&guides);
+            q = std::array::from_fn(|i| q[i] + by[i]);
+        }
+        Some(EditPoint { at: q.map(|v| (v * 1e3).round() / 1e3 + 0.0), plane: None, snap, guides })
     }
 
     /// The tool's first point, in plan, once clicked: Move's or Copy's base, Rotate's start ray, a drawn mirror axis's start.
@@ -315,6 +341,9 @@ impl BimApp {
             }
         }
         let Some(q) = q else { return };
+        if let Some(e) = &point {
+            lines::paint(p, m, &e.guides, q, screen);
+        }
         let at = screen(q);
         if !at.is_finite() {
             return;

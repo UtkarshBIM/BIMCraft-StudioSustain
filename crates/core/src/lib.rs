@@ -7,6 +7,9 @@ pub mod align;
 #[cfg(test)]
 mod align_tests;
 pub mod alignment;
+#[cfg(test)]
+mod area_tests;
+pub mod areas;
 pub mod assets;
 #[cfg(test)]
 mod assets_tests;
@@ -50,6 +53,7 @@ pub mod cloud;
 #[cfg(test)]
 mod cloud_tests;
 pub mod codes;
+pub mod colours;
 mod commands;
 #[cfg(test)]
 mod component_dims_tests;
@@ -87,6 +91,9 @@ pub mod draw;
 pub mod drawing_plane;
 #[cfg(test)]
 mod dry_run_tests;
+pub mod ducts;
+#[cfg(test)]
+mod ducts_tests;
 pub mod dxf;
 #[cfg(test)]
 mod eberick_tests;
@@ -188,6 +195,7 @@ mod glue_tests;
 pub mod graphics;
 pub mod grids;
 pub mod groups;
+pub mod guides3d;
 pub mod handles;
 pub mod headings;
 #[cfg(test)]
@@ -223,6 +231,8 @@ pub mod lines;
 pub mod link;
 #[cfg(test)]
 mod link_dims_tests;
+#[cfg(test)]
+mod link_graphics_tests;
 #[cfg(test)]
 mod links_tests;
 pub mod loads;
@@ -314,6 +324,9 @@ pub mod render;
 #[cfg(test)]
 mod renovation_tests;
 pub mod reservoir;
+pub mod revisions;
+#[cfg(test)]
+mod roll_tests;
 #[cfg(test)]
 mod roof_slopes_tests;
 #[cfg(test)]
@@ -370,6 +383,9 @@ pub mod snap;
 #[cfg(test)]
 mod spot_coordinate_tests;
 pub mod spots;
+pub mod stacks;
+#[cfg(test)]
+mod stacks_tests;
 pub mod stairs;
 pub mod standards;
 pub mod step;

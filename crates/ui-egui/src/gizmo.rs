@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 
 use bimcraft_core::geom::P2;
+use bimcraft_core::guides3d::Guides;
 use bimcraft_core::model::{Id, Model};
 use bimcraft_core::view3d::{Camera, P3, Scene};
 use egui::{Color32, Pos2, Stroke, StrokeKind, Vec2, vec2};
@@ -128,6 +129,15 @@ impl Gizmo {
             Change::By(d) => d.iter().all(|v| v.is_finite()),
             Change::Turn(a) => a.is_finite(),
         })
+    }
+
+    /// `change` lined up with what `align` finds near the box it leaves, along the arrow held, or over the level by the middle.
+    pub(crate) fn lined_up(&self, part: Part, change: Change, align: impl Fn([P3; 2], [bool; 3]) -> Guides) -> (Change, Guides) {
+        let (Change::By(d), true) = (change, part != Part::Turn) else { return (change, [None; 3]) };
+        let free = std::array::from_fn(|k| if let Part::Axis(a) = part { a == k } else { k < 2 });
+        let guides = align(self.bounds.map(|c| std::array::from_fn(|k| c[k] + d[k])), free);
+        let by = bimcraft_core::guides3d::moved(&guides);
+        (Change::By(std::array::from_fn(|k| ((d[k] + by[k]) * 1e3).round() / 1e3)), guides)
     }
 
     /// The command that change is. None for no change.

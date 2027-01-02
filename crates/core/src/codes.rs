@@ -631,6 +631,14 @@ pub fn sections() -> &'static [SectionDef] {
             ),
             s(
                 Mechanical,
+                "duct_sizing",
+                ui_msg!("Duct Sizing"),
+                ui_msg!("The friction a metre of duct may lose, the fastest air by the duct's role, and the sizes made."),
+                &["duct_size"],
+                check_as::<crate::ducts::DuctRules>,
+            ),
+            s(
+                Mechanical,
                 "design_conditions",
                 ui_msg!("Design Conditions"),
                 ui_msg!("Indoor temperatures and humidity for heating and cooling."),

@@ -68,6 +68,11 @@ impl<'a> Rooms<'a> {
         self.quantities.get_or_init(|| crate::quantities::Index::new(self.m))
     }
 
+    /// The outlines of `level`'s room-bounding walls in plan, by id, as its rooms are measured to their faces.
+    pub fn wall_rings(&self, level: Guid) -> Vec<(Id, Vec<P2>)> {
+        self.plan(level, RoomArea::Finish).walls.iter().map(|(id, ring, _)| (*id, ring.clone())).collect()
+    }
+
     fn plan(&self, level: Guid, at: RoomArea) -> Arc<Plan> {
         let key = (level, at == RoomArea::Finish);
         if let Some(plan) = self.plans.borrow().get(&key) {

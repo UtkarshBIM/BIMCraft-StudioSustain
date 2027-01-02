@@ -77,9 +77,9 @@ fn footing_frame(m: &Model, col: &Column, bottom: f64) -> Frame {
 
 /// The frame of beam `host` (its centre line's start, along it, across it and up), over its level; none for what has no type.
 pub(crate) fn beam_frame(m: &Model, host: &Element) -> Option<Located> {
-    let g = m.run_geom(host)?;
+    let g = m.run_geom(host)?.own();
     let along = unit(sub(g.b, g.a));
-    let across = unit([-along[1], along[0], 0.0]);
+    let across = if g.roll.is_some() { g.across() } else { unit([-along[1], along[0], 0.0]) };
     let up = crate::view3d::cross(along, across);
     let level = m.level_of(host).map_or(0.0, |l| m.elevation(l));
     let frame = Frame { o: [g.a[0], g.a[1], g.a[2] - level], a: along, b: across, c: up };

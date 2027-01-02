@@ -151,6 +151,52 @@ pub struct Geom {
     pub round: bool,
     /// Upright, the way its width runs, degrees counter-clockwise from east.
     pub turn: f64,
+    /// Its section turned about its line: then `width` and `depth` are those of the upright box round it, which a plan, a clash and
+    /// a cut of its outline take, and its own are here.
+    pub roll: Option<Roll>,
+}
+
+/// A section turned about its run's line: how far, degrees, clockwise as seen looking along it, and its own width and depth.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Roll {
+    pub angle: f64,
+    pub width: f64,
+    pub depth: f64,
+}
+
+impl Roll {
+    /// The cosine and the sine of its angle, exact at the quarter turns.
+    fn turn(&self) -> (f64, f64) {
+        match self.angle.rem_euclid(360.0) {
+            0.0 => (1.0, 0.0),
+            90.0 => (0.0, 1.0),
+            180.0 => (-1.0, 0.0),
+            270.0 => (0.0, -1.0),
+            a => (a.to_radians().cos(), a.to_radians().sin()),
+        }
+    }
+
+    /// A point of the section, `x` to the left of the way the run goes and `y` up, where the turn puts it.
+    fn at(&self, p: P2) -> P2 {
+        let (c, s) = self.turn();
+        P2(p.0 * c - p.1 * s, p.0 * s + p.1 * c)
+    }
+
+    /// Whether it is turned by quarters, so a rectangle stays one.
+    fn square(&self) -> bool {
+        self.angle.rem_euclid(90.0) == 0.0
+    }
+
+    fn piece(&self, piece: &Piece) -> Piece {
+        match piece {
+            Piece::Rect(lo, hi) if self.square() => {
+                let (a, b) = (self.at(*lo), self.at(*hi));
+                Piece::Rect(P2(a.0.min(b.0), a.1.min(b.1)), P2(a.0.max(b.0), a.1.max(b.1)))
+            }
+            Piece::Rect(lo, hi) => Piece::Convex([*lo, P2(hi.0, lo.1), *hi, P2(lo.0, hi.1)].map(|p| self.at(p)).to_vec()),
+            Piece::Convex(pts) => Piece::Convex(pts.iter().map(|p| self.at(*p)).collect()),
+        }
+    }
 }
 
 impl Geom {
@@ -160,7 +206,16 @@ impl Geom {
         let base = m.elevation(r.level);
         let (z0, z1) = (base + r.offset, base + r.end_offset.unwrap_or(r.offset));
         let depth = if t.round { t.width } else { t.depth };
-        let g = Geom { a: [r.start.0, r.start.1, z0], b: [r.end.0, r.end.1, z1], width: t.width, depth, round: t.round, turn: r.angle };
+        let mut g = Geom {
+            a: [r.start.0, r.start.1, z0],
+            b: [r.end.0, r.end.1, z1],
+            width: t.width,
+            depth,
+            round: t.round,
+            turn: r.angle,
+            roll: None,
+        };
+        g.turned(r.roll);
         // Upright, it has no top or bottom to be the line.
         let shift = match r.justify {
             Justify::Top => -g.half(),
@@ -191,14 +246,45 @@ impl Geom {
         if plan > TOL { self.depth / 2.0 * self.length() / plan } else { 0.0 }
     }
 
-    /// The way its width runs, level: to the left of the way it runs, or, upright, as it is turned.
+    /// Its section turned `angle` degrees about its line, and the box round it: a round one and an upright one are as they were.
+    pub(crate) fn turned(&mut self, angle: f64) {
+        if angle == 0.0 || !angle.is_finite() || self.vertical() || self.round {
+            return;
+        }
+        let (width, depth) = (self.width, self.depth);
+        let roll = Roll { angle, width, depth };
+        let (c, s) = roll.turn();
+        (self.width, self.depth) = (width * c.abs() + depth * s.abs(), width * s.abs() + depth * c.abs());
+        self.roll = Some(roll);
+    }
+
+    /// With its own section's width and depth, which run along [`Geom::across`] and square to it: a turned one's not the upright
+    /// box round it.
+    pub fn own(&self) -> Geom {
+        self.roll.map_or(*self, |r| Geom { width: r.width, depth: r.depth, ..*self })
+    }
+
+    /// Whether its width and depth are its section's, a rectangle's: not turned, or by quarters.
+    pub fn upright_section(&self) -> bool {
+        self.roll.is_none_or(|r| r.square())
+    }
+
+    /// The way its width runs: level, to the left of the way it runs, unless its section is turned about its line; or, upright, as
+    /// it is turned.
     pub fn across(&self) -> P3 {
         if self.vertical() {
             let u = heading(self.turn);
             return [u.0, u.1, 0.0];
         }
         let n = self.along().perp();
-        [n.0, n.1, 0.0]
+        let n = [n.0, n.1, 0.0];
+        match self.roll {
+            None => n,
+            Some(r) => {
+                let (c, s) = r.turn();
+                add(mul(n, c), mul(cross(unit(sub(self.b, self.a)), n), s))
+            }
+        }
     }
 
     /// Along it in plan: east when upright.
@@ -270,6 +356,8 @@ impl Geom {
         let g = way * ((self.b[2] - self.a[2]) / self.plan_length());
         let z = self.a[2] - g.dot(P2(self.a[0], self.a[1]));
         let run = [b.0 - a.0, b.1 - a.1, g.dot(b - a)];
+        let turned: Vec<Piece> = self.roll.map(|r| pieces.iter().map(|p| r.piece(p)).collect()).unwrap_or_default();
+        let pieces = if turned.is_empty() { pieces } else { &turned };
         pieces
             .iter()
             .filter_map(|piece| match piece {
@@ -718,6 +806,8 @@ pub(crate) fn clip_tube(tris: Vec<[P3; 3]>, caps: usize, cuts: &[(P2, P2, P2)]) 
         if rim.len() < 3 {
             continue;
         }
+        // An end that lay in the plane already is the face made here: once is enough.
+        flat.retain(|t| t.iter().any(|q| d(*q).abs() > EPS));
         let middle = rim.values().fold([0.0; 3], |s, p| std::array::from_fn(|i| s[i] + p[i] / rim.len() as f64));
         let along = (p1 - p0).unit();
         let mut ring: Vec<P3> = rim.into_values().collect();
@@ -809,6 +899,7 @@ mod tests {
             join: true,
             system: String::new(),
             angle: 0.0,
+            roll: 0.0,
             params: Default::default(),
         }
     }

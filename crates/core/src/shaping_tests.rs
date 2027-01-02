@@ -658,6 +658,68 @@ fn a_stair_a_ramp_and_a_curtain_wall_s_grid_drag_in_the_3d_view() {
     close(lines(&s, "horizontal")[0], across[0] + 150.0, 1.0);
 }
 
+#[test]
+fn a_turned_or_staggered_curtain_wall_has_points_to_drag() {
+    use crate::curtain::{CurtainLayout, Direction, layout};
+    use crate::handles::{self, Handle};
+    let mut s = Session::new();
+    // Diamonds, and a brick bond.
+    for (name, angle, rows) in
+        [("Diamond", 45.0, json!({"segments": [1000.0]})), ("Brick", 0.0, json!({"segments": [1000.0, 1000.0], "offsets": [0.0, 500.0]}))]
+    {
+        let l: CurtainLayout = s.model.types.wall["Curtain Wall"].curtain.clone().unwrap();
+        let mut v = serde_json::to_value(&l).unwrap();
+        let d = serde_json::to_value(Direction { segments: vec![1000.0], ..l.columns.clone() }).unwrap();
+        v["columns"] = d.clone();
+        v["rows"] = d;
+        for (k, x) in rows.as_object().unwrap() {
+            v["rows"][k] = x.clone();
+        }
+        let n = v["rows"]["segments"].as_array().unwrap().len();
+        v["angle"] = json!(angle);
+        let panel = l.panels.iter().flatten().flatten().next().unwrap();
+        let pick = serde_json::to_value(l.vertical.iter().flatten().flatten().next().unwrap()).unwrap();
+        v["panels"] = json!(vec![json!([panel]); n]);
+        v["vertical"] = json!(vec![json!([pick]); n]);
+        v["horizontal"] = json!(vec![json!([pick]); n]);
+        run(&mut s, "type", json!({"category": "wall", "name": name, "curtain": v}));
+        let wall = one(&run(&mut s, "wall", json!({"points": [[0, 9000], [9000, 9000]], "height": 6000, "type": name})));
+        let made = |s: &Session| layout(&s.model, s.model.wall(wall).unwrap());
+        assert!(made(&s).free);
+        let parts = made(&s).parts.len();
+        let held = handles::of(&s.model, wall);
+        for h in [Handle::Column(0), Handle::Row(0), Handle::PatternAlong, Handle::PatternUp, Handle::PatternTurn] {
+            assert!(held.iter().any(|(x, _)| *x == h), "{name}: {h:?}");
+        }
+        // A line goes as far square to itself as it is dragged, and the rest stay.
+        let (k, line) = made(&s).columns.iter().enumerate().skip(1).map(|(k, x)| (k, x.index)).nth(2).unwrap();
+        let was = made(&s).columns[k].from;
+        let on = handles::line_of(&s.model, s.model.wall(wall).unwrap(), line, true).unwrap();
+        drag(&mut s, wall, on, [200.0, 0.0, 200.0]);
+        let now: Vec<f64> = made(&s).columns.iter().map(|x| x.from).collect();
+        let want = was + if angle == 0.0 { 200.0 } else { 200.0 * 0.5_f64.sqrt() };
+        assert!(now.iter().any(|x| (x - want).abs() < 1.5), "{name}: {was} to {want}: {now:?}");
+        // The whole pattern goes on with its hold, and back.
+        drag(&mut s, wall, Handle::PatternAlong, [300.0, 0.0, 0.0]);
+        drag(&mut s, wall, Handle::PatternUp, [0.0, 0.0, 250.0]);
+        let moved = s.model.wall(wall).unwrap().curtain.as_ref().unwrap().pattern.unwrap();
+        let (sin, cos) = f64::to_radians(angle).sin_cos();
+        close(moved.columns, 300.0 * cos + 250.0 * sin, 1.0);
+        close(moved.rows, -300.0 * sin + 250.0 * cos, 1.0);
+        assert!(made(&s).parts.len() > parts / 2);
+        drag(&mut s, wall, Handle::PatternTurn, [0.0, 0.0, 200.0]);
+        let turned = made(&s).turn.to_degrees();
+        // Its hold is 1000 mm out on the line nearest level: a diamond's goes down to the right.
+        close(turned, if angle == 0.0 { 11.5 } else { 54.5 }, 0.1);
+        run(&mut s, "curtain_pattern", json!({"wall": wall, "reset": true}));
+        close(made(&s).turn.to_degrees(), angle, 1e-9);
+        // Its glass and its bars cover it as they did, whatever was moved.
+        assert!(s.execute("curtain_pattern", &json!({"wall": wall, "angle": 1e9})).is_err());
+    }
+    let plain = one(&run(&mut s, "wall", json!({"points": [[0, 0], [9000, 0]], "height": 6000, "type": "Curtain Wall"})));
+    assert!(s.execute("curtain_pattern", &json!({"wall": plain, "angle": 10})).is_err());
+}
+
 fn parameter(s: &Session, id: Id, name: &str) -> f64 {
     s.model.families[&component(s, id).family].parameters.iter().find(|p| p.name == name).and_then(|p| p.value.as_f64()).unwrap()
 }

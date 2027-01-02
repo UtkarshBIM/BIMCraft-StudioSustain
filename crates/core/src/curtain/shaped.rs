@@ -14,7 +14,7 @@ use std::collections::HashMap;
 
 use crate::geom::{self, P2};
 
-use super::{Address, CurtainLayout, Direction, MullionPick, Span, divide};
+use super::{Address, CurtainEdits, CurtainLayout, Direction, GridWay, MullionPick, Span, by_hand, divide};
 
 /// What a face's piece smaller than this is: none, mm².
 const SLIVER: f64 = 100.0;
@@ -246,42 +246,75 @@ pub(crate) struct Raw {
     pub rect: [f64; 4],
 }
 
-/// The spans a direction lays over `from..to` of the pattern's frame, shifted `shift` mm on, cut where they'd pass either
-/// end. The spans keep their names, so a part keeps its place whatever the shift.
-pub(crate) fn shifted(d: &Direction, from: f64, to: f64, shift: f64) -> Vec<Span> {
+/// What one wall does to its pattern by hand: its columns and its rows moved on, and its lines moved and added.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Hand<'a> {
+    pub shift: [f64; 2],
+    pub edits: Option<&'a CurtainEdits>,
+    /// Whether the pattern is laid with its columns and rows changing places ([`transposed`]).
+    pub flipped: bool,
+}
+
+impl Hand<'_> {
+    fn lines(&self, spans: &mut Vec<Span>, way: GridWay, length: f64, count: usize) {
+        let way = match (way, self.flipped) {
+            (GridWay::Vertical, true) => GridWay::Horizontal,
+            (GridWay::Horizontal, true) => GridWay::Vertical,
+            (way, false) => way,
+        };
+        if let Some(e) = self.edits.filter(|e| !e.grids.is_empty()) {
+            by_hand(spans, e, way, length, count);
+        }
+    }
+}
+
+/// What a turned or staggered pattern lays: its rows, each row's columns, its parts, every place of it, and where its first row's columns
+/// and its rows are measured from.
+pub(crate) struct Laid {
+    pub rows: Vec<Span>,
+    pub columns: Vec<Vec<Span>>,
+    pub parts: Vec<Raw>,
+    pub places: Vec<Address>,
+    pub from: [f64; 2],
+}
+
+/// The spans direction `way` lays over `from..to` of the pattern's frame, shifted `shift` mm on, cut where they'd pass either
+/// end, and where they are measured from. The spans keep their names, so a part keeps its place whatever the shift.
+fn shifted(d: &Direction, from: f64, to: f64, shift: f64, hand: &Hand, way: GridWay) -> (Vec<Span>, f64) {
     let module: f64 = d.segments.iter().sum();
     let length = to - from;
     if !(module > 0.0 && length > 0.0) {
-        return Vec::new();
+        return (Vec::new(), from);
     }
     let s = shift.rem_euclid(module);
-    let moved = |spans: Vec<Span>, by: f64| -> Vec<Span> {
-        spans
-            .into_iter()
-            .filter_map(|mut x| {
-                let (a, b) = (x.from + by, x.to + by);
-                if b <= from + super::SAME || a >= to - super::SAME {
-                    return None;
-                }
-                x.whole &= a >= from - super::SAME && b <= to + super::SAME;
-                (x.from, x.to) = (a.max(from), b.min(to));
-                Some(x)
-            })
-            .collect()
-    };
-    if s < super::SAME || module - s < super::SAME {
-        return moved(divide(d, length), from);
-    }
+    let plain = s < super::SAME || module - s < super::SAME;
     // Laid over a module more, from a module before, and moved on by the shift.
-    moved(divide(d, length + module), from + s - module)
+    let (long, by) = if plain { (length, from) } else { (length + module, from + s - module) };
+    let mut spans = divide(d, long);
+    hand.lines(&mut spans, way, long, d.segments.len());
+    let moved = spans
+        .into_iter()
+        .filter_map(|mut x| {
+            let (a, b) = (x.from + by, x.to + by);
+            if b <= from + super::SAME || a >= to - super::SAME {
+                return None;
+            }
+            x.whole &= a >= from - super::SAME && b <= to + super::SAME;
+            (x.from, x.to) = (a.max(from), b.min(to));
+            Some(x)
+        })
+        .collect();
+    (moved, by)
 }
 
 /// How a turned or staggered pattern divides a region whose box, in the pattern's own frame, is `lo` to `hi`: the rows, and each
-/// row's columns.
-pub(crate) fn rows_and_columns(l: &CurtainLayout, lo: P2, hi: P2) -> (Vec<Span>, Vec<Vec<Span>>) {
-    let rows = divide(&l.rows, hi.1 - lo.1).into_iter().map(|r| Span { from: r.from + lo.1, to: r.to + lo.1, ..r }).collect::<Vec<_>>();
-    let columns = rows.iter().map(|r| shifted(&l.columns, lo.0, hi.0, l.rows.offset(r.seg))).collect();
-    (rows, columns)
+/// row's columns, and where the first row's columns and the rows are measured from.
+fn rows_and_columns(l: &CurtainLayout, lo: P2, hi: P2, hand: &Hand) -> (Vec<Span>, Vec<Vec<Span>>, [f64; 2]) {
+    let (rows, up) = shifted(&l.rows, lo.1, hi.1, hand.shift[1], hand, GridWay::Horizontal);
+    let columns: Vec<(Vec<Span>, f64)> =
+        rows.iter().map(|r| shifted(&l.columns, lo.0, hi.0, l.rows.offset(r.seg) + hand.shift[0], hand, GridWay::Vertical)).collect();
+    let along = columns.first().map_or(lo.0, |c| c.1);
+    (rows, columns.into_iter().map(|c| c.0).collect(), [along, up])
 }
 
 /// What a turned or staggered pattern lays over a region whose box in its own frame is `lo` to `hi`, before it's cut to it: each
@@ -293,17 +326,25 @@ pub(crate) fn free(
     hi: P2,
     width_of: &dyn Fn(&str) -> f64,
     edits: &HashMap<Address, Option<&str>>,
-) -> (Vec<Span>, Vec<Vec<Span>>, Vec<Raw>, Vec<Address>) {
+    hand: &Hand,
+) -> Laid {
     if l.columns.staggered() && !l.rows.staggered() {
         // Its columns staggered: its rows' way laid as columns, and turned back.
         let t = transposed(l);
         let theirs: HashMap<Address, Option<&str>> = edits.iter().map(|(a, v)| (swapped(*a), *v)).collect();
-        let (rows, columns, laid, places) = free(&t, P2(lo.1, lo.0), P2(hi.1, hi.0), width_of, &theirs);
-        let laid = laid.into_iter().map(|x| Raw { address: swapped(x.address), rect: [x.rect[2], x.rect[3], x.rect[0], x.rect[1]], ..x });
+        let turned = Hand { shift: [hand.shift[1], hand.shift[0]], flipped: !hand.flipped, ..*hand };
+        let Laid { rows, columns, parts, places, from } = free(&t, P2(lo.1, lo.0), P2(hi.1, hi.0), width_of, &theirs, &turned);
+        let laid = parts.into_iter().map(|x| Raw { address: swapped(x.address), rect: [x.rect[2], x.rect[3], x.rect[0], x.rect[1]], ..x });
         let places = places.into_iter().map(swapped).collect();
-        return (columns.into_iter().next().unwrap_or_default(), vec![rows], laid.collect(), places);
+        return Laid {
+            rows: columns.into_iter().next().unwrap_or_default(),
+            columns: vec![rows],
+            parts: laid.collect(),
+            places,
+            from: [from[1], from[0]],
+        };
     }
-    let (rows, columns) = rows_and_columns(l, lo, hi);
+    let (rows, columns, from) = rows_and_columns(l, lo, hi, hand);
     let mut out = Vec::new();
     let mut places = Vec::new();
     let pick = |at: Address, p: Option<&MullionPick>| -> Option<String> {
@@ -391,7 +432,7 @@ pub(crate) fn free(
             }
         }
     }
-    (rows, columns, out, places)
+    Laid { rows, columns, parts: out, places, from }
 }
 
 /// A pattern with its columns and rows changing places.
@@ -514,9 +555,10 @@ mod tests {
     #[test]
     fn a_shift_moves_the_lines_and_keeps_their_names() {
         let d = Direction { segments: vec![1000.0], ..Default::default() };
-        let plain = shifted(&d, 0.0, 3000.0, 0.0);
+        let hand = Hand::default();
+        let (plain, _) = shifted(&d, 0.0, 3000.0, 0.0, &hand, GridWay::Vertical);
         assert_eq!(plain.iter().map(|s| s.from).collect::<Vec<_>>(), vec![0.0, 1000.0, 2000.0]);
-        let half = shifted(&d, 0.0, 3000.0, 500.0);
+        let (half, _) = shifted(&d, 0.0, 3000.0, 500.0, &hand, GridWay::Vertical);
         assert_eq!(
             half.iter().map(|s| (s.from, s.to)).collect::<Vec<_>>(),
             vec![(0.0, 500.0), (500.0, 1500.0), (1500.0, 2500.0), (2500.0, 3000.0)]

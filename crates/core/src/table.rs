@@ -13,6 +13,8 @@ use serde::ser::{SerializeStruct, Serializer};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use bimcraft_i18n::msg;
+
 use crate::geom::P2;
 use crate::model::{Element, Guid, MAX_COORD, MAX_TEXT, Model};
 use crate::pen::Pen;
@@ -36,6 +38,10 @@ pub enum TableKind {
     Table,
     Legend,
     Notes,
+    /// A plan's colours, each with what it stands for ([`crate::colours`]): made as it is drawn.
+    Colours,
+    /// A sheet's revisions ([`crate::revisions`]), likewise.
+    Revisions,
 }
 
 impl TableKind {
@@ -44,6 +50,8 @@ impl TableKind {
             TableKind::Table => "table",
             TableKind::Legend => "legend",
             TableKind::Notes => "notes",
+            TableKind::Colours => "colours",
+            TableKind::Revisions => "revisions",
         }
     }
 
@@ -52,7 +60,14 @@ impl TableKind {
             TableKind::Table => "TextTable",
             TableKind::Legend => "legend",
             TableKind::Notes => "note block",
+            TableKind::Colours => "colour legend",
+            TableKind::Revisions => "revision table",
         }
+    }
+
+    /// Whether its rows are always the model's, never its own.
+    pub fn live(self) -> bool {
+        matches!(self, TableKind::Colours | TableKind::Revisions)
     }
 
     fn is_table(&self) -> bool {
@@ -299,6 +314,9 @@ pub struct Table {
     /// The width a note block wraps at, or a table's asked width, mm; 0, as wide as the cells need.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub width: f64,
+    /// The plan whose colours a colour legend lists; none, the one it is in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<Guid>,
 }
 
 impl Table {
@@ -320,13 +338,43 @@ pub struct Shown {
     pub widths: Vec<f64>,
     pub title_height: f64,
     pub legend: bool,
+    /// A colour legend's colours, a row each.
+    pub swatches: Vec<[u8; 3]>,
 }
 
 /// A table as it reads now: each source worked out from the model, then each formula over the
 /// columns' totals. Nothing is stored back: a drawing always reads the model as it is.
 pub fn shown(m: &Model, t: &Table) -> Shown {
-    let source_rows: Vec<Vec<Cell>> =
-        if t.kind == TableKind::Legend && t.rows.is_empty() { legend_rows(m, &t.category, &t.types, &t.columns) } else { t.rows.clone() };
+    let mut live = None;
+    let mut swatches = Vec::new();
+    let word = |w: &str| m.language.word(w).to_string();
+    match t.kind {
+        TableKind::Colours => {
+            let view = t.source.unwrap_or(t.view);
+            let by = crate::colours::Colouring::of(m, view).map_or_else(String::new, |c| word(&c.scheme().by));
+            let (rows, colours): (Vec<Vec<Cell>>, Vec<[u8; 3]>) =
+                crate::colours::legend(m, view).into_iter().map(|(v, c)| (vec![Cell::literal(v)], c)).unzip();
+            swatches = colours;
+            live = Some((vec![by], rows));
+        }
+        TableKind::Revisions => {
+            let heads = [msg!("No."), msg!("Description"), msg!("Date"), msg!("Issued by")].map(word).to_vec();
+            let rows = crate::revisions::on_sheet(m, t.view)
+                .into_iter()
+                .map(|(n, r)| [n, &r.description, &r.date, &r.issued_by].map(Cell::literal).to_vec())
+                .collect();
+            live = Some((heads, rows));
+        }
+        _ => {}
+    }
+    let (live_heads, live_rows) = live.unzip();
+    let source_rows: Vec<Vec<Cell>> = if let Some(rows) = live_rows {
+        rows
+    } else if t.kind == TableKind::Legend && t.rows.is_empty() {
+        legend_rows(m, &t.category, &t.types, &t.columns)
+    } else {
+        t.rows.clone()
+    };
     let mut rows: Vec<Vec<String>> = source_rows
         .iter()
         .map(|r| {
@@ -346,12 +394,21 @@ pub fn shown(m: &Model, t: &Table) -> Shown {
     if t.kind == TableKind::Notes && !t.items.is_empty() {
         rows = t.items.iter().enumerate().map(|(i, item)| vec![format!("{}. {item}", i + 1)]).collect();
     }
-    let columns = if t.kind == TableKind::Notes { 1 } else { t.columns.len().max(rows.iter().map(Vec::len).max().unwrap_or(0)) };
+    let columns = if t.kind == TableKind::Notes {
+        1
+    } else if let Some(heads) = &live_heads {
+        heads.len()
+    } else {
+        t.columns.len().max(rows.iter().map(Vec::len).max().unwrap_or(0))
+    };
     let mut headings: Vec<String> = if t.kind == TableKind::Notes {
         Vec::new()
     } else {
         (0..columns).map(|i| t.columns.get(i).map_or_else(String::new, |c| c.heading.clone())).collect()
     };
+    if let Some(heads) = live_heads {
+        headings = heads;
+    }
     if t.kind == TableKind::Legend && headings.is_empty() {
         headings = vec!["Type".to_string(), "Thickness".to_string()];
     }
@@ -400,10 +457,18 @@ pub fn shown(m: &Model, t: &Table) -> Shown {
             }
         })
         .collect();
-    if t.kind == TableKind::Legend
-        && let Some(first) = widths.first_mut()
-    {
+    let legend = matches!(t.kind, TableKind::Legend | TableKind::Colours);
+    if legend && let Some(first) = widths.first_mut() {
         *first += 9.0;
+    }
+    // One worked out whole from the model is as wide as its title too, unless it is given a width.
+    let short = text_width(&t.title, t.style.title_height) + 2.0 * pad - widths.iter().sum::<f64>();
+    if matches!(t.kind, TableKind::Colours | TableKind::Revisions)
+        && t.width <= 0.0
+        && short > 0.0
+        && let Some(last) = widths.last_mut()
+    {
+        *last += short;
     }
     if t.width > 0.0 && columns == 1 {
         widths[0] = t.width;
@@ -414,7 +479,7 @@ pub fn shown(m: &Model, t: &Table) -> Shown {
             widths.iter_mut().for_each(|w| *w = (*w * k).max(8.0));
         }
     }
-    Shown { headings, rows, widths, title_height, legend: t.kind == TableKind::Legend }
+    Shown { headings, rows, widths, title_height, legend, swatches }
 }
 
 /// The width `text` takes at `height` mm, mm.
@@ -644,7 +709,7 @@ pub fn refresh(m: &Model, t: &mut Table) -> Result<(), String> {
         TableKind::Notes => {
             t.rows = t.items.iter().enumerate().map(|(i, item)| vec![Cell::literal(format!("{}. {item}", i + 1))]).collect()
         }
-        TableKind::Table => {}
+        TableKind::Table | TableKind::Colours | TableKind::Revisions => {}
     }
     check(m, t)
 }
@@ -726,6 +791,21 @@ pub fn check(m: &Model, t: &Table) -> Result<(), String> {
     if t.kind == TableKind::Notes && t.items.is_empty() && t.rows.is_empty() {
         return Err(format!("{who}: a note block needs items"));
     }
+    if t.source.is_some() && t.kind != TableKind::Colours {
+        return Err(format!("{who}: only a colour legend has a `source`"));
+    }
+    if t.kind.live() {
+        if !t.rows.is_empty() || !t.columns.is_empty() || !t.merges.is_empty() {
+            return Err(format!("{who}: its rows are the model's; it holds none of its own"));
+        }
+        if t.kind == TableKind::Colours && m.plan_level(t.source.unwrap_or(t.view)).is_none() {
+            return Err(format!("{who}: it lists the colours of a plan: say which (`of`)"));
+        }
+        if t.kind == TableKind::Revisions && m.sheet(t.view).is_none() {
+            return Err(format!("{who}: it lists a sheet's revisions, on that sheet"));
+        }
+        return Ok(());
+    }
     if t.kind != TableKind::Notes && (t.columns.is_empty() || t.rows.is_empty()) {
         return Err(format!("{who}: a table needs at least one column and one row"));
     }
@@ -801,7 +881,7 @@ pub fn draw(d: &mut Drawing, m: &Model, t: &Table) {
         d.stroke(vec![a, b], pen, INK, None, false);
     };
     if !t.title.trim().is_empty() {
-        let h = (t.style.title_height * sheet::DENSITY) as f32;
+        let h = d.px((t.style.title_height * sheet::DENSITY) as f32);
         d.text(&t.title, point(width / 2.0, sh.title_height / 2.0), h, INK);
         rule(d, point(0.0, sh.title_height), point(width, sh.title_height), Pen::MEDIUM);
     }
@@ -828,7 +908,7 @@ pub fn draw(d: &mut Drawing, m: &Model, t: &Table) {
             let merged: f64 = sh.widths.iter().skip(c).take(span).sum();
             {
                 let pad = t.style.padding();
-                let h = (t.style.text_height * sheet::DENSITY) as f32;
+                let h = d.px((t.style.text_height * sheet::DENSITY) as f32);
                 let lines = wrap(text, merged - 2.0 * pad, t.style.text_height);
                 let line_height = t.style.line();
                 let block = lines.len() as f64 * line_height;
@@ -841,15 +921,27 @@ pub fn draw(d: &mut Drawing, m: &Model, t: &Table) {
                         // A legend's sample: a small framed patch before the name; the name is
                         // centred in the room that is left after it.
                         let sample = 7.0;
-                        let box_at = (left + pad * 0.5, top + pad * 0.5);
+                        let coloured = sh.swatches.get(i.wrapping_sub(heading_rows));
+                        // A colour's stands in the middle of its row, inside its rules.
+                        let (drop, tall) = match coloured {
+                            Some(_) => {
+                                let tall = (*height - pad).clamp(1.0, sample * 0.7);
+                                ((*height - tall) / 2.0, tall)
+                            }
+                            None => (pad * 0.5, sample * 0.7),
+                        };
+                        let box_at = (left + pad * 0.5, top + drop);
                         let ring = vec![
                             point(box_at.0, box_at.1),
                             point(box_at.0 + sample, box_at.1),
-                            point(box_at.0 + sample, box_at.1 + sample * 0.7),
-                            point(box_at.0, box_at.1 + sample * 0.7),
+                            point(box_at.0 + sample, box_at.1 + tall),
+                            point(box_at.0, box_at.1 + tall),
                         ];
-                        d.stroke(ring.clone(), Pen::FINE, INK, None, true);
-                        d.stroke(vec![ring[0], ring[2]], Pen::HAIRLINE, INK, None, false);
+                        match coloured {
+                            Some(&[r, g, b]) => d.push(Prim::Fill { rings: vec![ring.clone()], color: Rgb(r, g, b) }),
+                            None => d.stroke(vec![ring[0], ring[2]], Pen::HAIRLINE, INK, None, false),
+                        }
+                        d.stroke(ring, Pen::FINE, INK, None, true);
                         let room = (merged - sample - pad).max(lw);
                         x += sample + pad + (room - lw) / 2.0;
                     } else {

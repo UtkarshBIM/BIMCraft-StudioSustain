@@ -59,6 +59,7 @@ fn built(e: &Element) -> bool {
             | Element::ProjectInfo(_)
             | Element::Link(_)
             | Element::Circuit(_)
+            | Element::Area(_)
     )
 }
 
@@ -147,7 +148,9 @@ fn made(m: &Arc<Model>) -> (Arc<Model>, Arc<Origins>) {
             origins.extend(ids.into_iter().filter_map(|(from, here)| Some((here, (id, other.elements.guid(from)?)))));
         }
     }
-    (Arc::new(out), Arc::new(origins))
+    let origins = Arc::new(origins);
+    out.origins = Arc::clone(&origins);
+    (Arc::new(out), origins)
 }
 
 /// What the views draw of a project, kept from one of its models to the next: a model with links brings in every element
@@ -395,6 +398,17 @@ pub fn origin_of(m: &Arc<Model>, id: Id) -> Option<(Id, Guid)> {
         return None;
     }
     made(m).1.get(&id).copied()
+}
+
+/// A name no link of the project has, after `base`: `base` itself, or with ` 2`, ` 3`… after it (after the name a number was added to).
+pub(crate) fn free_name(m: &Model, base: &str) -> String {
+    let taken: std::collections::BTreeSet<&str> =
+        m.elements.values().filter_map(|e| if let Element::Link(l) = e { Some(l.name.as_str()) } else { None }).collect();
+    if !taken.contains(base) {
+        return base.to_string();
+    }
+    let stem = base.rsplit_once(' ').filter(|(s, n)| !s.is_empty() && n.parse::<u32>().is_ok()).map_or(base, |(s, _)| s);
+    (2..).map(|n| format!("{stem} {n}")).find(|n| !taken.contains(n.as_str())).unwrap_or_default()
 }
 
 #[cfg(test)]

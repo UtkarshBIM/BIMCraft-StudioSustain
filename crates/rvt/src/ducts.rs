@@ -105,6 +105,7 @@ pub(crate) fn import(cx: &mut Import, f: &Facts, g: &Gathered) {
                     system: String::new(),
                     insulation: None,
                     angle: 0.0,
+                    roll: 0.0,
                     params: Default::default(),
                 })
             })();

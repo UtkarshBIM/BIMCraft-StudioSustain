@@ -394,6 +394,8 @@ const BY_ENTRY: &[&str] = &[
     "title_values",
     "reinforcement",
     "print_sets",
+    "revisions",
+    "area_schemes",
     "publish_sets",
     "voltages",
     "distribution_systems",

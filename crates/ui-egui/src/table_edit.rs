@@ -107,7 +107,7 @@ impl TableEditor {
                     })
                     .collect();
             }
-            TableKind::Notes => {}
+            TableKind::Notes | TableKind::Colours | TableKind::Revisions => {}
         }
         t
     }
@@ -136,6 +136,10 @@ impl TableEditor {
                 json!({"id": self.id, "title": self.title, "width": self.width.max(0.0), "style": self.style_json(),
                        "category": self.category, "types": types, "columns": columns}),
             );
+        }
+        if self.kind.live() {
+            let command = if self.kind == TableKind::Colours { "colour_legend" } else { "revision_table" };
+            return (command, json!({"id": self.id, "title": self.title, "width": self.width.max(0.0), "style": self.style_json()}));
         }
         if self.kind == TableKind::Notes {
             let items: Vec<&str> = self.items.lines().map(str::trim).filter(|i| !i.is_empty()).collect();
@@ -276,6 +280,8 @@ impl BimApp {
             TableKind::Legend => {
                 ("legend", json!({"sheet": sheet, "at": [at.0, at.1], "category": "wall", "columns": ["Type", "Thickness"]}))
             }
+            TableKind::Colours => ("colour_legend", json!({"sheet": sheet, "at": [at.0, at.1]})),
+            TableKind::Revisions => ("revision_table", json!({"sheet": sheet, "at": [at.0, at.1]})),
             TableKind::Notes => ("note_block", json!({"sheet": sheet, "at": [at.0, at.1], "width": 90.0, "items": ["Note"]})),
         };
         if let Some(made) = self.run(command, params)
@@ -302,6 +308,8 @@ impl BimApp {
             TableKind::Table => t("TextTable"),
             TableKind::Legend => t("Legend"),
             TableKind::Notes => t("Note Block"),
+            TableKind::Colours => t("Colour Legend"),
+            TableKind::Revisions => t("Revisions"),
         };
         let (mut apply, mut close) = (false, false);
         let modal = Modal::new(egui::Id::new("table-editor"), name.to_string()).width(640.0);

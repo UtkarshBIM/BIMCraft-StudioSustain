@@ -959,7 +959,9 @@ pub(crate) fn unedited(m: &Model, id: Id) -> Result<Option<Framing>, String> {
     let warnings = &mut out.warnings;
 
     // The openings' rough openings, along the wall.
-    let guid = m.guid(id);
+    let guid = walls::host_of(m, id);
+    // Over their host's base: a stacked wall's lowest part's.
+    let host_base = m.wall(guid).map_or(own_base, |h| m.own_base(h));
     let mut roughs: Vec<Rough> = m
         .lookup()
         .referrers(&guid)
@@ -973,14 +975,14 @@ pub(crate) fn unedited(m: &Model, id: Id) -> Result<Option<Framing>, String> {
             let door = matches!(e, Element::Door(_));
             let [rw, rh] = if door { t.door_rough } else { t.window_rough };
             let half = (dims.width + rw) / 2.0;
-            let sill = own_base + op.sill;
+            let sill = host_base + op.sill;
             Some(Rough {
                 guid: m.guid(o),
                 id: o,
                 door,
                 left: op.offset - half,
                 right: op.offset + half,
-                bottom: if door { own_base } else { sill },
+                bottom: if door { host_base } else { sill },
                 top: sill + dims.height + rh,
             })
         })

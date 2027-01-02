@@ -335,6 +335,7 @@ mod tests {
                                 join: true,
                                 system: String::new(),
                                 angle: 0.0,
+                                roll: 0.0,
                                 params: Default::default(),
                             }),
                         );

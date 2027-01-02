@@ -121,6 +121,13 @@ pub fn rows(category: &str) -> &'static [Def] {
             ("Dimensions", "computation_height", msg!("Computation Height"), Length),
             ("Identity Data", "name", "Name", Text),
         ],
+        "area" => &[
+            ("Constraints", "level", "Level", Level),
+            ("Identity Data", "number", "Number", Text),
+            ("Identity Data", "name", "Name", Text),
+            ("Identity Data", "scheme", msg!("Area Scheme"), Text),
+            ("Dimensions", "area_m2", "Area", AreaShown),
+        ],
         "propertyline" => &[
             ("Constraints", "level", "Level", Level),
             ("Identity Data", "name", "Name", Text),

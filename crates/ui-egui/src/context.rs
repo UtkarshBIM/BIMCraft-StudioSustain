@@ -69,6 +69,9 @@ pub(crate) enum Action {
     SelectInstances(InstanceScope),
     HideElement,
     HideCategory,
+    /// Bring back what this view hides of what is picked, drawn while it reveals hidden elements.
+    UnhideElement,
+    UnhideCategory,
     OverrideGraphics,
     CreateGroup,
     Ungroup,
@@ -126,6 +129,8 @@ impl Action {
             Action::SelectInstances(InstanceScope::Project) => msg!("In Entire Project"),
             Action::HideElement => "Hide Element",
             Action::HideCategory => "Hide Category",
+            Action::UnhideElement => "Unhide Element",
+            Action::UnhideCategory => "Unhide Category",
             Action::OverrideGraphics => "Override Graphics",
             Action::CreateGroup => msg!("Create Group"),
             Action::Ungroup => msg!("Ungroup"),
@@ -158,6 +163,8 @@ impl Action {
             Action::SelectAllInstances | Action::SelectInstances(InstanceScope::View) => Some("SA"),
             Action::HideElement => Some("EH"),
             Action::HideCategory => Some("VH"),
+            Action::UnhideElement => Some("EU"),
+            Action::UnhideCategory => Some("VU"),
             Action::CreateGroup => Some("GP"),
             Action::Ungroup => Some("UG"),
             Action::EditGroup => Some("GE"),
@@ -371,6 +378,19 @@ impl BimApp {
                 groups.push(vec![Item::new(Action::EditDimensionReferences, true)]);
             }
         }
+        // One element of a link, picked with Tab: the view may leave it out, or its category in that link.
+        if !some && self.linked_pick().is_some() && self.graphic_view().is_some() {
+            groups.push([Action::HideElement, Action::HideCategory, Action::OverrideGraphics].map(|a| Item::new(a, true)).into());
+        }
+        // Hidden already, and drawn because the view reveals it: back again.
+        if self.graphic_view().is_some() {
+            let ((elements, categories), (one, whole)) = (self.hidden_selection(), self.linked_hidden());
+            let back = [(Action::UnhideElement, one || !elements.is_empty()), (Action::UnhideCategory, whole || !categories.is_empty())];
+            let back: Vec<Item> = back.into_iter().filter(|(_, hidden)| *hidden).map(|(a, _)| Item::new(a, true)).collect();
+            if !back.is_empty() {
+                groups.push(back);
+            }
+        }
         // The clipboard: the selection to it, and it pasted here (by hand, else to the same place).
         if matches!(self.sheet, Sheet::Plan(_) | Sheet::Ceiling(_) | Sheet::Section(_) | Sheet::Paper(_) | Sheet::View3D) {
             groups.push(vec![
@@ -414,6 +434,8 @@ impl BimApp {
             Action::SelectInstances(scope) => self.select_instances(serde_json::json!({"ids": self.selection}), scope),
             Action::HideElement => self.hide_selection(false),
             Action::HideCategory => self.hide_selection(true),
+            Action::UnhideElement => self.unhide_selection(false),
+            Action::UnhideCategory => self.unhide_selection(true),
             Action::OverrideGraphics => self.override_selection(),
             Action::CreateGroup => self.create_group(),
             Action::Ungroup => self.ungroup(),

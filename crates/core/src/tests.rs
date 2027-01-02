@@ -2503,6 +2503,26 @@ fn hostile_params_never_panic_or_break_the_model() {
         json!({"room": "nonsense"}),
         json!({"room": [0]}),
         json!({"room": 999999}),
+        // Areas, colours, revisions, links in a view, ducts, stacked types and curtain patterns.
+        json!({"scheme": "Carpet Area", "at": [1e9, -1e9], "points": [[1e300, 0]], "rooms": [100002]}),
+        json!({"scheme": "Gross Building", "at": [1000, 1000], "name": "x".repeat(100_000), "number": "\u{0}"}),
+        json!({"scheme": "Carpet Area", "boundary": [[0, 0], [5e-324, 0], [0, 1e300]]}),
+        json!({"name": "S", "measure": "acres", "partitions": 5, "rename": "", "delete": "x"}),
+        json!({"name": "S", "measure": "outer", "partitions": false, "rename": "x".repeat(100_000)}),
+        json!({"scheme": "Carpet Area", "areas": "one", "colours": true, "name": ""}),
+        json!({"view": "Level 1", "by": "Area", "bands": [1e300, -1e300], "colours": {"x": [256, 0, 0]}}),
+        json!({"view": "Level 1", "by": "Name", "colours": {"": "#zzzzzz", "a": "#12345é"}}),
+        json!({"view": "Level 1", "by": "Area", "bands": [0, 5e-324, 1e-300], "at": [1e300, 0], "of": "Level 1"}),
+        json!({"view": "Level 1", "at": [0, 0], "of": 100002, "width": 1e300, "title": "x".repeat(100_000)}),
+        json!({"add": true, "date": "\u{202e}", "description": "x".repeat(100_000), "issued": true, "before": "0"}),
+        json!({"number": "\u{0}", "add": true, "rename": "", "issued": 1, "sheet": 100002}),
+        json!({"view": "Level 1", "links": {"nope": {"hidden": true}, "100002": null}, "area_scheme": 5, "colours": []}),
+        json!({"view": "Level 1", "area_scheme": "nope", "colours": {"by": "", "bands": [1]}}),
+        json!({"ids": [100002], "flow": 1e300, "total": -1}),
+        json!({"ids": [100002], "source": 100002, "friction": 5e-324, "speed": 1e300, "max_depth": 5e-324, "shape": "round"}),
+        json!({"wall": 100002, "columns": 5e-324, "rows": 1e300, "angle": 1e300, "reset": "x"}),
+        json!({"start": [0, 0], "end": [5000, 0], "one": true, "parts": [{"type": "nope", "height": 1e300}], "types": ["nope"]}),
+        json!({"category": "wall", "name": "St", "stack": [{"type": "St", "height": 5e-324, "offset": 1e300}, {"type": "Generic 200"}]}),
         // The modelling commands' own: arrays, hangers, sweeps, flexible runs, systems and stacked walls.
         json!({"ids": [100002], "count": 1000, "by": [1e9, 1e9, 1e9]}),
         json!({"ids": [100002], "count": 1e300, "mode": "radial", "about": [1e300, 0], "angle": 1e-300}),
@@ -7405,7 +7425,7 @@ fn a_file_of_the_family_editors_unreleased_formats_past_this_one_up_to_32_is_ref
     // format is 20, which every change since 0.11 shares, so a file of those builds stamped 20 opens as one of 0.12's; 21 is
     // 1.0's to 1.3's, 22 Studio Sustain's 1.4's, 23 its 1.5's, and what is past it, up to 32, is refused as any newer file is.
     use crate::model::{FORMAT, Model};
-    assert_eq!(FORMAT, 23);
+    assert_eq!(FORMAT, 24);
     let mut s = Session::new();
     house(&mut s);
     let v = serde_json::to_value(&*s.model).unwrap();

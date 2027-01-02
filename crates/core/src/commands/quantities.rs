@@ -150,7 +150,7 @@ pub(super) fn quantities(s: &mut Session, p: &Value) -> R {
     }
     if whole && bars.total(m) - counted > 0.005 {
         notes.push(format!(
-            "{} kg of bars are hosted by an element this does not count (a steel section)",
+            "{} kg of bars and meshes are in elements this does not count (a wall, a steel section)",
             round(bars.total(m) - counted, 2)
         ));
     }

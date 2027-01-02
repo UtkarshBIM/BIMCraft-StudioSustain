@@ -45,12 +45,26 @@ pub enum Handle {
     Column(usize),
     /// Level line `k` of a curtain wall's grid, raised or lowered.
     Row(usize),
+    /// A curtain wall's turned or staggered pattern: moved along the wall, moved up it, and turned.
+    PatternAlong,
+    PatternUp,
+    PatternTurn,
 }
 
 impl Handle {
     /// Whether a drag moves it up and down, rather than over a level.
     pub fn vertical(self) -> bool {
-        matches!(self, Handle::Top | Handle::Base | Handle::StartHeight | Handle::EndHeight | Handle::Rise(_) | Handle::Row(_))
+        matches!(
+            self,
+            Handle::Top
+                | Handle::Base
+                | Handle::StartHeight
+                | Handle::EndHeight
+                | Handle::Rise(_)
+                | Handle::Row(_)
+                | Handle::PatternUp
+                | Handle::PatternTurn
+        )
     }
 }
 
@@ -58,7 +72,16 @@ impl Handle {
 /// scope box's side. None for a handle that is a point.
 pub fn arrow(m: &Model, id: Id, h: Handle) -> Option<P3> {
     match (h, m.elements.get(id)?) {
-        (Handle::Top | Handle::StartHeight | Handle::EndHeight | Handle::Rise(_) | Handle::Row(_), _) => Some([0.0, 0.0, 1.0]),
+        (
+            Handle::Top
+            | Handle::StartHeight
+            | Handle::EndHeight
+            | Handle::Rise(_)
+            | Handle::Row(_)
+            | Handle::PatternUp
+            | Handle::PatternTurn,
+            _,
+        ) => Some([0.0, 0.0, 1.0]),
         (Handle::Base, _) => Some([0.0, 0.0, -1.0]),
         (Handle::Face(k), Element::ScopeBox(b)) => {
             let n = b.outline.len();
@@ -446,23 +469,39 @@ fn wall_handles(m: &Model, w: &Wall) -> Vec<(Handle, P3)> {
     };
     let mut out = vec![(Handle::Start, end(0.0)), (Handle::End, end(long))];
     if w.attach_top.is_none() {
-        out.push((Handle::Top, on(long / 2.0, m.own_top(w))));
+        out.push((Handle::Top, on(long / 2.0, m.whole_top(w))));
     }
     if w.attach_base.is_none() {
         out.push((Handle::Base, on(long / 2.0, m.own_base(w))));
     }
-    out.extend(grid_lines(m, w).into_iter().map(|(h, _, q)| (h, q)));
+    out.extend(grid_lines(m, w).into_iter().map(|l| (l.handle, l.on)));
+    if crate::curtain::pattern(m, w).is_some_and(crate::curtain::CurtainLayout::is_free) {
+        out.extend(pattern_holds(&crate::curtain::layout(m, w)).0);
+    }
     out
 }
 
-/// The lines of a curtain wall's grid a drag moves: each one's number, and where it is taken hold of, an upright a quarter of the way
-/// up, a level one near the wall's start.
-fn grid_lines(m: &Model, w: &Wall) -> Vec<(Handle, i64, P3)> {
+/// A line of a curtain wall's grid a drag moves.
+struct GridLine {
+    handle: Handle,
+    way: crate::curtain::GridWay,
+    /// Its number, where it is along its pattern, and where it is taken hold of.
+    index: i64,
+    at: f64,
+    on: P3,
+    /// How far the line moves square to itself for each mm the hold moves.
+    rate: f64,
+}
+
+/// The lines of a curtain wall's grid a drag moves: an upright one taken hold of a quarter of the way up, a level one near the wall's
+/// start, and one of a turned or staggered pattern on its stretch nearest the wall's middle.
+fn grid_lines(m: &Model, w: &Wall) -> Vec<GridLine> {
     use crate::curtain::{GridWay, layout, line_on_face, pattern};
-    if pattern(m, w).is_none_or(crate::curtain::CurtainLayout::is_free) {
-        return Vec::new();
-    }
+    let Some(p) = pattern(m, w) else { return Vec::new() };
     let l = layout(m, w);
+    if p.is_free() {
+        return free_lines(&l);
+    }
     let part = |[a, b]: [P3; 2], t: f64| [0, 1, 2].map(|k| a[k] + (b[k] - a[k]) * t);
     // Near its start along a wall whose line bends, too.
     let near = |at: f64| {
@@ -471,37 +510,173 @@ fn grid_lines(m: &Model, w: &Wall) -> Vec<(Handle, i64, P3)> {
     };
     let mut out = Vec::new();
     if l.columns.len() <= CORNERS {
-        let of = |(k, x): (usize, &crate::curtain::Span)| {
-            (Handle::Column(k), x.index, part(line_on_face(m, w, GridWay::Vertical, x.from), 0.25))
+        let of = |(k, x): (usize, &crate::curtain::Span)| GridLine {
+            handle: Handle::Column(k),
+            way: GridWay::Vertical,
+            index: x.index,
+            at: x.from,
+            on: part(line_on_face(m, w, GridWay::Vertical, x.from), 0.25),
+            rate: 1.0,
         };
         out.extend(l.columns.iter().skip(1).enumerate().map(of));
     }
     if l.rows.len() <= CORNERS {
-        out.extend(l.rows.iter().skip(1).enumerate().map(|(k, x)| (Handle::Row(k), x.index, near(x.from))));
+        let of = |(k, x): (usize, &crate::curtain::Span)| GridLine {
+            handle: Handle::Row(k),
+            way: GridWay::Horizontal,
+            index: x.index,
+            at: x.from,
+            on: near(x.from),
+            rate: 1.0,
+        };
+        out.extend(l.rows.iter().skip(1).enumerate().map(of));
     }
     out
 }
 
+/// The handle line `index` of a wall's grid is dragged by.
+#[cfg(test)]
+pub(crate) fn line_of(m: &Model, w: &Wall, index: i64, upright: bool) -> Option<Handle> {
+    let way = if upright { crate::curtain::GridWay::Vertical } else { crate::curtain::GridWay::Horizontal };
+    grid_lines(m, w).into_iter().find(|l| l.index == index && l.way == way).map(|l| l.handle)
+}
+
+/// The middle of what a layout covers, along the wall and up it.
+fn face_middle(l: &crate::curtain::Layout) -> P2 {
+    let (lo, hi) = (l.region.iter().map(crate::curtain::Region::bounds))
+        .fold((P2(f64::INFINITY, f64::INFINITY), P2(f64::NEG_INFINITY, f64::NEG_INFINITY)), |(lo, hi), (a, b)| {
+            (P2(lo.0.min(a.0), lo.1.min(a.1)), P2(hi.0.max(b.0), hi.1.max(b.1)))
+        });
+    if lo.0 <= hi.0 { (lo + hi) * 0.5 } else { P2::default() }
+}
+
+/// The lines of a turned or staggered pattern, where they have mullions: each taken hold of on the one nearest the middle, and dragged along
+/// the wall where it is nearer upright, up it where it is nearer level.
+fn free_lines(l: &crate::curtain::Layout) -> Vec<GridLine> {
+    use crate::curtain::{Address, GridWay};
+    let middle = face_middle(l);
+    let mut best: std::collections::BTreeMap<(bool, i64), (f64, P2)> = std::collections::BTreeMap::new();
+    for p in &l.parts {
+        let key = match p.address {
+            Address::Vertical { column, .. } => (true, column),
+            Address::Horizontal { row, .. } => (false, row),
+            _ => continue,
+        };
+        let c = P2(p.centre[0], p.centre[1]);
+        let far = c.dist(middle);
+        if best.get(&key).is_none_or(|b| far < b.0) {
+            best.insert(key, (far, c));
+        }
+    }
+    if best.len() > 2 * CORNERS {
+        return Vec::new();
+    }
+    let (sin, cos) = l.turn.sin_cos();
+    let (mut columns, mut rows) = (0, 0);
+    let mut out = Vec::new();
+    for ((upright, index), (_, c)) in best {
+        // Which way the line moves, on the face, and where it is that way.
+        let out_of = if upright { P2(cos, sin) } else { P2(-sin, cos) };
+        let level = out_of.0.abs() < out_of.1.abs();
+        // As the first row has it, whichever row it is taken hold of in.
+        let spans = if upright { &l.columns } else { &l.rows };
+        let Some(line) = spans.iter().skip(1).find(|x| x.index == index) else { continue };
+        let handle = if level {
+            rows += 1;
+            Handle::Row(rows - 1)
+        } else {
+            columns += 1;
+            Handle::Column(columns - 1)
+        };
+        out.push(GridLine {
+            handle,
+            way: if upright { GridWay::Vertical } else { GridWay::Horizontal },
+            index,
+            at: line.from,
+            on: l.surface.at(c.0, c.1, 0.0),
+            rate: if level { out_of.1 } else { out_of.0 },
+        });
+    }
+    out
+}
+
+/// Where a turned or staggered pattern is moved and turned by: two holds at its face's middle, a little apart, and one out from them
+/// along the pattern's line nearest level. With how far up the face that line leans there, radians.
+fn pattern_holds(l: &crate::curtain::Layout) -> ([(Handle, P3); 3], f64) {
+    const ARM: f64 = 1000.0;
+    let c = face_middle(l);
+    let quarter = std::f64::consts::FRAC_PI_2;
+    let lean = l.turn - (l.turn / quarter).round() * quarter;
+    let at = |u: f64, v: f64| l.surface.at(c.0 + u, c.1 + v, 0.0);
+    let holds = [
+        (Handle::PatternAlong, at(0.0, 0.0)),
+        (Handle::PatternUp, at(0.0, ARM / 4.0)),
+        (Handle::PatternTurn, at(ARM * lean.cos(), ARM * lean.sin())),
+    ];
+    (holds, lean)
+}
+
+/// How far a height `z` is above point `on` of a wall's face, up the face.
+fn up_face(f: &crate::curtain::Surface, on: P3, z: f64) -> f64 {
+    let rise = f.at(0.0, 1000.0, 0.0)[2] - f.at(0.0, 0.0, 0.0)[2];
+    (z - on[2]) / (rise / 1000.0).max(0.1)
+}
+
+/// The command a drag of a turned or staggered pattern makes.
+fn pattern_command(m: &Model, id: Id, w: &Wall, handle: Handle, to: P2, z: f64) -> Option<(&'static str, Value)> {
+    let l = crate::curtain::layout(m, w);
+    if !l.free {
+        return None;
+    }
+    let (holds, lean) = pattern_holds(&l);
+    let on = holds.iter().find(|(h, _)| *h == handle)?.1;
+    let now = w.curtain.as_ref().and_then(|e| e.pattern).unwrap_or_default();
+    let along = |q: P2| l.surface.project(q).0;
+    let by = match handle {
+        Handle::PatternAlong => P2(along(to) - along(P2(on[0], on[1])), 0.0),
+        Handle::PatternUp => P2(0.0, up_face(&l.surface, on, z)),
+        _ => {
+            let (arm, up) = (1000.0 * lean.cos(), 1000.0 * lean.sin() + up_face(&l.surface, on, z));
+            let turn = (l.turn + up.atan2(arm) - lean).to_degrees();
+            // To the half degree, within a turn's halves.
+            let turn = ((turn * 2.0).round() / 2.0 + 180.0).rem_euclid(360.0) - 180.0;
+            return ((turn - l.turn.to_degrees()).abs() > 0.1).then(|| ("curtain_pattern", json!({"wall": id, "angle": turn})));
+        }
+    };
+    if by.length() <= 0.5 {
+        return None;
+    }
+    let (sin, cos) = l.turn.sin_cos();
+    let (columns, rows) = (now.columns + by.dot(P2(cos, sin)), now.rows + by.dot(P2(-sin, cos)));
+    Some(("curtain_pattern", json!({"wall": id, "columns": columns.round(), "rows": rows.round()})))
+}
+
+/// A line of a turned or staggered pattern as a drag would leave it, a stretch of it either side of where it is held.
+fn free_preview(l: &crate::curtain::Layout, lines: &[GridLine], handle: Handle, to: P2, z: f64) -> Vec<Vec<P3>> {
+    let Some(line) = lines.iter().find(|x| x.handle == handle) else { return Vec::new() };
+    let u = l.surface.project(P2(line.on[0], line.on[1])).0;
+    let up = up_face(&l.surface, [line.on[0], line.on[1], l.surface.at(0.0, 0.0, 0.0)[2]], line.on[2]);
+    let held = match handle {
+        Handle::Column(_) => P2(l.surface.project(to).0, up),
+        _ => P2(u, up + up_face(&l.surface, line.on, z)),
+    };
+    let (sin, cos) = l.turn.sin_cos();
+    let way = if line.way == crate::curtain::GridWay::Vertical { P2(-sin, cos) } else { P2(cos, sin) };
+    vec![[held - way * 1000.0, held + way * 1000.0].iter().map(|q| l.surface.at(q.0, q.1, 0.0)).collect()]
+}
+
 /// Where a drag of a line of a curtain wall's grid takes it: along the wall, or up it.
 fn grid_place(m: &Model, w: &Wall, handle: Handle, to: P2, z: f64) -> Option<(crate::curtain::GridWay, i64, f64)> {
-    let (_, line, here) = grid_lines(m, w).into_iter().find(|(h, ..)| *h == handle)?;
+    let line = grid_lines(m, w).into_iter().find(|l| l.handle == handle)?;
     let f = crate::curtain::surface(m, w);
     // Off the wall's own line as far as it was held, a leaning wall's too.
     let along = |q: P2| f.project(q).0;
-    match handle {
-        Handle::Column(_) => {
-            let by = along(to) - along(P2(here[0], here[1]));
-            let was = crate::curtain::layout(m, w).columns.iter().find(|x| x.index == line)?.from;
-            (by.abs() > 0.5).then(|| (crate::curtain::GridWay::Vertical, line, (was + by).round()))
-        }
-        Handle::Row(_) => {
-            let was = crate::curtain::layout(m, w).rows.iter().find(|x| x.index == line)?.from;
-            let rise = f.at(0.0, 1000.0, 0.0)[2] - f.at(0.0, 0.0, 0.0)[2];
-            let by = (z - here[2]) / (rise / 1000.0).max(0.1);
-            (by.abs() > 0.5).then(|| (crate::curtain::GridWay::Horizontal, line, (was + by).round()))
-        }
-        _ => None,
-    }
+    let by = match handle {
+        Handle::Column(_) => along(to) - along(P2(line.on[0], line.on[1])),
+        Handle::Row(_) => up_face(&f, line.on, z),
+        _ => return None,
+    };
+    (by.abs() > 0.5).then(|| (line.way, line.index, (line.at + by * line.rate).round()))
 }
 
 fn column_handles(m: &Model, e: &Element, c: &Column) -> Vec<(Handle, P3)> {
@@ -575,8 +750,9 @@ pub fn command(m: &Model, id: Id, handle: Handle, to: P2, z: f64) -> Option<(&'s
             let way = if way == crate::curtain::GridWay::Vertical { "vertical" } else { "horizontal" };
             Some(("curtain_grid", json!({"wall": id, "way": way, "line": line, "at": at})))
         }
+        (Element::Wall(w), Handle::PatternAlong | Handle::PatternUp | Handle::PatternTurn) => pattern_command(m, id, w, handle, to, z),
         (Element::Wall(w), Handle::Top | Handle::Base) => {
-            vertical(m.own_base(w), m.own_top(w), w.top_level.is_some(), w.height, w.base_offset, w.top_offset).map(|p| ("modify", p))
+            vertical(m.own_base(w), m.whole_top(w), w.top_level.is_some(), w.height, w.base_offset, w.top_offset).map(|p| ("modify", p))
         }
         (Element::Column(c) | Element::StructuralColumn(c), Handle::Place) => {
             let by = to - c.at;
@@ -622,7 +798,26 @@ pub fn preview(m: &Model, id: Id, handle: Handle, to: P2, z: f64) -> Vec<Vec<P3>
     }
     match m.elements.get(id) {
         Some(Element::Wall(w)) if matches!(handle, Handle::Column(_) | Handle::Row(_)) => {
+            let l = crate::curtain::layout(m, w);
+            if l.free {
+                return free_preview(&l, &grid_lines(m, w), handle, to, z);
+            }
             grid_place(m, w, handle, to, z).map(|(way, _, at)| crate::curtain::line_on_face(m, w, way, at).to_vec()).into_iter().collect()
+        }
+        // A pattern moved: how far, or the line it turns to.
+        Some(Element::Wall(w)) if matches!(handle, Handle::PatternAlong | Handle::PatternUp | Handle::PatternTurn) => {
+            let l = crate::curtain::layout(m, w);
+            let holds = pattern_holds(&l).0;
+            let Some(&(_, on)) = holds.iter().find(|(h, _)| *h == handle) else { return Vec::new() };
+            let new = match handle {
+                Handle::PatternAlong => {
+                    let by = l.surface.project(to).0 - l.surface.project(P2(on[0], on[1])).0;
+                    let c = face_middle(&l);
+                    l.surface.at(c.0 + by, c.1, 0.0)
+                }
+                _ => [on[0], on[1], z],
+            };
+            vec![vec![if handle == Handle::PatternTurn { holds[0].1 } else { on }, new]]
         }
         Some(Element::Wall(w)) => {
             let (lo, hi) = mid(m.base_z(w), m.top_z(w));

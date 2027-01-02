@@ -965,7 +965,9 @@ impl BimApp {
             );
             if crate::big_button(ui, Icon::RevisionCloud, "Revision Cloud", drawing && self.drawing.cloud.is_some(), tip).clicked() {
                 self.set_tool(Tool::DetailLine(Vec::new()));
-                (self.drawing.insulation, self.drawing.cloud) = (None, Some(("500".into(), String::new())));
+                // The latest revision not issued, to begin with.
+                let latest = self.open_revision_numbers().into_iter().next().unwrap_or_default();
+                (self.drawing.insulation, self.drawing.cloud) = (None, Some(("500".into(), latest)));
                 self.drawing.detail = Shape::Rectangle;
                 if let Some(view) = self.plan_key() {
                     self.begin_contour(crate::contour::ContourTarget::RevisionCloud { view });
@@ -997,11 +999,23 @@ impl BimApp {
             let l = ui.label(t("Width:"));
             ui.add(field(w, 70.0, bad == Some(Field::Width))).labelled_by(l.id);
         }
+        let numbers = self.drawing.cloud.as_ref().map(|_| self.open_revision_numbers()).unwrap_or_default();
         if let Some((arc, revision)) = &mut self.drawing.cloud {
             let l = ui.label(t("Arc Length:"));
             ui.add(field(arc, 70.0, bad == Some(Field::ArcLength))).labelled_by(l.id);
             let l = ui.label(t("Revision:"));
             ui.add(TextEdit::singleline(revision).desired_width(90.0)).labelled_by(l.id);
+            // The project's revisions, to pick one.
+            if !numbers.is_empty() {
+                ui.menu_button("▾", |ui| {
+                    for n in numbers {
+                        if ui.button(&n).clicked() {
+                            *revision = n;
+                            ui.close();
+                        }
+                    }
+                });
+            }
         }
     }
 

@@ -134,6 +134,7 @@ pub fn kind_of(e: &Element) -> Result<Kind, String> {
             Err("a link, a scan, a CAD drawing or an image is placed on its own, not in a group".into())
         }
         E::Toposolid(_) => Err("a toposolid is the site's ground, placed on its own, not in a group".into()),
+        E::Area(_) => Err("an area belongs to its level's area plan, not to a group".into()),
         E::Circuit(_) => Err("a circuit has no place: group its devices".into()),
         E::FramingSystem(_) => Err("a framing system has no place: group its members".into()),
         E::Annotation(_) => Err("an annotation symbol is placed on a sheet or a view; group its lines as a detail group if needed".into()),
@@ -497,7 +498,7 @@ pub fn with_members(m: &Model, ids: &[Id]) -> Vec<Id> {
         if seen.insert(id) {
             out.push(id);
         }
-        for member in members(m, id) {
+        for member in members(m, id).into_iter().chain(crate::stacks::over(m, id)) {
             if seen.insert(member) {
                 out.push(member);
             }

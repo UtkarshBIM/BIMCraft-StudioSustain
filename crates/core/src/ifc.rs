@@ -2294,7 +2294,8 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                 // Placed at the start of its centre line; its section's x across it, level, its y up.
                 let at = w.place(Some(storey), (g.a[0], g.a[1], g.a[2] - m.elevation(r.level)), None);
                 // A beam's section is its type's, which the type's material profile set holds too.
-                let section = Section::new(g.width, g.depth, g.round).with_profile(t.profile.as_ref());
+                let own = g.own();
+                let section = Section::new(own.width, own.depth, g.round).with_profile(t.profile.as_ref());
                 let profile = if matches!(e, Element::Beam(_)) {
                     w.section_profile(section.clone())
                 } else if g.round {
@@ -2305,7 +2306,7 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                     w.rectangle(P2(0.0, 0.0), P2(g.width, g.depth))
                 };
                 let axis = crate::view3d::unit(crate::view3d::sub(g.b, g.a));
-                let across = if g.vertical() { g.across() } else { crate::view3d::unit([-axis[1], axis[0], 0.0]) };
+                let across = if g.vertical() || g.roll.is_some() { g.across() } else { crate::view3d::unit([-axis[1], axis[0], 0.0]) };
                 let along = w.aim(axis, across);
                 let shape = match t.tray.filter(|_| !g.round) {
                     Some(tray) => w.tray_body(&tray, &g, along),
@@ -2328,9 +2329,9 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                     Element::Beam(_) => {
                         w.load_bearing(ent, "Pset_BeamCommon", id);
                         // Placed by the line its heights are on, the top, the middle or the bottom of its section.
-                        let cardinal = cardinal_point(r.justify, g.vertical());
+                        let cardinal = cardinal_point(r.justify, g.vertical() || g.roll.is_some());
                         w.typed_member("IFCBEAMTYPE", ".BEAM.", &r.type_name, (section, t.material.clone()), cardinal, ent);
-                        let values = member_quantities(g.width, g.depth, g.round, g.length(), t.profile.as_ref(), net_of(id, e));
+                        let values = member_quantities(own.width, own.depth, g.round, g.length(), t.profile.as_ref(), net_of(id, e));
                         w.quantities(ent, "Qto_BeamBaseQuantities", &values, id);
                     }
                     Element::StripFooting(_) => {
@@ -2361,6 +2362,9 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                 // Where its heights are on its section, and which category it is, for a reader that finds only a class.
                 let mut props =
                     vec![w.text_property("Justification", None, r.justify.word()), w.text_property("Category", None, e.category())];
+                if g.roll.is_some() {
+                    props.push(w.text_property("Cross-Section Rotation", None, &r.roll.to_string()));
+                }
                 if let Some(tray) = &t.tray {
                     let text = format!("{} {} {}", tray.kind.word(), tray.spacing, tray.thickness);
                     props.push(w.text_property("Tray", None, &text));
@@ -2929,9 +2933,11 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
     }
     for (&id, e) in &m.elements {
         let (Element::Door(o) | Element::Window(o)) = e else { continue };
-        let (Some(t), Some(wl), Some(&(wall, wall_at))) =
-            (m.opening_type(e), m.wall(o.host), m.elements.id(o.host).and_then(|h| placed.get(&h).or_else(|| curtains.get(&h))))
-        else {
+        let (Some(t), Some(wl), Some((host, &(wall, wall_at)))) = (
+            m.opening_type(e),
+            m.wall(o.host),
+            m.elements.id(o.host).and_then(|h| Some((h, placed.get(&h).or_else(|| curtains.get(&h))?))),
+        ) else {
             continue;
         };
         // From its jamb toward the wall's start, square to the wall at its middle, in the wall's frame.
@@ -2961,7 +2967,27 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
         let (thick, _) = walls::faces_at(m, wl, Some(m.own_base(wl)));
         let thick = (thick - walls::faces_at(m, wl, Some(m.own_base(wl))).1).max(m.thickness(wl));
         // A door in a curtain wall's panel is a part of the wall, in place of a panel: it cuts nothing.
-        let opening = o.cell.is_none().then(|| {
+        // In a stacked wall, a hole in each part it reaches, in that part's own frame; it fills the lowest's.
+        let (foot, head) = (m.own_base(wl) + sill, m.own_base(wl) + sill + t.height);
+        let mut cut: Vec<(u64, u64, f64, u64)> = Vec::new();
+        for part in crate::stacks::parts(m, host).into_iter().filter(|_| o.cell.is_none()) {
+            let (Some(p), Some(&(ent, part_at))) = (m.wall(part), placed.get(&part)) else { continue };
+            let base = m.own_base(p);
+            if wl.stack.is_some() && (base >= head - crate::model::TOL || m.own_top(p) <= foot + crate::model::TOL) {
+                continue;
+            }
+            let up = sill + m.own_base(wl) - base;
+            let here = if part == host {
+                at
+            } else {
+                w.place(Some(part_at), (jamb.dot(u), jamb.dot(u.perp()), up), Some(P2(way.dot(u), way.dot(u.perp()))))
+            };
+            cut.push((ent, here, thick.max(m.thickness(p)), id ^ ((cut.len() as u64) << 40)));
+        }
+        if cut.is_empty() && o.cell.is_none() {
+            cut.push((wall, at, thick, id));
+        }
+        let mut opened = cut.into_iter().map(|(wall, at, thick, key)| {
             let (opening_at, shape) = if voids.is_empty() {
                 let profile = w.rectangle(P2(t.width / 2.0, 0.0), P2(t.width, thick + 20.0 + 2.0 * bow + 2.0 * lean));
                 (at, w.body(profile, 0.0, t.height, &[]))
@@ -2970,10 +2996,12 @@ pub(crate) fn export_with(m: &Model, reference_rooms: bool, at: Origin, schema: 
                 let rep = w.add(format!("IFCSHAPEREPRESENTATION(#{},'Body','Tessellation',({}))", w.body, refs(&items)));
                 (w.place(Some(at), (t.width / 2.0, across, 0.0), None), w.add(format!("IFCPRODUCTDEFINITIONSHAPE($,$,(#{rep}))")))
             };
-            let opening = w.add(format!("IFCOPENINGELEMENT({},$,'Opening',$,$,#{opening_at},#{shape},$,.OPENING.)", w.guid(OPENING, id)));
-            w.add(format!("IFCRELVOIDSELEMENT({},$,$,$,#{wall},#{opening})", w.guid(VOIDS, id)));
+            let opening = w.add(format!("IFCOPENINGELEMENT({},$,'Opening',$,$,#{opening_at},#{shape},$,.OPENING.)", w.guid(OPENING, key)));
+            w.add(format!("IFCRELVOIDSELEMENT({},$,$,$,#{wall},#{opening})", w.guid(VOIDS, key)));
             opening
         });
+        let opening = opened.next();
+        opened.for_each(drop);
         // A wall opening, of a family with no forms, is the hole alone: IFC has no body of nothing for a window to have.
         if m.opening_local(e).is_some_and(|(pieces, _)| pieces.is_empty()) {
             continue;

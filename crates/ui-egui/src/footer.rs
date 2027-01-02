@@ -153,6 +153,21 @@ fn shadowed(base: &Arc<Model>, sheet: Sheet, three_d: Option<Id>, temp: &Temp) -
         if !cats.is_empty() {
             p["show"] = json!(cats);
         }
+        // What is hidden of each link's: shown in magenta the same.
+        let mut links = serde_json::Map::new();
+        for (link, l) in &g.links {
+            let shown = json!({"hidden": null, "projection": {"color": REVEALED}, "cut": {"color": REVEALED}});
+            let categories: serde_json::Map<_, _> =
+                l.categories.iter().filter(|(_, o)| o.hidden).map(|(c, _)| (c.clone(), shown.clone())).collect();
+            let elements: serde_json::Map<_, _> =
+                l.elements.iter().filter(|(_, o)| o.hidden).map(|(g, _)| (g.to_string(), shown.clone())).collect();
+            if !(categories.is_empty() && elements.is_empty()) {
+                links.insert(link.to_string(), json!({"categories": categories, "elements": elements}));
+            }
+        }
+        if !links.is_empty() {
+            p["links"] = links.into();
+        }
         p["show_elements"] = json!(els);
         p["elements"] =
             els.iter().copied().chain(by_category).map(|i| (i.to_string(), paint.clone())).collect::<serde_json::Map<_, _>>().into();
@@ -282,9 +297,16 @@ impl BimApp {
         let t = self.temporary.entry(self.sheet).or_default();
         let kept = |id: &Id| !elements.contains(id);
         (t.elements, t.categories) = match category {
-            true => {
-                (BTreeSet::new(), MODEL.iter().chain(&ANNOTATION).filter(|c| !categories.contains(**c)).map(|c| c.to_string()).collect())
-            }
+            true => (
+                BTreeSet::new(),
+                MODEL
+                    .iter()
+                    .chain(&ANNOTATION)
+                    .chain(&[graphics::LINK])
+                    .filter(|c| !categories.contains(**c))
+                    .map(|c| c.to_string())
+                    .collect(),
+            ),
             false => (
                 m.elements.iter().filter(|(id, e)| graphics::drawn(e.category()) && kept(id)).map(|(id, _)| *id).collect(),
                 BTreeSet::new(),

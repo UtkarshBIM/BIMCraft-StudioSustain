@@ -1367,7 +1367,7 @@ pub(super) fn split_with_gap(s: &mut Session, p: &Value) -> R {
 
 pub(super) fn stacked_wall(s: &mut Session, p: &Value) -> R {
     let c = "stacked_wall";
-    only(c, p, &["points", "closed", "level", "base_offset", "location", "parts", "group"])?;
+    only(c, p, &["points", "closed", "level", "base_offset", "location", "parts", "group", "one"])?;
     let parts = p.get("parts").and_then(Value::as_array).filter(|a| (2..=20).contains(&a.len()));
     let parts = parts.ok_or_else(|| bad(c, "`parts` is 2 to 20 of {type, height}, from the bottom up"))?;
     let level = level_param(c, &s.model, p, "level")?;
@@ -1383,6 +1383,48 @@ pub(super) fn stacked_wall(s: &mut Session, p: &Value) -> R {
             _ => None,
         })
         .min_by(f64::total_cmp);
+    // One wall of a stacked wall type: of the one there is with these parts, else of a new one.
+    if flag(c, p, "one")? {
+        let mut stack = Vec::new();
+        for part in parts {
+            only(c, part, &["type", "height"])?;
+            let usual = || s.model.default_type("wall").map(String::from);
+            let name = string(c, part, "type")?.or_else(usual).ok_or_else(|| bad(c, "the project has no wall types"))?;
+            stack.push(crate::stacks::StackPart { type_name: name, height: num(c, part, "height")? });
+        }
+        let total: f64 = stack.iter().filter_map(|x| x.height).sum();
+        let all = stack.iter().all(|x| x.height.is_some());
+        // The last takes what is left of the wall's height.
+        if all && let Some(x) = stack.last_mut() {
+            x.height = None;
+        }
+        let have = s.model.types.wall.iter().find(|(_, t)| t.stack == stack).map(|(n, _)| n.clone());
+        let name = match have {
+            Some(n) => n,
+            None => {
+                let base = stack.iter().map(|x| x.type_name.as_str()).collect::<Vec<_>>().join(" + ");
+                let base: String = base.chars().take(100).collect();
+                let name = (1..).map(|i| if i == 1 { base.clone() } else { format!("{base} {i}") });
+                let name = name.take(10_000).find(|n| !s.model.types.wall.contains_key(n)).unwrap_or(base);
+                super::edit_type(s, &json!({"category": "wall", "name": name, "stack": stack}))?;
+                name
+            }
+        };
+        let height = if all { total } else { over.map_or(total + 3000.0, |o| o - z) };
+        if !all && height <= total {
+            return Err(bad(
+                c,
+                format!("the parts are {total} mm high, more than there is up to the next level: give the last its height"),
+            ));
+        }
+        let mut q = json!({"points": p["points"], "level": level, "base_offset": z, "height": height, "type": name});
+        for k in ["closed", "location"] {
+            if let Some(v) = p.get(k) {
+                q[k] = v.clone();
+            }
+        }
+        return wall(s, &q);
+    }
     let mut made = Vec::new();
     for (i, part) in parts.iter().enumerate() {
         only(c, part, &["type", "height"])?;

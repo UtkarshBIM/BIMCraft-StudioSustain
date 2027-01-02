@@ -101,6 +101,7 @@ fn found_otherwise(e: &Element) -> bool {
             | Element::Room(_)
             | Element::RoomSeparator(_)
             | Element::PropertyLine(_)
+            | Element::Area(_)
             | Element::Ceiling(_)
             | Element::Text(_)
             | Element::DetailLine(_)
@@ -203,6 +204,7 @@ pub const RARE: &[&str] = &[
     "stripfooting",
     // Circuits, held to each other after every command (`electrical::check_circuits`): a few hundred to a board's thousands.
     "circuit",
+    "area",
 ];
 
 /// The categories of a drawing set: views, sheets and what places a view on a sheet. Their names and numbers are kept

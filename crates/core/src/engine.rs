@@ -910,6 +910,8 @@ impl Session {
                 // Locked and equal dimensions moved what they measure to as the command moved it.
                 if cmd.undoable {
                     crate::constraints::keep(self, &before)?;
+                    // A stacked wall's parts are held to its lowest one.
+                    crate::stacks::keep(self, &before)?;
                     // A pipe's, a duct's or a cable tray's fittings follow what the command did to its runs.
                     crate::fittings::follow(self, &before)?;
                     // Sweeps, hangers, caps and flexible runs are made again on what they are made for.

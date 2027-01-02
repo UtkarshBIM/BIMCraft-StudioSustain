@@ -51,7 +51,7 @@ fn pieces_holed(m: &Model, id: Id, openings: bool, voided: bool, index: Option<&
     if !lofted(m, id, index) {
         return Vec::new();
     }
-    let guid = m.guid(id);
+    let guid = super::host_of(m, id);
     let axis = Axis::of(w);
     let len = axis.length();
     let holes: Vec<Hole> = if openings {

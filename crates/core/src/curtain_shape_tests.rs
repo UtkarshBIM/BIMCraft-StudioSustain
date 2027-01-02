@@ -433,12 +433,17 @@ fn a_pattern_turned_45_degrees_is_diamonds() {
 }
 
 #[test]
-fn a_turned_or_staggered_pattern_refuses_what_it_cant_have_yet() {
+fn a_turned_or_staggered_pattern_keeps_lines_moved_by_hand_and_refuses_what_it_cant_have() {
     let (mut s, id) = shaped(json!({}), Value::Null);
     run(&mut s, "curtain_grid", json!({"wall": id, "way": "vertical", "at": 1500}));
     let turned = json!({"category": "wall", "name": "Turned", "curtain": {"columns": {"segments": [1000]}, "rows": {"segments": [1000]}, "angle": 30}});
     run(&mut s, "type", turned);
-    assert!(fails(&mut s, "modify", json!({"id": id, "type": "Turned"})).contains("grids"));
+    run(&mut s, "modify", json!({"id": id, "type": "Turned"}));
+    assert!(layout_of(&s, id).free);
+    assert!(
+        layout_of(&s, id).columns.iter().any(|c| (c.from - 1500.0).abs() < 1.0 || (c.to - 1500.0).abs() < 1.0),
+        "its line by hand stays"
+    );
     let both = json!({"category": "wall", "name": "Both", "curtain": {"columns": {"segments": [1000], "offsets": [10]}, "rows": {"segments": [1000], "offsets": [10]}}});
     assert!(fails(&mut s, "type", both).contains("both"));
     let more = json!({"category": "wall", "name": "More", "curtain": {"columns": {"segments": [1000]}, "rows": {"segments": [1000], "offsets": [0, 500]}}});
