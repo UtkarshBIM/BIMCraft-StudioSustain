@@ -2261,7 +2261,10 @@ pub static ALL: &[Command] = &[
          cabletray|wire|downconductor|groundconductor|cable|curtainpanel|mullion|cornermullion, name, stack? | thickness? | width?, height?, sill?, operation? | width?, depth?, round?, \
          material?, profile?, shape?, web?, flange?, radius?, clear_section?, tray? | height?, spacing?, rails?, posts?, panel?, transition?, extra?, extension?, plan?, line_visible?, line_hidden? | floor?, floor_offset?, ceiling?, ceiling_offset?, colour?\
          | spacing?, layout?, thickness?, depth?, material?, bottom_plates?, top_plates?, kings?, jacks?, window_rough?, door_rough?, headers?, \
-         sill_plates?, corner?, tee?, blocking?, stock?, rim?, lap?, bridging?, trimmers?, under_partitions?, ridge?} a wall type's `stack` makes it a stacked wall: 2 to 20 {type, height} from the bottom up, each of another wall type, all but one with a height (mm), that one taking what the wall's height leaves; a wall of it is one wall, its lowest part the element, and doors and windows go through every part they reach; a mullion's or corner mullion's `profile` is rectangle|round|bullnose|tee|i|trapezoid, or points [along, out], stretched to its `width` and `depth`; creates the type, or \
+         sill_plates?, corner?, tee?, blocking?, stock?, rim?, lap?, bridging?, trimmers?, under_partitions?, ridge?} a wall type's `stack` makes it a stacked wall: 2 to 20 {type, height} from the bottom up, each of another wall type, all but one with a height (mm), that one taking what the wall's height leaves; a wall of it is one wall, its lowest part the element, and doors and windows go through every part they reach; a mullion's or corner mullion's `profile` is rectangle|round|bullnose|tee|i|trapezoid, or points [along, out], stretched to its `width` and `depth`; a curtain panel's `form` is \
+         flat (or null), perforated, folded, pyramid, louvred, or an object with its sizes (mm): {form: perforated, hole, length? (up, a slot's), spacing, rise? (between rows), margin, square?, staggered?}, \
+         {form: folded, pitch, flat? (0 pleats to 0.9), sheet, upright?}, {form: pyramid, sheet}, {form: louvred, spacing, sheet, angle, upright?}, or {form: family, family, type}, a family you modelled, its front to the \
+         exterior, its Width and Height set to each cell's, or stretched to it; `thickness` is how deep the form is, its own unless given; creates the type, or \
          changes it everywhere it's used. \
          A wall type's `framing` (a framing type's name, null for none) frames every wall of it: one of its structure layers \
          must be marked `framed` (its layers' `framed: true`, one at most), and that layer is kept as thick as the framing \
@@ -4357,6 +4360,14 @@ pub static ALL: &[Command] = &[
         shaping::mullion_profile,
     )
     .menu("Facade > Mullion Profile"),
+    edit(
+        "panel_from_model",
+        ui_msg!("Panel from Model"),
+        &[],
+        "{ids: [id,…], name?, offset?, thickness?, material?, flip?} a curtain panel type of the shape modelled as `ids`, which fills each cell it is given to: one component gives its family, which stays editable, with its Width and Height following the cell; anything else drawn in 3D (forms, morphs, several components) is made a family of its shape, wider way along the wall. `flip`: its other side to the exterior. `thickness` is its own depth unless given; `material` is for parts with none of their own. `ids` stay as they are. Returns {name, family, type, thickness}",
+        shaping::panel_from_model,
+    )
+    .menu("Facade > Panel from Model"),
     edit(
         "split_face",
         ui_msg!("Split Face"),
@@ -15967,24 +15978,7 @@ fn morph(s: &mut Session, p: &Value) -> R {
             .map(|(l, lv)| (*l, lv.elevation))
             .ok_or_else(|| bad(c, "the project has no level for a morph to stand on"))?;
         let level = m.elements.guid(level).ok_or_else(|| bad(c, "the project has no level for a morph to stand on"))?;
-        // Each colour it is drawn in, the project's material of that colour, else one made for it.
-        let mut colours: BTreeMap<[u8; 3], String> = BTreeMap::new();
-        let mut made: Vec<(String, [u8; 3])> = Vec::new();
-        for (_, rgb) in &tris {
-            let key = [rgb.0, rgb.1, rgb.2];
-            if colours.contains_key(&key) {
-                continue;
-            }
-            let name = match m.materials.iter().find(|(_, x)| x.color == key) {
-                Some((n, _)) => n.clone(),
-                None => {
-                    let n = format!("Morph {:02X}{:02X}{:02X}", key[0], key[1], key[2]);
-                    made.push((n.clone(), key));
-                    n
-                }
-            };
-            colours.insert(key, name);
-        }
+        let (colours, made) = crate::morph::colours(m, &tris);
         let material = |rgb: crate::render::Rgb| colours.get(&[rgb.0, rgb.1, rgb.2]).cloned().unwrap_or_default();
         let family = crate::morph::family(&tris, origin, &material).map_err(|why| bad(c, format!("{id}: {why}")))?;
         debug_assert_eq!(family.category, Category::Generic);
@@ -25524,6 +25518,13 @@ fn family(s: &mut Session, p: &Value) -> R {
                 f.clone_from(&to);
             }
         }
+        for form in m.types.curtain_panel.values_mut().filter_map(|t| t.form.as_mut()) {
+            if let crate::curtain::PanelForm::Family { family, .. } = form
+                && *family == name
+            {
+                family.clone_from(&to);
+            }
+        }
     }
     install(m).map_err(|e| bad(c, e))?;
     Ok(json!({"name": to, "family": f, "options": f.options_json(), "warnings": warnings, "deleted_dimensions": patches.dimensions_dropped,
@@ -26740,9 +26741,32 @@ fn edit_type(s: &mut Session, p: &Value) -> R {
             json!(t)
         }
         "curtainpanel" => {
+            use crate::curtain::{PanelForm, panels::FORMS};
             let old = m.types.curtain_panel.get(&name).cloned();
+            let form = match p.get("form") {
+                None => old.as_ref().and_then(|t| t.form.clone()),
+                Some(Value::Null) => None,
+                Some(Value::String(n)) if n == "flat" => None,
+                Some(Value::String(n)) => Some(
+                    PanelForm::named(n)
+                        .ok_or_else(|| bad(c, format!("`form` is flat, {}, or an object {{form, …}}, not `{n}`", FORMS.join(", "))))?,
+                ),
+                Some(v) => Some(serde_json::from_value(v.clone()).map_err(|e| bad(c, format!("`form`: {e}")))?),
+            };
+            // A form newly given says how deep it is itself, where nothing else does.
+            let was = old.as_ref().and_then(|t| t.form.as_ref());
+            let given =
+                form.as_ref().filter(|f| was.is_none_or(|o| o.name() != f.name() || (matches!(f, PanelForm::Family { .. }) && o != *f)));
+            let deep = given.filter(|_| thickness.is_none()).and_then(|f| f.depth(m));
+            if let Some(f) = given.filter(|_| thickness.is_none() && deep.is_none()) {
+                // A family there is none of, or that makes no solid.
+                f.check(m, crate::curtain::MAX_SIZE).map_err(|e| bad(c, e))?;
+                return Err(bad(c, "the family makes no solid in 3D a panel could be: give it a form"));
+            }
+            let thickness = thickness.or(deep).or(old.as_ref().map(|t| t.thickness));
             let t = crate::curtain::CurtainPanelType {
-                thickness: thickness.or(old.as_ref().map(|t| t.thickness)).ok_or_else(|| need("thickness"))?,
+                form,
+                thickness: thickness.ok_or_else(|| need("thickness"))?,
                 material: string(c, p, "material")?.or(old.as_ref().map(|t| t.material.clone())).unwrap_or_default(),
                 offset: num(c, p, "offset")?.or(old.as_ref().map(|t| t.offset)).unwrap_or(0.0),
             };

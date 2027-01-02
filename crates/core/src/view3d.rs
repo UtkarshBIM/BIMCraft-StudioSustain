@@ -2091,8 +2091,15 @@ fn curtain_solids(out: &mut Vec<Solid>, m: &Model, id: Id, w: &crate::model::Wal
         if s.is_cut() {
             // A shaped bar as long as its piece, however many parts that runs through.
             let whole = s.section.is_some().then(|| curtain::Shape { size: piece.size, ..s.clone() });
-            let tris = whole.as_ref().unwrap_or(s).tris().into_iter().map(|t| t.map(world)).collect();
-            out.push(Solid::Mesh { owner: id, color, tex, tris, caps: 0, round: false, shared: false, cut: true, vis: 0, part: 0 });
+            for (material, tris) in whole.as_ref().unwrap_or(s).groups() {
+                // A family's panel: each of its solids in the material it names.
+                let (color, tex) = match m.materials.get(&material) {
+                    Some(x) => (Rgb(x.color[0], x.color[1], x.color[2]), skin(m, &material) | PANEL),
+                    None => (color, tex),
+                };
+                let tris = tris.into_iter().map(|t| t.map(world)).collect();
+                out.push(Solid::Mesh { owner: id, color, tex, tris, caps: 0, round: false, shared: false, cut: true, vis: 0, part: 0 });
+            }
             continue;
         }
         if f.leans() {
@@ -2131,7 +2138,7 @@ fn curtain_material<'a>(m: &'a Model, s: &crate::curtain::Shape) -> &'a str {
 }
 
 /// A curtain wall's box parts as copies of shapes shared by every wall, each with where its first triangle is among the wall's:
-/// a box of one size in one material is one shape, whichever way its wall runs. A mitred bar is drawn from its own triangles.
+/// a box of one size in one material is one shape, whichever way its wall runs, and so is a whole panel of one form. A mitred bar is drawn from its own triangles.
 fn curtain_copies(
     m: &Model,
     id: Id,
@@ -2147,12 +2154,22 @@ fn curtain_copies(
     for piece in l.pieces() {
         let Some(p) = l.parts.get(piece.first) else { continue };
         let Some(s) = l.shapes.get(p.shape as usize) else { continue };
-        if s.is_cut() {
+        let material = curtain_material(m, s).to_string();
+        let form = s.modelled.as_ref().filter(|_| s.face.is_none());
+        if s.is_cut() && form.is_none() {
             first += s.tris().len();
             continue;
         }
-        let key = ShapeKey::Part(curtain_material(m, s).to_string(), piece.size.map(f64::to_bits));
+        let size = piece.size.map(f64::to_bits);
+        let key = match form {
+            Some(x) => ShapeKey::Panel(material, size, x.key()),
+            None => ShapeKey::Part(material, size),
+        };
         let shape = *keys.entry(key).or_insert_with(|| {
+            if form.is_some() {
+                shapes.push(s.tris());
+                return shapes.len() - 1;
+            }
             let [da, dz, dc] = piece.size.map(|x| x / 2.0);
             let mut tris = Vec::with_capacity(12);
             let local = Frame { o: P2(0.0, 0.0), u: P2(1.0, 0.0), n: P2(0.0, 1.0) };
@@ -2167,7 +2184,7 @@ fn curtain_copies(
         if copy.solid() {
             out.push((first, copy));
         }
-        first += 12;
+        first += shapes.get(shape).map_or(0, Vec::len);
     }
     out
 }
@@ -3490,6 +3507,8 @@ enum ShapeKey {
     Tube(String),
     /// A curtain wall's box part: its material, and its size to the last bit.
     Part(String, [u64; 3]),
+    /// A curtain wall's panel of a form: its type's material, its size, and its form.
+    Panel(String, [u64; 3], String),
 }
 
 /// Each element's run of `tris`, in their order: an element's triangles are made together.

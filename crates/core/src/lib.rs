@@ -75,6 +75,8 @@ pub mod curtain;
 #[cfg(test)]
 mod curtain_grid_tests;
 #[cfg(test)]
+mod curtain_panel_tests;
+#[cfg(test)]
 mod curtain_shape_tests;
 #[cfg(test)]
 mod curtain_tests;

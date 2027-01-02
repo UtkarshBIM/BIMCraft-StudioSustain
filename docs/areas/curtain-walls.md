@@ -12,6 +12,31 @@ from its centre). `MullionProfile` holds the section, so a drawn profile can be 
 (`Kind::Type("curtainpanel")`, `Kind::Type("mullion")`), and a pattern's names of them are `CurtainLayout::names_mut`. `type` makes and
 edits them. A project of a file format before 21 gets the starter set when read.
 
+### Panels that aren't flat
+
+`CurtainPanelType::form` is a `PanelForm` (`curtain/panels.rs`), none for a flat panel. Whatever it is, it fills the box a flat panel would:
+its cell, by the type's `thickness`, which is how deep the form is. So `envelope`, the fit, the joins and the clearances don't know of it.
+
+- `perforated`: a sheet with holes `hole` across and `length` up (round, a slot where longer, or `square`), `spacing` apart along and `rise`
+  up, `margin` left whole round the edge, `staggered` or not. `folded`: a `sheet` folded every `pitch`, `flat` of each fold flat, its folds
+  `upright` or along. `pyramid`: a sheet raised to a point. `louvred`: blades every `spacing` falling `angle` degrees outward, or `upright`.
+- `family`: a type of a family of the project's. Its front (its -y) is the exterior. Its `Width` and `Height` are set to the cell's where it has
+  them and no formula works them out, so its ribs and frames keep their size; what is left is stretched, across to the type's thickness. Its
+  solids keep the materials they name; the rest take the panel type's. The type names the family in `lib_refs_mut`, so renaming, purging,
+  deleting and inserting see it, and an edit to the family changes every panel.
+
+`type {category: "curtainpanel", form}` sets one, by name or as an object; a form newly given sets the thickness to its own depth unless one is
+given. `panel_from_model {ids}` makes a type of what is modelled: one component gives its own family, anything else a family of its
+triangles, wider way along the wall (`flip` for its other side).
+
+`layout` gives each panel shape a `Modelled`, which works out its triangles once, when asked (`Shape::groups`, by material). A cell a shaped
+wall or a turned pattern cuts keeps what of the form is inside it (`csg::intersect`); a perforated sheet drops the holes that would
+reach the edge, and a pyramid rises over the cell's own outline. One wall's forms come to 250,000 triangles at most and one panel has at most
+2,000 holes: past either, that type is drawn flat on that wall, and `Model::warnings` says so. In 3D alike whole panels are one shape,
+copied; in IFC one body of a face set for each material; a plan cuts the form itself.
+
+On the desktop, Panel Form in the type's properties (`panelform.rs`), and Facade > Panel from Model.
+
 ## The pattern
 
 `CurtainLayout` has `columns` and `rows`, each a `Direction`: segments in mm, a `Fit` and a `Justify`. `panels[row][column]` fills a

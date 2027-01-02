@@ -27,3 +27,8 @@ wall {"points":[[20000,0],[26000,0],[26000,6000]],"type":"Curtain Wall","height"
 type {"category":"wall","name":"Turned","curtain":{"columns":{"segments":[1000]},"rows":{"segments":[1000]},"angle":30}}
 @c = wall {"points":[[20000,12000],[29000,12000]],"type":"Turned","height":6000}
 curtain_pattern {"wall":"@c.ids.0","columns":200,"angle":45}
+type {"category":"curtainpanel","name":"Perforated","form":{"form":"perforated","hole":60,"spacing":150,"staggered":true}}
+type {"category":"curtainpanel","name":"Point","form":"pyramid","material":"Metal"}
+type {"category":"curtainpanel","name":"Louvre","form":"louvred"}
+type {"category":"wall","name":"Formed","curtain":{"columns":{"segments":[1500]},"rows":{"segments":[1000,1000,1000]},"panels":[["Perforated"],["Point"],["Louvre"]],"mullion":"50 x 150"}}
+wall {"points":[[40000,0],[46000,0]],"type":"Formed","height":3000}

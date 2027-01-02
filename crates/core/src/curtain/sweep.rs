@@ -160,6 +160,7 @@ mod tests {
             section: Some(section.ring(50.0, 100.0)),
             upright: false,
             run,
+            modelled: None,
         }
     }
 

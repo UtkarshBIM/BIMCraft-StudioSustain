@@ -184,6 +184,36 @@ fn the_facade_tab_makes_curtain_systems_and_mullion_types() {
 }
 
 #[test]
+fn a_panel_type_takes_a_form_and_one_made_of_what_is_selected() {
+    let mut h = wide("");
+    let wall = made(&mut h, "wall", json!({"points": [[-3000, 0], [3000, 0]], "type": "Curtain Wall", "height": 3000}));
+    on_tab(&mut h, Tab::Facade, "Curtain & Mullions", "Panel Types");
+    choose(&mut h, "Panel Form", "Louvred");
+    type_into(&mut h, "Blade Spacing", "150");
+    press(&mut h, "OK");
+    let panel = |h: &Harness<BimApp>| h.state().session.model.types.curtain_panel["Glazed"].clone();
+    let t = panel(&h);
+    let louvred = |t: &bimcraft_core::curtain::CurtainPanelType| matches!(t.form, Some(bimcraft_core::curtain::PanelForm::Louvred { spacing, .. }) if spacing == 150.0);
+    assert!(louvred(&t), "{}", said(&h));
+    assert_eq!(t.thickness, 75.0, "as deep as its blades");
+    // Flat again, as thick as is typed.
+    on_tab(&mut h, Tab::Facade, "Curtain & Mullions", "Panel Types");
+    choose(&mut h, "Panel Form", "Flat");
+    type_into(&mut h, "Thickness", "24");
+    press(&mut h, "OK");
+    assert!(panel(&h).form.is_none(), "{}", said(&h));
+    // What is modelled in place, as a panel.
+    let form = made(&mut h, "model_in_place", json!({"boundary": [[-500, 4000], [500, 4000], [300, 4100], [-300, 4100]], "height": 900}));
+    select(&mut h, &form);
+    on_tab(&mut h, Tab::Facade, "Curtain & Mullions", "Panel from Model");
+    press(&mut h, "OK");
+    let m = &h.state().session.model;
+    let made = m.types.curtain_panel.iter().find(|(_, t)| matches!(t.form, Some(bimcraft_core::curtain::PanelForm::Family { .. })));
+    assert!(made.is_some_and(|(_, t)| t.thickness == 100.0), "{}", said(&h));
+    let _ = wall;
+}
+
+#[test]
 fn selections_are_saved_and_come_back() {
     let mut h = wide("");
     let walls = made(&mut h, "wall", json!({"points": [[-2000, 0], [0, 0], [0, 2000]]}));

@@ -334,6 +334,9 @@ fn bring_library(to: &mut Model, from: &Model, take: &BTreeSet<Id>, out: &mut In
                     && let Some(x) = t.curtain_panel.get_mut(&name)
                 {
                     here(&Kind::Material, &mut x.material);
+                    if let Some(form) = &mut x.form {
+                        form.names_mut(&mut |k, n| here(k, n));
+                    }
                 }
                 if c == "mullion"
                     && let Some(x) = t.mullion.get_mut(&name)

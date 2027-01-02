@@ -109,7 +109,7 @@ The core caches what it works out from the model and keeps the whole computation
 - `areas.rs`: areas and their schemes. `colours.rs`: a plan's colours by a field, and their legend's rows. `revisions.rs`: the
   project's revisions and which a sheet carries. `guides3d.rs`: what lines up along x, y and z in the 3D view. `stacks.rs`: stacked wall
   types, a wall's parts by height. `ducts.rs`: duct sizing, its commands in `commands/air.rs`; `commands/drawings.rs`: those of the
-  first three. `curtain/sweep.rs`: a mitred mullion's shape.
+  first three. `curtain/sweep.rs`: a mitred mullion's shape. `curtain/panels.rs`: panels that aren't flat, a family's too.
 - `rooms.rs`: rooms' boundaries, each level's found once for the model, its plan kept with `derived`. `shared.rs`: copy-on-write
   geometry definitions and allocation identities.
 - `ids/revisions.rs`: runtime revision columns. `bounds.rs`: byte-budgeted conservative primitive bounds. `family/bounds.rs`:

@@ -1548,6 +1548,19 @@ fn curtain_plan(d: &mut Drawing, m: &Model, look: &Look, wall: &CurtainInPlan, r
             // Its middle line, along it.
             let c = corners(p, [s.size[0], s.size[1], 0.0]);
             ink(d, &[P2(c[0][0], c[0][1]), P2(c[1][0], c[1][1])], PartKind::Panel, true, false);
+        } else if s.modelled.is_some() {
+            // Each fold, blade and bridge between holes the cut plane passes through; where it passes between them, the panel's own line.
+            let [along, up, across] = p.centre;
+            let (ax, o) = (f.axes(along, p.turn), f.at(along, up, across));
+            let world = |c: [f64; 3]| std::array::from_fn(|k| o[k] + ax[0][k] * c[0] + ax[1][k] * c[1] + ax[2][k] * c[2]);
+            let tris: Vec<[[f64; 3]; 3]> = s.tris().into_iter().map(|t| t.map(world)).collect();
+            let mut rings = view3d::level_slice(&tris, range.cut);
+            if rings.is_empty() {
+                rings.push(ring(p, &curtain::Shape { modelled: None, ..s.clone() }));
+            }
+            for r in &rings {
+                ink(d, r, PartKind::Panel, true, true);
+            }
         } else {
             ink(d, &ring(p, s), PartKind::Panel, true, true);
         }

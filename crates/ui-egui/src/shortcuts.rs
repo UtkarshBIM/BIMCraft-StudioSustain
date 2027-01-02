@@ -851,8 +851,10 @@ fn command_category(id: &str, menu: Option<&str>) -> Category {
         | "dormer" | "sketch" | "wall_sweep" | "wall_reveal" | "sloped_glazing" | "slab_edge" | "fascia" | "gutter" | "soffit"
         | "graded_region" | "stacked_wall" | "model_text" | "toposolid" | "survey_terrain" | "path" | "place_along" | "drop_to_ground"
         | "sunshade" | "coping" | "window_wall_ratio" | "model_in_place" | "cut_openings" | "wall_niche" | "embed_wall"
-        | "curtain_system" | "cladding" | "mullion_profile" | "split_face" | "ground_region" | "downpipe" | "model_line"
-        | "grid_system" | "level_system" | "edge_barrier" | "finish_walls" | "openings_along" | "cut_and_fill" => Category::Architecture,
+        | "curtain_system" | "cladding" | "mullion_profile" | "panel_from_model" | "split_face" | "ground_region" | "downpipe"
+        | "model_line" | "grid_system" | "level_system" | "edge_barrier" | "finish_walls" | "openings_along" | "cut_and_fill" => {
+            Category::Architecture
+        }
         "column"
         | "structural_column"
         | "slanted_column"

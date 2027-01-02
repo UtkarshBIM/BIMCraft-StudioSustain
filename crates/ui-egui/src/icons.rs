@@ -328,6 +328,7 @@ icon_names! {
     Cope,
     BeamPlates,
     MullionProfile,
+    PanelFromModel,
     Cladding,
     RebarMesh,
     SteelJoint,
@@ -823,6 +824,15 @@ pub fn outlines(icon: Icon, compact: bool) -> Vec<Outline> {
             for (x, y) in [(7.0, 21.0), (17.0, 21.0), (17.0, 9.0), (12.0, 3.0), (7.0, 9.0)] {
                 g.closed(&[(x - 1.0, y - 1.0), (x + 1.0, y - 1.0), (x + 1.0, y + 1.0), (x - 1.0, y + 1.0)]);
             }
+        }
+        Icon::PanelFromModel => {
+            // A cell of a grid, its panel raised to a point.
+            g.line(&[(2.0, 4.0), (22.0, 4.0)]);
+            g.line(&[(2.0, 20.0), (22.0, 20.0)]);
+            g.line(&[(4.0, 2.0), (4.0, 22.0)]);
+            g.line(&[(20.0, 2.0), (20.0, 22.0)]);
+            g.line(&[(4.0, 4.0), (20.0, 20.0)]);
+            g.line(&[(4.0, 20.0), (20.0, 4.0)]);
         }
         Icon::Cladding => {
             // Panels in running bond, open between them.

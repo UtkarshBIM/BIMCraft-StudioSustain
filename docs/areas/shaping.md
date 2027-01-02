@@ -52,7 +52,7 @@ off all of a type's, `type {category: wall, name, sweeps: null}`.
 
 A mullion type's section is a rectangle, round, bullnose, a tee, an I, a trapezoid or drawn (`Section`). `mullion_profile` makes a type from
 detail lines that close a loop, up the drawing being out of the wall. A mitred bar keeps its section: it is swept
-to the corner's diagonal (`curtain/sweep.rs`).
+to the corner's diagonal (`curtain/sweep.rs`). `panel_from_model` makes a curtain panel type of what is modelled ([panels that aren't flat](curtain-walls.md#panels-that-arent-flat)).
 
 ## Splitting, joining and spreading
 

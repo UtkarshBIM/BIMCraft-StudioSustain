@@ -105,9 +105,17 @@ impl BimApp {
             if big_button(ui, Icon::CornerMullion, msg!("Corner Mullions"), false, tip).clicked() {
                 self.part_types("cornermullion");
             }
-            let tip = msg!("Panel Types: the curtain panels' thickness, offset and material: glass, spandrel, louvre");
+            let tip = msg!(
+                "Panel Types: the curtain panels' thickness, offset, material and form: flat, perforated, folded, pyramid, louvred, or a family you modelled"
+            );
             if big_button(ui, Icon::CurtainSegment, msg!("Panel Types"), false, tip).clicked() {
                 self.part_types("curtainpanel");
+            }
+            let tip = msg!(
+                "Panel from Model: a curtain panel type with the shape of what is selected: a component, a form modelled in place, a morph; it fills each cell it is given to"
+            );
+            if big_button(ui, Icon::PanelFromModel, "Panel from Model", false, tip).clicked() {
+                self.panel_from_model();
             }
             let tip = msg!("Curtain Pattern: the grid, the panels and the mullions of the selected curtain wall's type");
             if big_button(ui, Icon::CurtainGridHorizontal, msg!("Curtain Pattern"), false, tip).clicked() {
@@ -151,6 +159,23 @@ impl BimApp {
                 let name = r["name"].as_str().unwrap_or_default().to_string();
                 self.type_dialog =
                     Some(crate::properties::TypeDialog::new(&self.session.model, "mullion", name, Vec::new(), self.show_units));
+            }
+            Err(e) => self.status = Status { text: e, error: true },
+        }
+    }
+
+    /// A curtain panel type of what is selected, its properties open.
+    pub(crate) fn panel_from_model(&mut self) {
+        if self.selection.is_empty() {
+            let text = t("Panel from Model: select what the panel is modelled as, a component or any shape").into();
+            self.status = Status { text, error: true };
+            return;
+        }
+        match self.exec("panel_from_model", &json!({"ids": self.selection})) {
+            Ok(r) => {
+                let name = r["name"].as_str().unwrap_or_default().to_string();
+                self.type_dialog =
+                    Some(crate::properties::TypeDialog::new(&self.session.model, "curtainpanel", name, Vec::new(), self.show_units));
             }
             Err(e) => self.status = Status { text: e, error: true },
         }

@@ -920,3 +920,97 @@ pub(super) fn mullion_profile(s: &mut Session, p: &Value) -> R {
     super::edit_type(s, &q).map_err(|e| e.replacen("type:", "mullion_profile:", 1))?;
     Ok(json!({"name": name, "category": category, "width": w, "depth": d}))
 }
+
+pub(super) fn panel_from_model(s: &mut Session, p: &Value) -> R {
+    let c = "panel_from_model";
+    only(c, p, &["ids", "id", "name", "offset", "thickness", "material", "flip"])?;
+    let m = &s.model;
+    let ids = ids_param(c, m, p)?;
+    if ids.is_empty() {
+        return Err(bad(c, "give what the panel is modelled as: `ids`"));
+    }
+    let flip = flag(c, p, "flip")?;
+    let named = string(c, p, "name")?;
+    let one = match ids.as_slice() {
+        [id] => match m.elements.get(*id) {
+            Some(Element::Component(x))
+                if !flip && x.tilt.is_none() && x.made.is_none() && x.params.is_empty() && x.adaptive.is_none() && !x.mirrored =>
+            {
+                Some((x.family.clone(), x.type_name.clone()))
+            }
+            _ => None,
+        },
+        _ => None,
+    };
+    let (family, type_name) = match one.filter(|(f, _)| m.families.get(f).is_some_and(|f| f.adaptive.is_none())) {
+        Some(x) => x,
+        None => {
+            let mut tris = crate::morph::triangles(m, &ids);
+            if tris.is_empty() {
+                return Err(bad(c, "what is selected draws nothing in 3D to make a panel of"));
+            }
+            // Its wider way in plan along the panel: the box of least depth round it.
+            let hull = geom::hull(tris.iter().flat_map(|(t, _)| t.iter().map(|q| P2(q[0], q[1]))).collect());
+            let deep = |u: P2| {
+                let across = hull.iter().map(|q| q.dot(u.perp()));
+                let (lo, hi) = across.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
+                hi - lo
+            };
+            let ways = geom::ring_edges(&hull).map(|(a, b)| (b - a).unit()).filter(|u| u.is_finite() && u.length() > 0.5);
+            let u = match ids.as_slice().first().and_then(|id| m.elements.get(*id)) {
+                // A component alone keeps its own front.
+                Some(Element::Component(x)) if ids.len() == 1 && x.tilt.is_none() => {
+                    let (sin, cos) = x.angle.to_radians().sin_cos();
+                    P2(cos, sin)
+                }
+                _ => {
+                    let least = |a: &P2, b: &P2| (deep(*a) + 1e-6 * a.1.abs()).total_cmp(&(deep(*b) + 1e-6 * b.1.abs()));
+                    let u = ways.min_by(least).unwrap_or(P2(1.0, 0.0));
+                    // Its front the side toward the south, as a family's is; the east, for one that runs north.
+                    if u.0 > 1e-6 || (u.0.abs() <= 1e-6 && u.1 > 0.0) { u } else { u * -1.0 }
+                }
+            };
+            let u = if flip { u * -1.0 } else { u };
+            for (t, _) in &mut tris {
+                for q in t.iter_mut() {
+                    let at = P2(q[0], q[1]);
+                    *q = [at.dot(u), at.dot(u.perp()), q[2]];
+                }
+            }
+            let origin = crate::morph::least(&tris);
+            let (colours, made) = crate::morph::colours(m, &tris);
+            let material = |rgb: crate::render::Rgb| colours.get(&[rgb.0, rgb.1, rgb.2]).cloned().unwrap_or_default();
+            let family = crate::morph::family(&tris, origin, &material).map_err(|why| bad(c, why))?;
+            let word = named.clone().unwrap_or_else(|| m.language.word("Modelled Panel").to_string());
+            let name = std::iter::once(word.clone())
+                .chain((2..).map(|n| format!("{word} {n}")))
+                .find(|n| !m.families.contains_key(n))
+                .unwrap_or(word);
+            let mm = s.model_mut();
+            mm.families.insert(name.clone(), family);
+            mm.adopt_materials();
+            for (n, rgb) in made {
+                if let Some(x) = mm.materials.get_mut(&n) {
+                    x.color = rgb;
+                }
+            }
+            (name, crate::morph::TYPE.to_string())
+        }
+    };
+    let m = &s.model;
+    let name = named.unwrap_or_else(|| {
+        let word = family.clone();
+        std::iter::once(word.clone())
+            .chain((2..).map(|n| format!("{word} {n}")))
+            .find(|n| !m.types.curtain_panel.contains_key(n))
+            .unwrap_or(word)
+    });
+    let mut q = json!({"category": "curtainpanel", "name": name, "form": {"form": "family", "family": family, "type": type_name}});
+    for key in ["offset", "thickness", "material"] {
+        if let Some(v) = p.get(key).filter(|v| !v.is_null()) {
+            q[key] = v.clone();
+        }
+    }
+    let made = super::edit_type(s, &q).map_err(|e| e.replacen("type:", "panel_from_model:", 1))?;
+    Ok(json!({"name": name, "family": family, "type": type_name, "thickness": made["type"]["thickness"]}))
+}

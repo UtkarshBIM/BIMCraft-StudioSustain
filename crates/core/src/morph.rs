@@ -55,6 +55,29 @@ pub fn family(tris: &[([P3; 3], Rgb)], origin: P3, material: &dyn Fn(Rgb) -> Str
     Ok(f)
 }
 
+/// A material for each colour `tris` are drawn in: the project's of that colour, else one to make for it (its name and colour).
+#[allow(clippy::type_complexity)]
+pub(crate) fn colours(m: &Model, tris: &[([P3; 3], Rgb)]) -> (BTreeMap<[u8; 3], String>, Vec<(String, [u8; 3])>) {
+    let mut colours: BTreeMap<[u8; 3], String> = BTreeMap::new();
+    let mut made = Vec::new();
+    for (_, rgb) in tris {
+        let key = [rgb.0, rgb.1, rgb.2];
+        if colours.contains_key(&key) {
+            continue;
+        }
+        let name = match m.materials.iter().find(|(_, x)| x.color == key) {
+            Some((n, _)) => n.clone(),
+            None => {
+                let n = format!("Morph {:02X}{:02X}{:02X}", key[0], key[1], key[2]);
+                made.push((n.clone(), key));
+                n
+            }
+        };
+        colours.insert(key, name);
+    }
+    (colours, made)
+}
+
 /// The box's least corner of these triangles.
 pub fn least(tris: &[([P3; 3], Rgb)]) -> P3 {
     let mut lo = [f64::INFINITY; 3];

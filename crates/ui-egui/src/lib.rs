@@ -55,6 +55,7 @@ mod framing_ui;
 mod gizmo;
 mod gpu;
 mod halftone;
+mod panelform;
 mod plugin_form;
 mod plugin_panels;
 mod previews;

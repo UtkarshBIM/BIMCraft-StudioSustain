@@ -2194,6 +2194,26 @@ mod tests {
     }
 
     #[test]
+    fn a_curtain_wall_s_formed_panels_are_copies_that_hold_their_triangles() {
+        let mut s = Session::new();
+        s.script(
+            r#"material {"name": "Zinc", "color": [110, 125, 140]}
+               family {"name": "Cassette", "category": "generic", "parameters": [{"name": "Width", "value": 600}], "forms": [{"profile": [["-Width / 2", 0], ["Width / 2", 0], ["Width / 2", 20], ["-Width / 2", 20]], "from": 0, "to": 600}, {"profile": [[-50, -80], [50, -80], [50, 0], [-50, 0]], "from": 0, "to": 600, "material": "Zinc"}], "types": {"A": {}}}
+               type {"category": "curtainpanel", "name": "Cassette", "form": {"form": "family", "family": "Cassette", "type": "A"}}
+               type {"category": "curtainpanel", "name": "Holes", "form": {"form": "perforated", "hole": 100, "spacing": 300}}
+               type {"category": "wall", "name": "Facade", "curtain": {"columns": {"segments": [1500, 1500]}, "rows": {"segments": [1000]}, "panels": [["Cassette", "Holes"]]}}
+               wall {"points": [[0,0],[9000,0]], "type": "Facade"}
+               wall {"points": [[0,5000],[6000,9000]], "type": "Facade"}"#,
+        )
+        .unwrap();
+        let (scene, look) = (Scene::new(&s.model), Look::of_3d(&s.model));
+        let (mesh, flat) = (Mesh::new(&scene, &look).unwrap(), Mesh::flat(&scene, &look).unwrap());
+        assert!(mesh.vertices.len() * 4 < flat.vertices.len(), "{} of {}", mesh.vertices.len(), flat.vertices.len());
+        assert_eq!(mesh.triangles(), flat.triangles());
+        picks_as_the_picture(&s);
+    }
+
+    #[test]
     fn a_big_curtain_wall_holds_its_shapes_once_on_the_card() {
         let mut s = Session::new();
         let curtain = json!({"columns": {"segments": [1500]}, "rows": {"segments": [1000]}});

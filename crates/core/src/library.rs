@@ -1585,7 +1585,7 @@ pub(crate) fn graphics_refs(g: &mut crate::graphics::Graphics, f: &mut dyn FnMut
 /// A component's (or a family door's) family and its type of it, each given to `f`: the type as `family: type`, or as the
 /// GUID it is in a file. The family is given first when it is a GUID (a file read: its name, then the type's), else last
 /// (its name, while the type is looked up by it).
-fn family_and_type(family: &mut String, type_name: &mut String, f: &mut dyn FnMut(&Kind, &mut String)) {
+pub(crate) fn family_and_type(family: &mut String, type_name: &mut String, f: &mut dyn FnMut(&Kind, &mut String)) {
     let is_guid = |t: &str| Guid::parse(t).is_some_and(|g| g.pending().is_none());
     if is_guid(family) {
         f(&Kind::Family, family);
@@ -1892,6 +1892,9 @@ impl Model {
             if !material.is_empty() {
                 f(&Kind::Material, material);
             }
+        }
+        for form in t.curtain_panel.values_mut().filter_map(|x| x.form.as_mut()) {
+            form.names_mut(f);
         }
         // A railing type's parts' materials.
         for r in t.railing.values_mut() {

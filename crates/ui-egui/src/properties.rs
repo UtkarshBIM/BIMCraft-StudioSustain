@@ -1598,6 +1598,8 @@ pub(crate) struct TypeDialog {
     auto_rotation: Option<bool>,
     /// A mullion type's section, as it was and as it is picked, by [`SECTION_NAMES`]' place; past them, one drawn.
     section: Option<(usize, usize)>,
+    /// A curtain panel type's form.
+    pub(crate) form: Option<crate::panelform::FormDraft>,
     /// A new name being typed, for a duplicate or a rename.
     naming: Naming,
     /// What stopped OK, Apply, Duplicate or Rename.
@@ -2313,6 +2315,8 @@ impl TypeDialog {
             show_units,
             auto_rotation,
             section,
+            form: (category == "curtainpanel")
+                .then(|| crate::panelform::FormDraft::new(m, m.types.curtain_panel.get(&name).and_then(|t| t.form.as_ref()))),
             name,
             elements,
             fields,
@@ -2444,6 +2448,9 @@ impl TypeDialog {
             && let Some(name) = bimcraft_core::curtain::SECTIONS.get(now)
         {
             p["profile"] = json!(name);
+        }
+        if let Some(form) = &self.form {
+            p["form"] = form.params(units)?;
         }
         // A layered type's framing: a wall's needs a Framed Structure layer; a floor's or a roof's a Structure layer, or a
         // simple type whose thickness makes one.
@@ -5284,6 +5291,14 @@ impl BimApp {
                             && let Some(on) = &mut d.auto_rotation
                         {
                             tb.check(t(msg!("Auto Rotation")), on);
+                        }
+                        if g == "Dimensions"
+                            && let Some(form) = &mut d.form
+                            && let Some(thickness) = d.fields.iter_mut().find(|f| f.1 == "thickness")
+                        {
+                            let was = thickness.3.clone();
+                            form.table(tb, &model, &mut thickness.3);
+                            thickness.4.edited |= thickness.3 != was;
                         }
                         if g == "Dimensions"
                             && let Some((_, now)) = &mut d.section

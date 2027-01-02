@@ -279,8 +279,8 @@ pub const MAX_SLOPE: f64 = 75.0;
 /// column's capital or a beam's plates (`Made`); a build that reads up to 22 would leave it out as a field it doesn't know, and with
 /// it what follows its host and what a void cuts. A file of 22 needs no step: it holds none of them.
 /// 24: areas and their schemes, a plan's colours and the area scheme it shows, revisions and the tables of them, colour legends, a
-/// title block's revision table, a wall type stacked of others, a run's roll, what a view hides or redraws of a link, and a curtain
-/// wall's free pattern; a build that reads up to 23 would leave them out. A file of 23 needs no step: it holds none of them.
+/// title block's revision table, a wall type stacked of others, a run's roll, what a view hides or redraws of a link, a curtain
+/// wall's free pattern, and a curtain panel type's form; a build that reads up to 23 would leave them out. A file of 23 needs no step: it holds none of them.
 pub const FORMAT: u32 = 24;
 /// How far past the model a level reaches without an extent of its own, mm.
 pub const LEVEL_PAST: f64 = 1000.0;
@@ -11896,6 +11896,11 @@ impl Model {
         }));
         out.extend(crate::electrical::circuit_warnings(self));
         out.extend(crate::curtain::malformed_walls(self).into_iter().map(|id| format!("curtain wall {id}: {}", crate::curtain::MALFORMED)));
+        out.extend(
+            crate::curtain::flattened(self)
+                .into_iter()
+                .map(|(id, types)| format!("curtain wall {id} {}: {}", crate::curtain::panels::TOO_MANY, types.join(", "))),
+        );
         out
     }
 

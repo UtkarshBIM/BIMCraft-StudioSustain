@@ -15,9 +15,11 @@ use crate::library::Kind;
 use crate::model::{Element, Location, MAX_COORD, Model, Wall, WallType};
 use crate::walls::Axis;
 
+pub mod panels;
 mod shaped;
 mod surface;
 mod sweep;
+pub use panels::PanelForm;
 pub use shaped::Region;
 pub use surface::Surface;
 
@@ -35,7 +37,7 @@ pub const SQUARE_CORNER: &str = "150 x 150";
 const STARTER_OFFSET: f64 = 50.0;
 
 /// A type of the Generic Panel family: a flat panel `thickness` thick, its centre `offset` mm from the grid's plane toward the
-/// exterior.
+/// exterior; or, of a [`PanelForm`], as deep as that.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CurtainPanelType {
@@ -44,6 +46,9 @@ pub struct CurtainPanelType {
     pub material: String,
     #[serde(default)]
     pub offset: f64,
+    /// What it is made as, where it isn't flat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<PanelForm>,
 }
 
 /// A mullion's section: a rectangle, or another filling that box.
@@ -198,8 +203,8 @@ pub(crate) fn starter_types(m: &mut Model) {
     let (glass, metal) = (word(m, "Glass"), word(m, "Metal"));
     let panels = &mut m.types.curtain_panel;
     if panels.is_empty() {
-        panels.insert(GLAZED.into(), CurtainPanelType { thickness: 24.0, material: glass, offset: 0.0 });
-        panels.insert(SPANDREL.into(), CurtainPanelType { thickness: 24.0, material: metal.clone(), offset: 0.0 });
+        panels.insert(GLAZED.into(), CurtainPanelType { thickness: 24.0, material: glass, offset: 0.0, form: None });
+        panels.insert(SPANDREL.into(), CurtainPanelType { thickness: 24.0, material: metal.clone(), offset: 0.0, form: None });
     }
     if m.types.mullion.is_empty() {
         let profile = MullionProfile::Rectangular { width: 50.0, depth: 150.0 };
@@ -270,6 +275,7 @@ pub(crate) fn check(m: &Model) -> Result<(), String> {
         size(&who, "thickness", t.thickness)?;
         offset(&who, "offset", t.offset)?;
         material(&who, &t.material)?;
+        t.form.as_ref().map_or(Ok(()), |f| f.check(m, t.thickness)).map_err(|e| format!("{who}: {e}"))?;
     }
     for (n, t) in &m.types.mullion {
         let who = format!("mullion type `{n}`");
@@ -729,6 +735,8 @@ pub struct Shape {
     pub upright: bool,
     /// A cut mullion's line on the wall's face, from its centre: a point on it and which way it runs ([`sweep`]).
     pub run: Option<[[f64; 2]; 2]>,
+    /// A panel's form, where its type has one.
+    pub modelled: Option<std::sync::Arc<panels::Modelled>>,
 }
 
 /// Four corners on a wall's face.
@@ -770,11 +778,24 @@ impl Shape {
 
     /// Whether it's cut, so drawn from its [`Shape::tris`], not a box.
     pub fn is_cut(&self) -> bool {
-        self.face.is_some() || self.plan.is_some() || self.section.is_some()
+        self.face.is_some() || self.plan.is_some() || self.section.is_some() || self.modelled.is_some()
+    }
+
+    /// Its triangles by material ("" its type's), as [`Shape::tris`] has them in turn: one group, but for a family's panel.
+    pub fn groups(&self) -> Vec<panels::Group> {
+        match self.modelled.as_ref().map(|x| x.groups(self)).filter(|g| !g.is_empty()) {
+            Some(groups) => groups.to_vec(),
+            None => vec![(String::new(), self.plain())],
+        }
     }
 
     /// Its triangles from its centre, as (along, across, up), turned outward: for a shape with a [`Shape::face`] or a [`Shape::plan`].
     pub fn tris(&self) -> Vec<[[f64; 3]; 3]> {
+        self.groups().into_iter().flat_map(|(_, t)| t).collect()
+    }
+
+    /// [`Shape::tris`] with no form: what a form that leaves nothing of a cell falls back to.
+    fn plain(&self) -> Vec<[[f64; 3]; 3]> {
         // Cut and of a section: that section run between its cut ends, where they can be told.
         if self.section.is_some() && (self.plan.is_some() || self.face.is_some()) {
             let swept = sweep::cut(self);
@@ -794,7 +815,12 @@ impl Shape {
             }
             return out;
         }
-        let Some(q) = &self.face else { return self.shaped() };
+        let boxed = || {
+            let (u, v) = (self.size[0] / 2.0, self.size[1] / 2.0);
+            vec![[-u, -v], [u, -v], [u, v], [-u, v]]
+        };
+        let whole = (self.kind == PartKind::Panel && self.face.is_none()).then(boxed);
+        let Some(q) = self.face.as_ref().or(whole.as_ref()) else { return self.shaped() };
         let half = self.size[2] / 2.0;
         let at = |c: P2, across: f64| [c.0, across, c.1];
         let ring = |r: &[[f64; 2]]| r.iter().map(|c| P2(c[0], c[1])).collect::<Vec<P2>>();
@@ -898,6 +924,8 @@ pub struct Layout {
     pub parts: Vec<Part>,
     /// The ways an end's segment can't hold a panel.
     pub malformed: Vec<Way>,
+    /// The panel types whose form this wall draws flat, there being too much of it ([`panels`]).
+    pub flat: Vec<String>,
     /// Whether this wall holds the corner at its start and at its end, a mullion there now or none.
     pub corners: [bool; 2],
     /// The segments taken off its grid lines, by their mullions' places, while they make a merged panel.
@@ -1896,6 +1924,7 @@ impl Shapes {
             section: None,
             upright: false,
             run,
+            modelled: None,
         });
         self.known.insert(key, s);
         s
@@ -1952,7 +1981,28 @@ pub fn layout(m: &Model, w: &Wall) -> Layout {
         s.upright = s.corner || ((s.size[0] - t.width()).abs() < SAME && s.size[1] > s.size[0] - SAME);
         s.section = Some(section.ring(if s.upright { s.size[0] } else { s.size[1] }, s.size[2]));
     }
+    if m.types.curtain_panel.values().any(|t| t.form.is_some()) {
+        let mut count = vec![0; l.shapes.len()];
+        for p in &l.parts {
+            if let Some(n) = count.get_mut(p.shape as usize) {
+                *n += 1;
+            }
+        }
+        l.flat = panels::give(m, &mut l.shapes, &count);
+    }
     l
+}
+
+/// The curtain walls that draw a panel type flat whose form is too much for them, each with those types.
+pub fn flattened(m: &Model) -> Vec<(u64, Vec<String>)> {
+    if !m.types.curtain_panel.values().any(|t| t.form.is_some()) {
+        return Vec::new();
+    }
+    let walls = m.elements.iter().filter_map(|(id, e)| match e {
+        Element::Wall(w) if pattern(m, w).is_some() => Some((*id, layout(m, w).flat)),
+        _ => None,
+    });
+    walls.filter(|(_, flat)| !flat.is_empty()).collect()
 }
 
 /// As [`layout`], with walls or doors standing in the cells `walled`, doors in those of `doorways`.
@@ -2037,6 +2087,7 @@ fn layout_with(m: &Model, w: &Wall, walled: &[(i64, i64)], doorways: &[(i64, i64
                 section: None,
                 upright: true,
                 run: None,
+                modelled: None,
             });
             let (centre, turn) = (post.centre, post.turn);
             let address = Address::Corner { column: end as i64, row: 0 };
@@ -2046,6 +2097,7 @@ fn layout_with(m: &Model, w: &Wall, walled: &[(i64, i64)], doorways: &[(i64, i64
     let corners = [meets[0].as_ref().is_some_and(|x| x.holds), meets[1].as_ref().is_some_and(|x| x.holds)];
     let surface = if w.arc != 0.0 { Surface::curved(m, w, plane, &built.columns, length) } else { straight };
     Layout {
+        flat: Vec::new(),
         surface,
         walls,
         columns: built.columns,

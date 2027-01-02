@@ -425,7 +425,21 @@ fn curtain_wall(w: &mut Step, m: &Model, id: Id, wl: &crate::model::Wall, storey
             None => {
                 let [da, dz, dc] = shape.size.map(|x| x / 2.0);
                 let style = (!material.is_empty()).then(|| w.material_style(m, &material).1).flatten();
-                let body = if shape.is_cut() {
+                let body = if shape.modelled.is_some() {
+                    let sets: Vec<u64> = shape
+                        .groups()
+                        .iter()
+                        .map(|(own, tris)| {
+                            let set = w.faceset(tris);
+                            let style = if own.is_empty() { style } else { w.material_style(m, own).1 };
+                            if let Some(style) = style {
+                                w.add(format!("IFCSTYLEDITEM(#{set},(#{style}),$)"));
+                            }
+                            set
+                        })
+                        .collect();
+                    w.tessellated(&sets)
+                } else if shape.is_cut() {
                     let set = w.faceset(&shape.tris());
                     if let Some(style) = style {
                         w.add(format!("IFCSTYLEDITEM(#{set},(#{style}),$)"));

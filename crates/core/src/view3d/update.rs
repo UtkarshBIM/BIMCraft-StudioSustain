@@ -811,6 +811,34 @@ mod tests {
     }
 
     #[test]
+    fn a_curtain_wall_s_formed_panels_are_brought_up_to_date_as_made_whole() {
+        let mut s = Session::new();
+        s.script(
+            r#"material {"name": "Zinc", "color": [110, 125, 140]}
+               family {"name": "Cassette", "category": "generic", "parameters": [{"name": "Width", "value": 600}], "forms": [{"profile": [["-Width / 2", 0], ["Width / 2", 0], ["Width / 2", 20], ["-Width / 2", 20]], "from": 0, "to": 600}, {"profile": [[-50, -80], [50, -80], [50, 0], [-50, 0]], "from": 0, "to": 600, "material": "Zinc"}], "types": {"A": {}}}
+               type {"category": "curtainpanel", "name": "Cassette", "form": {"form": "family", "family": "Cassette", "type": "A"}}
+               type {"category": "curtainpanel", "name": "Holes", "form": {"form": "perforated", "hole": 100, "spacing": 300}}
+               type {"category": "wall", "name": "Facade", "curtain": {"columns": {"segments": [1500, 1500]}, "rows": {"segments": [1000]}, "panels": [["Cassette", "Holes"]]}}
+               wall {"points": [[0,0],[9000,0]], "type": "Facade"}
+               wall {"points": [[0,5000],[6000,9000]], "type": "Facade"}"#,
+        )
+        .unwrap();
+        let mut scene = Scene::new(&s.model);
+        assert!(scene.placements.len() > 50, "{} copies", scene.placements.len());
+        let walls = of(&s, "wall");
+        let edits = [
+            ("move", json!({"ids": [walls[0]], "by": [500, 700]})),
+            ("modify", json!({"id": walls[1], "height": 4300})),
+            ("type", json!({"category": "curtainpanel", "name": "Holes", "form": "louvred"})),
+            ("copy", json!({"ids": [walls[1]], "by": [0, 6000]})),
+            ("delete", json!({"ids": [walls[0]]})),
+        ];
+        for (cmd, p) in &edits {
+            scene = held(&mut s, scene, cmd, p);
+        }
+    }
+
+    #[test]
     fn random_edits_of_a_tower_bring_its_scene_up_to_date_as_made_whole() {
         let model = crate::sample::tower::tower_on(crate::sample::tower::Plate::SMALL, 1).unwrap();
         for seed in [1u64, 2] {
