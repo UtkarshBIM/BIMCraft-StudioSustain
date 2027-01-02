@@ -153,7 +153,7 @@ family opened from the start page with no project behind it shows no project tab
 project. Family tabs neither float nor tile. On a family tab, Save (the Quick Access Toolbar's, File > Save Family, Ctrl+S) and
 Save As (File > Save Family As…, Ctrl+Shift+S) are the document's, as Revit saves the active document: the project is never
 saved from a family tab. Save writes to the document's file once it has one (opened from it, or saved to it once,
-`FamilyDoc::path`) and asks otherwise; Save As always asks. Either leaves the document clean. Find (Ctrl+K) on a family tab lists the document's own commands
+`FamilyDoc::path`) and asks otherwise; Save As always asks. Either leaves the document clean. Find (Ctrl+K) on a family tab lists the document's own commands, its ribbon's tools
 (Delete, Align and Aligned Dimension in a plan or an elevation, Temporary Hide/Isolate, Zoom to Fit in {3D}), the window's
 (Properties, Project Browser, Keyboard Shortcuts) and the document's views, and runs them on the document
 (`family_find_actions`); the project's tools are left out, so nothing changes the project out of sight. Properties show what is selected, as Revit's do: nothing

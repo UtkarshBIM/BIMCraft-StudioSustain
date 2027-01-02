@@ -912,6 +912,8 @@ pub struct BimApp {
     settings_page: Option<settings::Page>,
     /// Find (Ctrl+K), while it's open: what is typed in it.
     find: Option<String>,
+    /// The tools Find lists, gathered from the tabs when it opens.
+    find_tools: Vec<find::Tool>,
     /// The project's scale, the tools and panels the user took out, whether Edit Tools is on, and the kept presets
     /// (`presets.rs`); with what Settings' preset name field holds and why the last save was refused.
     scale: presets::Scale,
@@ -1783,6 +1785,9 @@ fn plugin_row(ui: &mut Ui, label: &str, tip: &str) -> Response {
 
 fn ribbon_button(ui: &mut Ui, icon: Icon, label: &str, active: bool, tip: &str, translate: bool, own: Option<Color32>) -> Response {
     const WIDE: f32 = 78.0;
+    if let Some(r) = ribbon::gathered(ui, if translate { t(label) } else { label }, t(tip)) {
+        return r;
+    }
     if ribbon::left_out(label) {
         return ui.allocate_response(egui::Vec2::ZERO, Sense::hover());
     }
@@ -1836,6 +1841,9 @@ fn ribbon_button(ui: &mut Ui, icon: Icon, label: &str, active: bool, tip: &str, 
 
 /// A small ribbon button: an icon alone, as in Revit's Modify panel; its name in its tooltip.
 pub(crate) fn small_button(ui: &mut Ui, icon: Icon, label: &str, active: bool, tip: &str) -> Response {
+    if let Some(r) = ribbon::gathered(ui, t(label), t(tip)) {
+        return r;
+    }
     if ribbon::left_out(label) {
         return ui.allocate_response(egui::Vec2::ZERO, Sense::hover());
     }
@@ -1872,6 +1880,9 @@ fn list_row(ui: &mut Ui, icon: Icon, label: &str, active: bool, tip: &str) -> Re
 
 /// [`list_row`], its icon and name in `own` where it has an ink of its own ([`inked_button`]).
 fn list_row_in(ui: &mut Ui, icon: Icon, label: &str, active: bool, tip: &str, translate: bool, own: Option<Color32>) -> Response {
+    if let Some(r) = ribbon::gathered(ui, if translate { t(label) } else { label }, t(tip)) {
+        return r;
+    }
     if ribbon::left_out(label) {
         return ui.allocate_response(egui::Vec2::ZERO, Sense::hover());
     }
@@ -1937,6 +1948,9 @@ pub(crate) fn stacked(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
 
 /// A button stacked three high in a panel (see [`stacked`]): its icon and its name in a row.
 pub(crate) fn stacked_button(ui: &mut Ui, icon: Icon, label: &str, active: bool, tip: &str) -> Response {
+    if let Some(r) = ribbon::gathered(ui, t(label), t(tip)) {
+        return r;
+    }
     if ribbon::left_out(label) {
         return ui.allocate_response(egui::Vec2::ZERO, Sense::hover());
     }
@@ -2233,6 +2247,7 @@ impl BimApp {
             ribbon_bottom: Pos2::ZERO,
             settings_page: None,
             find: None,
+            find_tools: Vec::new(),
             scale: presets::Scale::default(),
             tools_hidden: BTreeSet::new(),
             panels_hidden: BTreeSet::new(),
@@ -6153,6 +6168,10 @@ impl BimApp {
                 self.modelling_buttons(ui, EDGE_TOOLS);
                 self.modelling_buttons(ui, IN_PLACE_TOOLS);
             }
+            if name == "Room & Area" && ribbon::listing() && !edges_apart(ui) {
+                self.modelling_buttons(ui, &["area"]);
+                self.area_buttons(ui);
+            }
         });
     }
 
@@ -6306,10 +6325,13 @@ impl BimApp {
                 ),
             ],
         );
-        panel(ui, msg!("Areas & Colours"), |ui| {
-            self.modelling_buttons(ui, &["area"]);
-            self.area_buttons(ui);
-        });
+        // In a narrow window they are in Room & Area's list, so that Grid and Room Separator stay on the ribbon.
+        if edges_apart(ui) {
+            ribbon::yielding(ui, msg!("Areas & Colours"), |ui| {
+                self.modelling_buttons(ui, &["area"]);
+                self.area_buttons(ui);
+            });
+        }
         panel(ui, msg!("Opening"), |ui| {
             let shaft = Tool::Shaft(None);
             let tip = msg!("Shaft Opening: click two opposite corners; it cuts the floors, ceilings and roofs it passes through");
@@ -6613,7 +6635,7 @@ impl BimApp {
                 for (label, mode) in
                     [("Duplicate", "duplicate"), ("Duplicate with Detailing", "detailing"), ("Duplicate as Dependent", "dependent")]
                 {
-                    if ui.button(t(label)).clicked() {
+                    if ribbon::choice(ui, t(label)).clicked() {
                         self.duplicate_plan(mode);
                     }
                 }
@@ -6659,22 +6681,22 @@ impl BimApp {
             }
             let r = big_button(ui, Icon::Schedule, "Schedules", false, "Make a schedule, or open one");
             ribbon::choices(ui, &r, false, |ui| {
-                if ui.button(t("Schedule/Quantities…")).clicked() {
+                if ribbon::choice(ui, t("Schedule/Quantities…")).clicked() {
                     self.new_schedule = Some(properties::NewSchedule::default());
                 }
-                if ui.button(t("Material Takeoff…")).clicked() {
+                if ribbon::choice(ui, t("Material Takeoff…")).clicked() {
                     self.new_takeoff = Some(takeoff::NewTakeoff::new(&self.session.model));
                 }
                 ui.separator();
                 for (cat, name) in SCHEDULES {
-                    if ui.button(t(name)).clicked() {
+                    if ribbon::choice(ui, t(name)).clicked() {
                         self.open_sheet(Sheet::Schedule(cat));
                     }
                 }
                 let made: Vec<(Id, String)> =
                     self.schedules().into_iter().chain(self.panel_schedules()).map(|(id, n)| (id, n.to_string())).collect();
                 for (id, name) in made {
-                    if ui.button(name).clicked() {
+                    if ribbon::choice(ui, &name).clicked() {
                         self.open_sheet(Sheet::Table(id));
                     }
                 }
@@ -6703,7 +6725,7 @@ impl BimApp {
                         ui.label(t("Every view is on a sheet."));
                     }
                     for (view, label) in views {
-                        if ui.button(label).clicked() {
+                        if ribbon::choice(ui, &label).clicked() {
                             let mut p = json!({"sheet": sheet, "view": view});
                             // The 3D view as it's turned on screen.
                             if let (Some("{3D}"), Some(c)) = (p["view"].as_str(), self.orbit.camera) {
@@ -6741,14 +6763,14 @@ impl BimApp {
             ribbon::choices(ui, &r, false, |ui| {
                 for p in dock::Palette::switchable() {
                     let mut on = self.docking.shown(p);
-                    if ui.checkbox(&mut on, p.title()).changed() {
+                    if ribbon::choice_tick(ui, &mut on, &p.title()).changed() {
                         self.show_palette(p, on);
                     }
                 }
                 ui.separator();
                 ui.label(RichText::new(t("Language")).color(pal().muted));
                 for l in Lang::ALL {
-                    if ui.selectable_label(self.lang == l, l.label()).clicked() {
+                    if ribbon::choice_on(ui, self.lang == l, l.label()).clicked() {
                         self.set_lang(ui.ctx(), l);
                     }
                 }
@@ -6815,10 +6837,10 @@ impl BimApp {
             );
             let r = big_button(ui, Icon::Image, "Image", false, tip);
             ribbon::choices(ui, &r, false, |ui| {
-                if ui.button(t("Import Image…")).clicked() {
+                if ribbon::choice(ui, t("Import Image…")).clicked() {
                     self.image_dialog(ui.ctx(), false, false);
                 }
-                if ui.button(t("Link Image…")).clicked() {
+                if ribbon::choice(ui, t("Link Image…")).clicked() {
                     self.image_dialog(ui.ctx(), true, false);
                 }
             });
@@ -6827,10 +6849,10 @@ impl BimApp {
             );
             let r = big_button(ui, Icon::Sheet, "PDF", false, tip);
             ribbon::choices(ui, &r, false, |ui| {
-                if ui.button(t("Import PDF…")).clicked() {
+                if ribbon::choice(ui, t("Import PDF…")).clicked() {
                     self.image_dialog(ui.ctx(), false, true);
                 }
-                if ui.button(t("Link PDF…")).clicked() {
+                if ribbon::choice(ui, t("Link PDF…")).clicked() {
                     self.image_dialog(ui.ctx(), true, true);
                 }
             });
@@ -6982,7 +7004,7 @@ impl BimApp {
             let r = big_button(ui, Icon::Settings, "Room Area Computation", false, &tip);
             ribbon::choices(ui, &r, false, |ui| {
                 for a in RoomArea::ALL {
-                    if ui.selectable_label(a == now, t(a.label())).clicked() {
+                    if ribbon::choice_on(ui, a == now, t(a.label())).clicked() {
                         self.run("room_area", json!({"at": a.name()}));
                     }
                 }
@@ -6993,7 +7015,7 @@ impl BimApp {
             let r = big_button(ui, Icon::Text, "Project Language", false, &tip);
             ribbon::choices(ui, &r, false, |ui| {
                 for l in Language::ALL {
-                    if ui.selectable_label(l == now, l.label()).clicked() {
+                    if ribbon::choice_on(ui, l == now, l.label()).clicked() {
                         self.run("language", json!({"code": l.code()}));
                     }
                 }

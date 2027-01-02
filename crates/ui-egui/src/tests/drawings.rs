@@ -30,7 +30,7 @@ fn areas(h: &Harness<BimApp>) -> Vec<bimcraft_core::areas::Area> {
 fn an_area_plan_is_made_from_its_window_and_areas_are_placed_by_a_click() {
     let mut h = rooms();
     let level = plan(&h);
-    on_tab(&mut h, Tab::Architecture, "Areas & Colours", "Area Plan");
+    on_tab(&mut h, Tab::Architecture, "Room & Area", "Area Plan");
     press(&mut h, "Create");
     assert_ne!(plan(&h), level, "{}", said(&h));
     let view = plan(&h);
@@ -39,7 +39,7 @@ fn an_area_plan_is_made_from_its_window_and_areas_are_placed_by_a_click() {
     assert!(g.colours.is_some());
     assert_eq!(areas(&h).len(), 2);
     // One more plan, with none yet, and a click in a room.
-    on_tab(&mut h, Tab::Architecture, "Areas & Colours", "Area Plan");
+    on_tab(&mut h, Tab::Architecture, "Room & Area", "Area Plan");
     h.get_by_label_contains("None: ").click();
     h.run();
     press(&mut h, "Create");
@@ -47,7 +47,7 @@ fn an_area_plan_is_made_from_its_window_and_areas_are_placed_by_a_click() {
     made(&mut h, "area_scheme", json!({"name": "Mine", "measure": "centre"}));
     let view = plan(&h);
     made(&mut h, "graphics", json!({"view": view, "area_scheme": "Mine"}));
-    on_tab(&mut h, Tab::Architecture, "Areas & Colours", "Area");
+    on_tab(&mut h, Tab::Architecture, "Room & Area", "Area");
     click(&mut h, P2(2000.0, 3000.0));
     let all = areas(&h);
     assert_eq!(all.len(), count + 1, "{}", said(&h));
@@ -57,7 +57,7 @@ fn an_area_plan_is_made_from_its_window_and_areas_are_placed_by_a_click() {
 #[test]
 fn area_schemes_are_added_and_changed_in_their_window() {
     let mut h = rooms();
-    on_tab(&mut h, Tab::Architecture, "Areas & Colours", "Area Plan");
+    on_tab(&mut h, Tab::Architecture, "Room & Area", "Area Plan");
     press(&mut h, "Edit Schemes");
     press(&mut h, "Add");
     let m = &h.state().session.model;
@@ -73,14 +73,14 @@ fn area_schemes_are_added_and_changed_in_their_window() {
 #[test]
 fn a_plan_is_coloured_by_its_rooms_and_gets_a_legend() {
     let mut h = rooms();
-    on_tab(&mut h, Tab::Architecture, "Areas & Colours", "Colour Plan");
+    on_tab(&mut h, Tab::Architecture, "Room & Area", "Colour Plan");
     let view = plan(&h);
     assert!(graphics_of(&h.state().session.model, view).unwrap().colours.is_some(), "{}", said(&h));
     assert!(h.query_by_label("Kitchen").is_some() && h.query_by_label("Living").is_some());
     press(&mut h, "Place Legend");
     let tables = h.state().session.model.elements.values().filter(|e| matches!(e, Element::Table(_))).count();
     assert_eq!(tables, 1, "{}", said(&h));
-    on_tab(&mut h, Tab::Architecture, "Areas & Colours", "Colour Plan");
+    on_tab(&mut h, Tab::Architecture, "Room & Area", "Colour Plan");
     press(&mut h, "Remove Colours");
     assert!(graphics_of(&h.state().session.model, view).unwrap().colours.is_none());
 }

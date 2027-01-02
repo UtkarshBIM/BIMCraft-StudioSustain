@@ -105,6 +105,105 @@ thread_local! {
     /// Whether the tab being drawn has been drawn before, so its panels' fit (which tools show) is known: its first frame lays out
     /// every tool, whatever the room.
     static FITTED: Cell<bool> = const { Cell::new(true) };
+    /// The tools being gathered for Find, or the one it presses, while a tab is drawn for it alone ([`gather`]).
+    static GATHER: RefCell<Option<Gather>> = const { RefCell::new(None) };
+}
+
+/// A tool as a tab offers it, for Find: its name as the window shows it, the button that drops it down when it is one of its
+/// choices, its tooltip, and whether it can be used now.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Offered {
+    pub(crate) under: Option<String>,
+    pub(crate) name: String,
+    pub(crate) tip: String,
+    pub(crate) enabled: bool,
+}
+
+impl Offered {
+    /// Its name, after the button that drops it down: `Schedules: Doors`.
+    pub(crate) fn label(&self) -> String {
+        match &self.under {
+            Some(under) => format!("{under}: {}", self.name),
+            None => self.name.clone(),
+        }
+    }
+}
+
+/// What a tab drawn for Find gathers, and what it presses.
+#[derive(Default)]
+struct Gather {
+    found: Vec<Offered>,
+    /// The button whose choices are being gathered.
+    under: Option<Offered>,
+    press: Option<Offered>,
+}
+
+/// Draws tabs out of sight, `add` drawing them, for Find: every tool they offer, whatever the window's width, the user or the
+/// project's scale leaves out. With `press`, that tool's button is clicked, so Find does just what the button does.
+pub(crate) fn gather(ctx: &egui::Context, press: Option<Offered>, add: impl FnOnce(&mut Ui)) -> Vec<Offered> {
+    GATHER.with(|g| *g.borrow_mut() = Some(Gather { press, ..Default::default() }));
+    let at = Rect::from_min_size(pos2(0.0, 0.0), vec2(4000.0, 4000.0));
+    let mut ui = Ui::new(ctx.clone(), Id::new("find-gather"), UiBuilder::new().max_rect(at));
+    // Nothing of it shows or takes the pointer. Not `invisible`, which would grey every tool.
+    ui.set_clip_rect(Rect::NOTHING);
+    rows(&mut ui, add);
+    GATHER.with(|g| g.borrow_mut().take()).map(|g| g.found).unwrap_or_default()
+}
+
+/// Whether a tab is being drawn for Find ([`gather`]).
+fn gathering() -> bool {
+    GATHER.with(|g| g.borrow().is_some())
+}
+
+/// The tool named `name` (as the window shows it) while Find gathers: it is kept, not drawn, and clicked when it is the one
+/// pressed. None when the tab is drawn for the window.
+pub(crate) fn gathered(ui: &mut Ui, name: &str, tip: &str) -> Option<Response> {
+    if !gathering() {
+        return None;
+    }
+    let enabled = ui.is_enabled();
+    let pressed = GATHER.with(|g| {
+        let mut g = g.borrow_mut();
+        let Some(g) = g.as_mut() else { return false };
+        let tool = Offered {
+            under: g.under.as_ref().map(|u| u.name.clone()),
+            name: name.to_string(),
+            tip: g.under.as_ref().map_or(tip, |u| &u.tip).to_string(),
+            enabled: enabled && g.under.as_ref().is_none_or(|u| u.enabled),
+        };
+        let pressed = tool.enabled && g.press.as_ref().is_some_and(|p| p.name == tool.name && p.under == tool.under);
+        if pressed {
+            g.press = None;
+        }
+        g.found.push(tool);
+        pressed
+    });
+    let mut r = ui.allocate_response(Vec2::ZERO, Sense::hover());
+    if pressed {
+        r.flags.insert(egui::response::Flags::FAKE_PRIMARY_CLICKED | egui::response::Flags::CHANGED);
+    }
+    Some(r)
+}
+
+/// A choice a tool drops down ([`choices`]): a button named `name`, which Find lists too.
+pub(crate) fn choice(ui: &mut Ui, name: &str) -> Response {
+    gathered(ui, name, "").unwrap_or_else(|| ui.button(name))
+}
+
+/// A choice of several, the one in force lit.
+pub(crate) fn choice_on(ui: &mut Ui, on: bool, name: &str) -> Response {
+    gathered(ui, name, "").unwrap_or_else(|| ui.selectable_label(on, name))
+}
+
+/// A choice to tick or clear; `changed` says it was.
+pub(crate) fn choice_tick(ui: &mut Ui, on: &mut bool, name: &str) -> Response {
+    match gathered(ui, name, "") {
+        Some(r) => {
+            *on ^= r.changed();
+            r
+        }
+        None => ui.checkbox(on, name),
+    }
 }
 
 /// Whether the tools drawn now go in a panel's list.
@@ -159,7 +258,7 @@ pub(crate) fn scale_hides(name: &str) -> bool {
 
 /// Whether the tool named `name` is left out of what is drawn: the scale's, or the user's but in Edit Tools, where it shows unticked.
 pub(crate) fn left_out(name: &str) -> bool {
-    IN_TOOLS.with(Cell::get) && (scale_hides(name) || (tool_hidden(name) && !editing_tools()))
+    IN_TOOLS.with(Cell::get) && !gathering() && (scale_hides(name) || (tool_hidden(name) && !editing_tools()))
 }
 
 /// Ticks or clears the tool named `name` in Edit Tools.
@@ -493,6 +592,9 @@ pub(crate) fn yielding(ui: &mut Ui, title: &str, add: impl FnMut(&mut Ui)) {
 /// back.
 pub(crate) fn panel(ui: &mut Ui, title: &str, mut add: impl FnMut(&mut Ui)) {
     let (kept, yields) = (KEEP.with(Cell::take), YIELD.with(Cell::take));
+    if gathering() {
+        return add(ui);
+    }
     // A panel the project's scale leaves out: not drawn, on the ribbon or in the Tools palette.
     if scale_hides(title) {
         return;
@@ -674,7 +776,26 @@ fn open_if_asked(ui: &Ui, r: &Response) {
 /// is not known until the next). egui keeps one popup open: a popup of the row's own would close the list that holds the row, and
 /// with it itself, so in a list the choices are a submenu of it. A tool the panel has handed over or folded has no button on the
 /// ribbon to hang them from: a request to open them opens the panel's list, where its row is.
-pub(crate) fn choices(ui: &Ui, r: &Response, open: bool, content: impl FnOnce(&mut Ui)) -> bool {
+pub(crate) fn choices(ui: &mut Ui, r: &Response, open: bool, content: impl FnOnce(&mut Ui)) -> bool {
+    // For Find, the choices stand for the button: it has nowhere to drop them from.
+    if gathering() {
+        let before = GATHER.with(|g| {
+            let mut g = g.borrow_mut();
+            let Some(g) = g.as_mut() else { return 0 };
+            g.under = g.found.last().cloned();
+            g.found.len()
+        });
+        content(ui);
+        GATHER.with(|g| {
+            if let Some(g) = g.borrow_mut().as_mut() {
+                g.under = None;
+                if g.found.len() > before && before > 0 {
+                    g.found.remove(before - 1);
+                }
+            }
+        });
+        return false;
+    }
     // The Tools palette is in no popup: there a row's choices are a menu of its own, as a ribbon button's are.
     if listing() && !in_palette() {
         egui::containers::menu::SubMenu::new().show(ui, r, content);

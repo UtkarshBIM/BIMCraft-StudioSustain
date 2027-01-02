@@ -3882,7 +3882,7 @@ fn nothing_a_translated_interface_shows_is_left_in_english() {
             .collect()
     };
     let extra = r#"parameter {"name": "Finish Height", "kind": "length", "categories": ["wall"]}
-schedule {"name": "Areas", "category": "walls", "fields": ["Type", {"name": "Length", "total": true}, {"name": "Twice", "formula": "Length * 2"}], "filters": [{"field": "Length", "op": "greater", "value": 1}], "sort": ["Length"]}
+schedule {"name": "Wall Runs", "category": "walls", "fields": ["Type", {"name": "Length", "total": true}, {"name": "Twice", "formula": "Length * 2"}], "filters": [{"field": "Length", "op": "greater", "value": 1}], "sort": ["Length"]}
 phase {"name": "Existing", "rename": "Survey"}
 phase {"name": "New Construction", "rename": "Works"}
 phase_filter {"name": "Show All", "delete": true}
@@ -3970,7 +3970,7 @@ mass {"boundary": [[1000, 1000], [3000, 1000], [3000, 2000], [1000, 2000]], "nam
         pick(&mut h, Role::Button, &crate::lang::category("room", true));
         missed.extend(english(&h, l));
         press(&mut h, tr("Cancel"));
-        browse_entry(&mut h, "Areas");
+        browse_entry(&mut h, "Wall Runs");
         missed.extend(english(&h, l));
         press(&mut h, &tr("Edit {}").replace("{}", tr("Fields")));
         pick(&mut h, Role::Button, tr("Length"));
@@ -4971,7 +4971,7 @@ fn the_new_schedule_dialog_lists_categories_alphabetically() {
         .collect();
     assert_eq!(actual, expected);
     assert_eq!(actual.first().map(String::as_str), Some("Multi-Category"), "Multi-Category stays first");
-    assert_eq!(actual.get(1).map(String::as_str), Some("Beams"), "the first category after it");
+    assert_eq!(actual.get(1).map(String::as_str), Some("Areas"), "the first category after it");
 
     // The dialog draws its first rows in the same order.
     let mut h = app(BOX);
@@ -5053,9 +5053,9 @@ fn every_schedule_category_starts_with_a_capital_in_every_interface_language() {
 #[test]
 fn the_core_category_list_keeps_the_models_order_and_keys() {
     let categories = bimcraft_core::schedule::categories();
-    assert_eq!(categories.len(), 36);
-    assert_eq!(categories.first().copied(), Some("propertyline"));
-    assert_eq!(&categories[..4], ["propertyline", "room", "door", "window"]);
+    assert_eq!(categories.len(), 37);
+    assert_eq!(categories.first().copied(), Some("area"));
+    assert_eq!(&categories[..5], ["area", "propertyline", "room", "door", "window"]);
     assert!(categories.iter().all(|key| key.chars().all(|c| !c.is_uppercase())));
 }
 
@@ -7594,6 +7594,7 @@ mod family_formulas;
 mod file_extensions;
 mod fills;
 mod filter;
+mod find;
 mod fonts;
 mod framing;
 mod framing_floors;

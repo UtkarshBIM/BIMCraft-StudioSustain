@@ -649,6 +649,34 @@ impl BimApp {
         self.put_family(ed);
     }
 
+    /// The tools of the family document's tabs, for Find: each tab's drawn out of sight ([`ribbon::gather`]); with `press`, the one
+    /// of that tab pressed. The document keeps its tab, unless a tool of another is pressed.
+    pub(crate) fn family_gather(&mut self, ctx: &Context, press: Option<(DocTab, ribbon::Offered)>) -> Vec<(DocTab, ribbon::Offered)> {
+        let Some(mut ed) = self.take_family() else { return Vec::new() };
+        let was = ed.doc_tab;
+        let mut found = Vec::new();
+        if let Some((tab, tool)) = press {
+            ed.doc_tab = tab;
+            ribbon::gather(ctx, Some(tool), |ui| self.family_panels(ui, &mut ed));
+        } else {
+            // In sketch mode every tab is the sketch's.
+            let tabs: &[DocTab] = match ed.sketching() {
+                true => &[DocTab::Context],
+                false => &[DocTab::Create, DocTab::Insert, DocTab::Annotate, DocTab::View, DocTab::Manage, DocTab::Modify, DocTab::Context],
+            };
+            let contextual = context(&ed).is_some();
+            for &tab in tabs.iter().filter(|t| **t != DocTab::Context || contextual) {
+                ed.doc_tab = tab;
+                found.extend(ribbon::gather(ctx, None, |ui| self.family_panels(ui, &mut ed)).into_iter().map(|o| (tab, o)));
+            }
+            ed.doc_tab = was;
+        }
+        self.put_family(ed);
+        // What BIMCraft doesn't have yet is no tool to find.
+        found.retain(|(_, o)| o.tip != t("Not in BIMCraft yet"));
+        found
+    }
+
     /// The panels of the family document's active tab, as Revit's family editor lays them out: Create (drawing), Insert, View,
     /// Manage, Modify (editing what is selected), and the contextual tab, Modify's panels with the selection's own. A tool
     /// BIMCraft does not have yet shows where Revit has it, greyed.
@@ -716,7 +744,7 @@ impl BimApp {
                         (msg!("Void Sweep"), FormKind::Sweep),
                         (msg!("Void Swept Blend"), FormKind::SweptBlend),
                     ] {
-                        if ui.button(t(label)).clicked() {
+                        if ribbon::choice(ui, t(label)).clicked() {
                             ed.create_form(kind, true);
                             ui.close();
                         }
@@ -830,7 +858,7 @@ impl BimApp {
                         let r = big_button(ui, Icon::Line, msg!("Symbolic Line"), false, tip);
                         ribbon::choices(ui, &r, false, |ui| {
                             for (part, label) in [(Part::Line, msg!("Line")), (Part::Arc, msg!("Arc"))] {
-                                if ui.button(t(label)).clicked() {
+                                if ribbon::choice(ui, t(label)).clicked() {
                                     ed.add_symbol(part);
                                     ui.close();
                                 }
@@ -1251,11 +1279,11 @@ impl BimApp {
             let tip = msg!("Create Form: a solid or a void of the lines selected: one closed profile extruded, two or more lofted");
             let r = ui.add_enabled_ui(!lines.is_empty(), |ui| big_button(ui, Icon::CreateForm, msg!("Create Form"), false, tip)).inner;
             ribbon::choices(ui, &r, false, |ui| {
-                if ui.button(t("Solid Form")).clicked() {
+                if ribbon::choice(ui, t("Solid Form")).clicked() {
                     made = Some(false);
                     ui.close();
                 }
-                if ui.button(t("Void Form")).clicked() {
+                if ribbon::choice(ui, t("Void Form")).clicked() {
                     made = Some(true);
                     ui.close();
                 }
@@ -2733,7 +2761,7 @@ fn connectors_panel(ui: &mut Ui, ed: &mut FamilyEditor) {
         let r = big_button(ui, Icon::Connector, msg!("Connector"), false, tip);
         ribbon::choices(ui, &r, false, |ui| {
             for (kind, label, tip) in super::connectors::KINDS {
-                if ui.button(t(label)).on_hover_text(t(tip)).clicked() {
+                if ribbon::choice(ui, t(label)).on_hover_text(t(tip)).clicked() {
                     ed.add_connector(kind);
                     ui.close();
                 }

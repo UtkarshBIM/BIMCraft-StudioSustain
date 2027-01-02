@@ -205,7 +205,7 @@ impl BimApp {
             if types.len() > 1 && !self.selected_hosts().0.is_empty() {
                 ribbon::choices(ui, &r, false, |ui| {
                     for name in &types {
-                        if ui.button(name).clicked() {
+                        if ribbon::choice(ui, name).clicked() {
                             self.frame_selection(Some(name));
                         }
                     }

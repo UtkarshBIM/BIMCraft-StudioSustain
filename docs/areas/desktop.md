@@ -549,9 +549,14 @@ names (`ribbon::rows`, which draws a tab's own panel code in the list mode a fol
 and never widen the column. Rev never shows the palette (`show` puts it away each frame) and BIMCraft brings it back. BIMCraft's default
 layout (`Docking::default`) is the Tools palette on the left and Properties over the Project Browser on the right, which BIMCraft calls the
 Inspector and the Navigator (`Palette::label`); Rev resets to Revit's (`Docking::revit`). Find (`find.rs`, Ctrl+K in both profiles, and a
-button on BIMCraft's title bar) lists every action a shortcut can be given (`shortcuts::ACTIONS`, with its keys) and every view the browser
-opens (`BimApp::openable`), by every word typed (`find::matches`); Enter takes the first, a click the one clicked, Escape or a click beside it
-closes it. Keyboard shortcuts are the same in both profiles. The tests of what the tools do drive Rev's ribbon (`app` is Rev's, with Revit's
+button on BIMCraft's title bar) lists every action a shortcut can be given (`shortcuts::registry`, with its keys), every tool on the tabs, the choices a
+tool drops down (`Schedules: Door Schedule`), the File menu's items, Settings' pages and every view the browser opens (`BimApp::openable`), by
+every word typed (`find::matches`). The tools are gathered as Find opens: each tab is drawn out of sight (`ribbon::gather`), and its buttons
+keep their names rather than being drawn, whatever Edit Tools, the scale or a narrow window leaves out; picking one draws its tab once more
+with that button clicked, and leaves the tab open. So a new button is found with no line added, if it is one of `big_button`, `small_button`,
+`stacked_button` and `list_row`, and its choices are `ribbon::choice`'s. Two tools of one name that do different things are each listed with
+their tab; one greyed now comes last and, picked, says what it needs. Names that start with what is typed come first (`find::rank`). Enter
+takes the first, a click the one clicked, Escape or a click beside it closes it. Keyboard shortcuts are the same in both profiles. The tests of what the tools do drive Rev's ribbon (`app` is Rev's, with Revit's
 layout); BIMCraft's own chrome is tested through `bimcraft` (`tests/profile.rs`, `tests/look.rs`, `tests/smallest.rs`).
 
 The profiles differ in looks only: every feature one has, the other has too, the way its look shows it (Find is a wide button on

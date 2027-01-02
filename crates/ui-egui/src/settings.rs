@@ -389,6 +389,12 @@ pub enum Page {
     Updates,
 }
 
+/// A theme to pick, as a menu's choice or on Settings' page; whether it was clicked.
+fn theme_choice(ui: &mut Ui, menu: bool, on: bool, name: &str) -> bool {
+    let found = if menu { crate::ribbon::gathered(ui, name, "") } else { None };
+    found.unwrap_or_else(|| ui.radio(on, name)).clicked()
+}
+
 impl Page {
     pub const ALL: [Page; 9] = [
         Page::Interface,
@@ -704,7 +710,7 @@ impl BimApp {
             (msg!("Dark"), ThemePreference::Dark, false),
             (msg!("Dark UI, Light Canvas"), ThemePreference::Dark, true),
         ] {
-            if ui.radio(own && current == (theme, light_canvas), t(label)).clicked() {
+            if theme_choice(ui, menu, own && current == (theme, light_canvas), t(label)) {
                 (self.light_canvas, self.scheme) = (light_canvas, Scheme::Own);
                 ui.ctx().set_theme(theme);
                 ui.ctx().request_repaint();
@@ -715,7 +721,7 @@ impl BimApp {
         }
         // The presets, dark ones: one picked puts the window dark in its colours.
         for scheme in Scheme::PRESETS {
-            if ui.radio(self.scheme == scheme, scheme.name()).clicked() {
+            if theme_choice(ui, menu, self.scheme == scheme, scheme.name()) {
                 (self.light_canvas, self.scheme) = (false, scheme);
                 ui.ctx().set_theme(ThemePreference::Dark);
                 ui.ctx().request_repaint();
