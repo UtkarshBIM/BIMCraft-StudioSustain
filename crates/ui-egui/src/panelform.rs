@@ -2,6 +2,7 @@
 //! the forms are and what they draw is the core's ([`bimcraft_core::curtain::PanelForm`]).
 
 use bimcraft_core::curtain::PanelForm;
+use bimcraft_core::family::Category;
 use bimcraft_core::model::Model;
 use bimcraft_core::units::Units;
 use bimcraft_i18n::msg;
@@ -104,10 +105,12 @@ impl FormDraft {
         FORMS.iter().find(|(_, l)| t(l) == self.picked).map_or("family", |(k, _)| *k)
     }
 
-    /// The families' types a panel may be: those with a shape in 3D.
-    fn families(m: &Model) -> Vec<String> {
+    /// The families' types a panel may be: those with a shape in 3D, the generic ones (what the user models) before equipment.
+    pub(crate) fn families(m: &Model) -> Vec<String> {
         let solid = m.families.iter().filter(|(_, f)| !f.category.is_annotation() && f.adaptive.is_none() && !f.forms.is_empty());
-        solid.flat_map(|(n, f)| f.types.keys().map(move |k| format!("{n}: {k}"))).collect()
+        let mut solid: Vec<_> = solid.collect();
+        solid.sort_by_key(|(_, f)| f.category != Category::Generic);
+        solid.into_iter().flat_map(|(n, f)| f.types.keys().map(move |k| format!("{n}: {k}"))).collect()
     }
 
     /// The family and type picked.

@@ -210,6 +210,11 @@ fn a_panel_type_takes_a_form_and_one_made_of_what_is_selected() {
     let m = &h.state().session.model;
     let made = m.types.curtain_panel.iter().find(|(_, t)| matches!(t.form, Some(bimcraft_core::curtain::PanelForm::Family { .. })));
     assert!(made.is_some_and(|(_, t)| t.thickness == 100.0), "{}", said(&h));
+    // The drop-down has it before the equipment every project starts with.
+    let Some(bimcraft_core::curtain::PanelForm::Family { family, .. }) = made.and_then(|(_, t)| t.form.as_ref()) else { panic!() };
+    let listed = crate::panelform::FormDraft::families(m);
+    let place = |n: &str| listed.iter().position(|l| l.starts_with(n)).unwrap();
+    assert!(place(family) < place("Air Handling Unit"), "{listed:?}");
     let _ = wall;
 }
 
